@@ -144,6 +144,14 @@ function TraceAccess({
         <legend>
           Who may open agent traces <span className="small muted">none ticked: nobody</span>
         </legend>
+        {settings.shared_by && settings.shared_by.length > 0 ? (
+          <p className="small muted">
+            These products share the workspace's clusters, and so one MLflow on each:{" "}
+            {settings.shared_by.join(", ")}. The groups you tick here can open all their agent traces.
+          </p>
+        ) : (
+          <p className="small muted">This product has clusters of its own, and its own MLflow on each.</p>
+        )}
         {settings.groups.map((g) => (
           <label key={g.slug} className="check">
             <input

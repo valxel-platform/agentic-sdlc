@@ -496,7 +496,8 @@ class Workspaces:
                 if any(group in gs for gs in (self.mapping(pid) or {}).get("gates", {}).values())]
         if used:
             raise WorkspaceError(f"{group} approves gates on {', '.join(used)}: change those first")
-        traces = [pid for pid in self.products(workspace) if group in self.support(pid).get("mlflow_groups", [])]
+        traces = [scope for scope in (workspace, *self.products(workspace))
+                  if group in self.support(scope).get("mlflow_groups", [])]
         if traces:
             raise WorkspaceError(f"{group} may open agent traces on {', '.join(traces)}: change that first")
         self.store.delete("group", workspace, group)
@@ -535,29 +536,30 @@ class Workspaces:
 
     # ------------------------------------------------------------------ support access
 
-    def support(self, product_id: str) -> dict:
-        """The product's support settings, latest version: which groups may open its agent traces
-        in MLflow (prompts and tool data, for products whose data class allows content). Empty until an
-        admin grants it."""
-        ws = self.workspace_of(product_id)
-        versions = [m for m in self.store.list("support", ws) if m.get("product") == product_id] if ws else []
-        return max(versions, key=lambda m: m["version"]) if versions else {"product": product_id, "mlflow_groups": [],
-                                                                            "version": 0}
+    def support(self, scope: str) -> dict:
+        """Who may open an MLflow's agent traces, latest version. An MLflow belongs to clusters: the
+        workspace's shared pair (scope: the workspace id), or a product's own (scope: its id, for
+        products that don't share, as PHI and payments never do). Empty until an admin grants it."""
+        ws = scope if self.get(scope) else self.workspace_of(scope)
+        stored = self.store.list("support", ws) if ws else []
+        versions = [m for m in stored if m.get("scope", m.get("product")) == scope]
+        latest = max(versions, key=lambda m: m["version"]) if versions else {"mlflow_groups": [], "version": 0}
+        return {**latest, "scope": scope}
 
-    def set_support(self, product_id: str, *, mlflow_groups: list[str], actor: str) -> dict:
-        ws = self.workspace_of(product_id)
+    def set_support(self, scope: str, *, mlflow_groups: list[str], actor: str) -> dict:
+        ws = scope if self.get(scope) else self.workspace_of(scope)
         if not ws:
-            raise WorkspaceError(f"Unknown product {product_id}")
+            raise WorkspaceError(f"Unknown workspace or product {scope}")
         have = {g["slug"] for g in self.groups(ws)}
         missing = sorted(set(mlflow_groups) - have)
         if missing:
             raise WorkspaceError(f"No such groups: {', '.join(missing)}")
         with self._lock:
-            cur = self.support(product_id)
-            m = {"product": product_id, "version": cur["version"] + 1, "mlflow_groups": sorted(set(mlflow_groups)),
+            cur = self.support(scope)
+            m = {"scope": scope, "version": cur["version"] + 1, "mlflow_groups": sorted(set(mlflow_groups)),
                  "by": actor, "at": now()}
-            self.store.put("support", ws, f"{product_id}:{m['version']:06d}", m)
-        self.store.audit(ws, actor, "support.set", {"product": product_id, "version": m["version"],
+            self.store.put("support", ws, f"{scope}:{m['version']:06d}", m)
+        self.store.audit(ws, actor, "support.set", {"scope": scope, "version": m["version"],
                                                     "mlflow_groups": m["mlflow_groups"]})
         return m
 

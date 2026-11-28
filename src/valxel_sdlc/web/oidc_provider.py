@@ -20,8 +20,9 @@ them, and this is their only sign-in. The standard authorization-code flow, kept
   and never past the tool session it started from.
 
 Claims: sub (login), name, preferred_username, email (verified when the sign-in gave one; otherwise a
-placeholder, email_verified false), and groups, scoped to the client and product:
-Grafana "<PRODUCT>/<Viewer|Editor>", MLflow "mlflow:<PRODUCT>".
+placeholder, email_verified false), and groups, scoped to the client: Grafana
+"<PRODUCT>/<Viewer|Editor>" for the product opened, MLflow "mlflow:<cluster>" for the cluster whose
+MLflow it is (one per cluster: the workspace's shared pair, or a product's own).
 """
 
 from __future__ import annotations
@@ -58,8 +59,7 @@ class Client:
     secret_sha256: str
     redirect_uri: str
     kind: str                  # "grafana" or "mlflow"
-    product: str = ""          # mlflow: the plane's product
-    plane: str = ""            # mlflow: nonprod or prod
+    cluster: str = ""          # mlflow: the cluster whose MLflow it is
 
     def check_secret(self, secret: str) -> bool:
         return hmac.compare_digest(hashlib.sha256((secret or "").encode()).hexdigest(), self.secret_sha256)
@@ -67,16 +67,16 @@ class Client:
 
 def clients_from_env(raw: str | None = None) -> dict[str, Client]:
     """VALXEL_OIDC_CLIENTS: a JSON list of {"id", "secret_sha256", "redirect_uri", "kind", and for
-    MLflow "product" and "plane"}."""
+    MLflow "cluster"}."""
     raw = os.environ.get("VALXEL_OIDC_CLIENTS", "") if raw is None else raw
     out: dict[str, Client] = {}
     for c in json.loads(raw or "[]"):
         client = Client(id=c["id"], secret_sha256=c["secret_sha256"].lower(), redirect_uri=c["redirect_uri"],
-                        kind=c["kind"], product=c.get("product", ""), plane=c.get("plane", ""))
+                        kind=c["kind"], cluster=c.get("cluster", ""))
         if client.kind not in ("grafana", "mlflow"):
             raise ValueError(f"OIDC client {client.id}: kind must be grafana or mlflow")
-        if client.kind == "mlflow" and not (client.product and client.plane):
-            raise ValueError(f"OIDC client {client.id}: an MLflow client names its product and plane")
+        if client.kind == "mlflow" and not client.cluster:
+            raise ValueError(f"OIDC client {client.id}: an MLflow client names its cluster")
         if not client.redirect_uri.startswith("https://") and not client.redirect_uri.startswith("http://localhost"):
             raise ValueError(f"OIDC client {client.id}: redirect_uri must be https")
         out[client.id] = client
@@ -355,9 +355,10 @@ class Provider:
 
 
 def claims_for(user, client: Client, product: str, grafana_role: str) -> dict:
-    """What the client learns about the person, for this one product."""
+    """What the client learns about the person: for Grafana, this one product and role; for an
+    MLflow, that they may open that cluster's."""
     email = getattr(user, "email", "") or ""
-    groups = [f"{product}/{grafana_role}"] if client.kind == "grafana" else [f"mlflow:{product}"]
+    groups = [f"{product}/{grafana_role}"] if client.kind == "grafana" else [f"mlflow:{client.cluster}"]
     return {"sub": user.login, "preferred_username": user.login, "name": getattr(user, "name", "") or user.login,
             "email": email or f"{user.login}@users.valxel.invalid", "email_verified": bool(email), "groups": groups}
 
