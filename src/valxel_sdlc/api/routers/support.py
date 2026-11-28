@@ -59,10 +59,20 @@ def build(ctx: SimpleNamespace) -> APIRouter:
             raise HTTPException(404, f"No product {product_id}")
         return getattr(entry, "workspace", "") or ""
 
-    def granted(user, product_id: str) -> support.Access:
+    def runtime_of(product_id: str) -> dict:
+        """product.yaml's runtime (where it runs: its clusters, whether it shares the workspace's)."""
+        try:
+            return dict(eng().services.snapshot(product_id).product.runtime or {})
+        except Exception:  # unreadable governance: its own clusters by name
+            log.warning("support: no runtime for %s", product_id, exc_info=True)
+            return {}
+
+    def granted(user, product_id: str, runtime: dict | None = None) -> support.Access:
         ws = workspace_of(product_id)
         store = workspaces()
-        groups = store.support(product_id).get("mlflow_groups", []) if store is not None and ws else []
+        rt = runtime_of(product_id) if runtime is None else runtime
+        scope = support.mlflow_scope(product_id, ws, rt)
+        groups = store.support(scope).get("mlflow_groups", []) if store is not None and ws else []
         return support.access(user, product_id, ws, lanes_for(user), groups)
 
     def audit(user, product_id: str, action: str, detail: dict) -> None:
@@ -78,10 +88,11 @@ def build(ctx: SimpleNamespace) -> APIRouter:
         reg = eng().services.settings.registry
         out = []
         for pid in sorted(reg):
-            a = granted(user, pid)
+            rt = runtime_of(pid)
+            a = granted(user, pid, rt)
             if a.grafana or a.mlflow:
                 out.append({"product": pid, "name": getattr(reg[pid], "name", "") or pid,
-                            "links": support.links(pid, a)})
+                            "links": support.links(pid, a, support.clusters(pid, rt), support.shares(rt))})
         return {"products": out, "configured": bool(provider)}
 
     # Before /support/{product_id}, which would otherwise take "open" as a product.
@@ -95,8 +106,11 @@ def build(ctx: SimpleNamespace) -> APIRouter:
             raise HTTPException(400, "to is grafana, or mlflow with a plane (prod or nonprod)")
         if not granted(user, product).allows(to):
             raise HTTPException(403, f"You can't open {to} for {product}")
-        target = (f"{support.grafana_url()}/login/generic_oauth" if to == "grafana"
-                  else f"{support.mlflow_url(product, plane)}/oauth2/start?rd=%2F")
+        if to == "grafana":
+            target = f"{support.grafana_url()}/login/generic_oauth"
+        else:
+            cluster = support.clusters(product, runtime_of(product))[plane]
+            target = f"{support.mlflow_url(cluster)}/oauth2/start?rd=%2F"
         if not target.startswith("http"):
             raise HTTPException(503, f"{to} isn't configured for this installation")
         note = signer.dumps({"to": to, "product": product, "plane": plane if to == "mlflow" else "",
@@ -108,15 +122,19 @@ def build(ctx: SimpleNamespace) -> APIRouter:
 
     @api.get("/support/{product_id}")
     def product(product_id: str, user=Depends(current_user)) -> dict:
-        a = granted(user, product_id)
+        rt = runtime_of(product_id)
+        a = granted(user, product_id, rt)
         if not (a.grafana or a.mlflow):
             raise HTTPException(403, "You can't support this product")
         ws = workspace_of(product_id)
-        out: dict = {"product": product_id, "links": support.links(product_id, a), "grafana_role": a.grafana,
-                     "mlflow": a.mlflow}
+        out: dict = {"product": product_id, "grafana_role": a.grafana, "mlflow": a.mlflow,
+                     "links": support.links(product_id, a, support.clusters(product_id, rt), support.shares(rt))}
         store = workspaces()
         if store is not None and ws and role_in(user, ws) in support.EDITOR_ROLES:
-            out["settings"] = {**store.support(product_id),
+            scope = support.mlflow_scope(product_id, ws, rt)
+            sharing = [pid for pid in sorted(eng().services.settings.registry)
+                       if workspace_of(pid) == ws and support.mlflow_scope(pid, ws, runtime_of(pid)) == scope]
+            out["settings"] = {**store.support(scope), "shared_by": sharing if scope == ws else [],
                                "groups": [{"slug": g["slug"], "name": g["name"]} for g in store.groups(ws)]}
         return out
 
@@ -129,7 +147,8 @@ def build(ctx: SimpleNamespace) -> APIRouter:
         from ...workspaces import WorkspaceError
 
         try:
-            return store.set_support(product_id, mlflow_groups=body.mlflow_groups, actor=user.login)
+            scope = support.mlflow_scope(product_id, ws, runtime_of(product_id))
+            return store.set_support(scope, mlflow_groups=body.mlflow_groups, actor=user.login)
         except WorkspaceError as exc:
             raise HTTPException(400, str(exc)) from exc
 
@@ -154,8 +173,10 @@ def build(ctx: SimpleNamespace) -> APIRouter:
             if who is None or who.login != line["login"]:
                 return None
             user = ctx.with_memberships(who)
-            a = granted(user, line["product"])
-        if not a.allows(client.kind):
+            rt = runtime_of(line["product"])
+            a = granted(user, line["product"], rt)
+        moved = client.kind == "mlflow" and client.cluster not in support.clusters(line["product"], rt).values()
+        if moved or not a.allows(client.kind):
             audit(user, line["product"], "support.refresh", {"client": client.id, "granted": False})
             return None
         return claims_for(user, client, line["product"], a.grafana or "Viewer")
@@ -193,15 +214,16 @@ def build(ctx: SimpleNamespace) -> APIRouter:
             return _page(401, "Sign in to the Valxel SDLC first",
                          "Grafana and MLflow open from a product's Support page, once you're signed in.")
         note = signer.loads(request.cookies.get(NOTE_COOKIE)) or {}
-        wanted = (client.kind, client.product, client.plane) if client.kind == "mlflow" else (client.kind,)
-        have = ((note.get("to"), note.get("product"), note.get("plane")) if client.kind == "mlflow"
-                else (note.get("to"),))
-        if note.get("login") != user.login or int(note.get("exp") or 0) < time.time() or have != wanted:
+        rt = runtime_of(note["product"]) if note.get("product") else {}
+        # An MLflow client is a cluster's: the note's product must run there, on the plane opened.
+        cluster = support.clusters(note["product"], rt).get(note.get("plane", "")) if note.get("product") else None
+        right = note.get("to") == client.kind and (client.kind == "grafana" or cluster == client.cluster)
+        if note.get("login") != user.login or int(note.get("exp") or 0) < time.time() or not right:
             return _page(403, f"Open {client.kind.capitalize()} from the Support page",
                          f"{client.kind.capitalize()} signs you in for one product at a time, chosen on its "
                          "Support page in the Valxel SDLC.")
         product_id = note["product"]
-        a = granted(user, product_id)
+        a = granted(user, product_id, rt)
         if not a.allows(client.kind):
             audit(user, product_id, "support.signin", {"client": client.id, "granted": False})
             return _page(403, "You don't have access", f"You can't open {client.kind} for {product_id}.")
@@ -216,7 +238,7 @@ def build(ctx: SimpleNamespace) -> APIRouter:
         code = p.issue_code(client, q, claims_for(user, client, product_id, a.grafana or "Viewer"), grant)
         audit(user, product_id, "support.signin", {"client": client.id, "granted": True,
                                                    **({"role": a.grafana} if client.kind == "grafana" else {}),
-                                                   **({"plane": client.plane} if client.plane else {})})
+                                                   **({"cluster": client.cluster} if client.cluster else {})})
         params = {"code": code, **({"state": q["state"]} if q.get("state") else {}), "iss": p.issuer}
         resp = RedirectResponse(f"{client.redirect_uri}?{urlencode(params)}", status_code=303)
         resp.delete_cookie(NOTE_COOKIE, path="/api/oidc")

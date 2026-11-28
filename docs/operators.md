@@ -389,8 +389,12 @@ with a pointer to the Support page.
 | The workspace's **Support** group (every workspace has one) | Viewer, for every product in the workspace | only if in a granted group |
 | The workspace's admins and owners | Editor | only if in a granted group |
 
-Agent traces can hold prompts and tool data, so nobody opens MLflow until a workspace admin ticks
-the groups allowed for that product on its Support page (versioned and audited, `support.set`).
+There is one MLflow per cluster. Products that share their workspace's clusters share its MLflow
+(one on nonprod, one on prod); a product with clusters of its own (always for PHI and payments) has
+its own. Agent traces can hold prompts and tool data, so nobody opens an MLflow until a workspace
+admin ticks the groups allowed, on a product's Support page: for a shared MLflow that grant is the
+workspace's and covers every product sharing it (the page lists them); for a product's own, the
+product's (versioned and audited, `support.set`). Inside a shared MLflow, traces are filtered by product.
 Each sign-in is checked against the workspace as it is then, and recorded in its audit
 (`support.signin`, granted or not).
 
@@ -402,9 +406,10 @@ Configure the provider with:
 - `VALXEL_OIDC_CLIENTS`: a JSON list, one entry per client, each with one exact redirect URI and
   the SHA-256 of its secret:
   `[{"id": "grafana", "secret_sha256": "…", "redirect_uri": "https://grafana.example.com/login/generic_oauth", "kind": "grafana"},
-  {"id": "mlflow-pay-prod", "secret_sha256": "…", "redirect_uri": "https://mlflow-pay.prod.example.com/oauth2/callback", "kind": "mlflow", "product": "PAY", "plane": "prod"}]`.
-- `VALXEL_GRAFANA_URL` and `VALXEL_MLFLOW_URL` (a template:
-  `https://mlflow-{product}.{plane}.example.com`, `{product}` in lower case) for the links.
+  {"id": "mlflow-acme-prod", "secret_sha256": "…", "redirect_uri": "https://mlflow.acme-prod.example.com/oauth2/callback", "kind": "mlflow", "cluster": "acme-prod"}]`:
+  one MLflow client per cluster, named by the cluster (the workspace's shared pair, or a product's own).
+- `VALXEL_GRAFANA_URL` and `VALXEL_MLFLOW_URL` (a template, `https://mlflow.{cluster}.example.com`:
+  the platform puts each cluster's MLflow at `mlflow.<that cluster's domain>`) for the links.
 
 Codes are single use, last 60 seconds and require PKCE (S256); tokens last 5 minutes. Grafana and
 oauth2-proxy keep their own sessions and renew them with refresh tokens, and every renewal asks
@@ -412,8 +417,8 @@ again: is the tool session it came from still good (not signed out or revoked), 
 person still open this product? If not, the renewal is refused (audited `support.refresh`) and
 their Grafana or MLflow session ends. Refresh tokens are used once and replaced; a used one
 presented again ends its whole line. A line lasts at most 8 hours, never past its tool session. Grafana maps the `groups` claim
-(`<PRODUCT>/<Viewer|Editor>`) to its organizations; oauth2-proxy in front of each plane's MLflow
-allows only `mlflow:<PRODUCT>`. The platform side is in `platform-foundation` (`docs/grafana.md`, `docs/mlflow.md`).
+(`<PRODUCT>/<Viewer|Editor>`) to its organizations; oauth2-proxy in front of each cluster's MLflow
+allows only `mlflow:<cluster>`. The platform side is in `platform-foundation` (`docs/grafana.md`, `docs/mlflow.md`).
 
 ## Security model (VX-17)
 
