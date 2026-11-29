@@ -47,6 +47,8 @@ log = logging.getLogger(__name__)
 _ACTION = re.compile(r"^-\s*(flag_off|rollback|hotfix|intent_change|monitor)\s*:\s*(.*)$", re.M)
 
 
+MAX_LINKED = 20  # product trace ids named on a triage session's span
+
 def oncall_approvers(lane) -> list[str]:
     return list(lane.approvers.get("oncall") or lane_approvers(lane, "release"))
 
@@ -329,8 +331,15 @@ def build_incident_graph(services, checkpointer=None):
             " Never include patient data or identifiers.",
         ])
         stub = stub_triage(ctx)
-        res = run_agent(services, role="ops", product_id=state["product_id"], thread_id=state["incident_id"],
-                        phase="incident", skills=TRIAGE_SKILLS, tail=tail, stub_text=stub)
+        # The triage session's span names the product traces it looked at (valxel.incident_trace_ids),
+        # so the tool's Langfuse leads from the session to each request (GET /api/traces/{id}).
+        from ..telemetry import labels
+        from .correlate import trace_ids
+
+        seen = sorted(set().union(*(trace_ids(sig) for sig in ctx["signals"])) if ctx["signals"] else set())
+        with labels(incident_id=state["incident_id"], incident_trace_ids=",".join(seen[:MAX_LINKED])):
+            res = run_agent(services, role="ops", product_id=state["product_id"], thread_id=state["incident_id"],
+                            phase="incident", skills=TRIAGE_SKILLS, tail=tail, stub_text=stub)
         keep_case(state, ctx, tail, logs, stub, res.text)
         actions = parse_actions(res.text)
         if callable(getattr(services, "undo_plan", None)):

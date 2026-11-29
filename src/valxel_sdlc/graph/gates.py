@@ -8,6 +8,7 @@ from langgraph.types import Command, interrupt
 from ..agents import GATE_APPROVE_TARGET, GATE_PHASE, NEXT_AFTER_PHASE, PHASE_SPECS
 from ..agents.parse import hld_adrs, parse_affected_repos, parse_cases, parse_tasks
 from ..state import FeatureState
+from ..trace_links import deployed_image
 from .. import lessons, profiles, separation
 from ..independent_review import for_feature as independent_reviews
 from .phase import capability_id, design_knowledge, event, gates_status, now, touched_lanes
@@ -476,9 +477,12 @@ def make_gate(gate: str, services):
                                                   namespace=t["namespace"], pipeline=t["pipeline"])
                 sized = _apply_capacity(services, snap, t, env, repo=repo, role=prior.get("role", ""),
                                         ref=prior.get("sha", ""))
+                image = deployed_image(services.openchoreo, t, rec)
                 update.setdefault("deployments", {})[repo] = {"repo": repo, **t, "env": env,
                                                               "release": rec.get("release", ""),
                                                               "pipeline": list(t["pipeline"]),
+                                                              "sha": prior.get("sha", ""),
+                                                              **({"image": image} if image else {}),
                                                               **({"capacity": sized} if sized else {})}
             # Shared lanes own no runtime: their packages are marked stable for consumers to adopt.
             # The same commit as the release candidate, tagged as the stable version.

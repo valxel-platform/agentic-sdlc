@@ -28,3 +28,45 @@ trace_url_env: VALXEL_TRACE_URL         # e.g. https://langfuse.example.com/proj
 # for eval replays, the platform's staging cluster and dev installs. The collector sends "test" to
 # Langfuse's test project, so trials never mix with real sessions, labels and datasets (ADR 0011).
 environment_env: VALXEL_TRACE_ENVIRONMENT
+
+# Links from one product trace id to every store that holds it (valxel_sdlc.trace_links; the tool's
+# GET /api/traces/{trace_id}). Values: {trace_id}, {xray_id} (X-Ray's form), and from where the
+# product's environment runs: {region}, {account}, {project} (GCP), {mlflow} (its cluster's MLflow),
+# {glitchtip} and {org} (its GlitchTip). A link with a value that isn't known is left out. Where a
+# console can't take a query in its address, `query` is what to paste there.
+trace_links:
+  product:
+    aws:
+      - name: Request
+        store: xray
+        url: "https://{region}.console.aws.amazon.com/cloudwatch/home?region={region}#xray:traces/{xray_id}"
+      - name: Logs
+        store: cloudwatch-logs
+        url: "https://{region}.console.aws.amazon.com/cloudwatch/home?region={region}#logsV2:logs-insights"
+        query: "fields @timestamp, @message | filter `trace.id` = '{trace_id}' | sort @timestamp asc"
+    gcp:
+      - name: Request
+        store: cloud-trace
+        url: "https://console.cloud.google.com/traces/list?project={project}&tid={trace_id}"
+      - name: Logs
+        store: cloud-logging
+        url: "https://console.cloud.google.com/logs/query;query=jsonPayload.trace.id%3D%22{trace_id}%22?project={project}"
+    azure:
+      - name: Request
+        store: application-insights
+        url: "https://portal.azure.com/#view/Microsoft_Azure_Monitoring_Logs/LogsBlade"
+        query: "union requests, dependencies, exceptions | where operation_Id == '{trace_id}' | order by timestamp asc"
+      - name: Logs
+        store: log-analytics
+        url: "https://portal.azure.com/#view/Microsoft_Azure_Monitoring_Logs/LogsBlade"
+        query: "ContainerLogV2 | where LogMessage has '{trace_id}' | order by TimeGenerated asc"
+  # The agent's side of the request: its cluster's MLflow, experiment `agents` (id 1), where the
+  # trace id is MLflow's tr-<id> (MLflow 3.18's trace page).
+  agent:
+    name: Agent
+    store: mlflow
+    url: "{mlflow}/#/experiments/1/traces/tr-{trace_id}"
+  errors:
+    name: Errors
+    store: glitchtip
+    url: "{glitchtip}/{org}/issues?query=trace_id%3A{trace_id}"

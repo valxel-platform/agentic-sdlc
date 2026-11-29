@@ -235,3 +235,27 @@ def test_the_http_client_asks_and_reads_reports():
     assert a.request_cost(namespace="default", project="farm", component="api", environment="production", budget=150,
                           actual=212.4, period="30d", at="t") == "f-1"
     assert http.calls[2][2]["budgetedCost"] == {"amount": 150.0, "period": "30d", "currency": "USD"}
+
+
+def test_the_triage_session_names_the_incidents_product_traces(tmp_path, root):
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+    from valxel_sdlc.telemetry import Telemetry, TelemetryConfig
+
+    eng, svc, _ = make(tmp_path, root)
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    svc.telemetry = Telemetry(TelemetryConfig(), provider=provider)
+    alert = {"alertName": "farm-field-api-errors", "alertSeverity": "critical", "alertType": "log",
+             "project": "farm", "component": "farm-field-api", "environment": "production", "namespace": "default"}
+    sig = from_openchoreo(alert)[0]
+    sig["labels"] = {**(sig.get("labels") or {}), "trace_ids": "4efaaf4d1e8720b39541901950019ee5,"
+                                                               "0af7651916cd43dd8448eb211c80319c"}
+    [iid] = eng.alarm_changes([sig])["incidents"]
+    [span] = [s for s in exporter.get_finished_spans() if s.attributes.get("valxel.phase") == "incident"]
+    assert span.attributes["valxel.incident_id"] == iid
+    assert span.attributes["valxel.incident_trace_ids"] == ("0af7651916cd43dd8448eb211c80319c,"
+                                                            "4efaaf4d1e8720b39541901950019ee5")

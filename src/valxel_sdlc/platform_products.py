@@ -1,0 +1,124 @@
+"""A product's file in the platform's infrastructure repo, so its telemetry is kept apart and its data
+class is the reviewed one (platform-foundation docs/grafana.md, docs/mlflow.md).
+
+    gitops/apps/grafana/products/<PRODUCT>.json
+        {"product", "project", "data_class", "planes": {"nonprod": {...}, "prod": {...}}}
+
+The platform reads it for the product's Grafana organization and metrics reader, and for the data
+class its agent traces get in MLflow (only `general` keeps prompts). The data class is the
+registry's, the one reviewed with the product's architecture; nothing a product team or an app
+says changes it.
+
+The platform's generator (scripts/grafana-products.py) turns every product's file into what Grafana
+and the collector read, and CI fails until they match. So the tool runs that same generator, the one
+in the infrastructure repo's default branch, on the repo's product files plus this one, and commits
+its outputs with the file: one pull request the platform's CI passes as it stands. The generator is
+the platform's own code from the repo the tool deploys the platform from; it runs in a scratch
+directory with no network or credentials, and only its outputs are kept.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+PRODUCTS_DIR = "gitops/apps/grafana/products"
+GENERATOR = "scripts/grafana-products.py"
+OUTPUTS = ("gitops/apps/grafana/products.yaml", "gitops/apps/product-telemetry/aws/data-classes.yaml")
+PLANES = {"nonprod": "non_production", "prod": "production"}
+
+
+class NotPossible(Exception):
+    """The product's file can't be written yet; the message says why."""
+
+
+def product_file(product_id: str, data_class: str, cloud: dict | None) -> dict:
+    """The file for a product, from product.yaml's runtime.cloud (where each plane's account is)."""
+    from .cloud import onboarding
+    from .environments import names
+
+    c = cloud or {}
+    provider, region = c.get("provider", ""), c.get("region", "")
+    accounts = onboarding.plane_accounts(c)
+    if not data_class:
+        raise NotPossible(f"{product_id} has no data class in the registry")
+    planes: dict[str, dict] = {}
+    for plane, key in PLANES.items():
+        account = accounts.get(key, "")
+        if not account:
+            continue
+        if provider == "aws":
+            if not region:
+                raise NotPossible(f"{product_id}'s runtime.cloud has no region")
+            planes[plane] = {"account": account, "region": region}
+        elif provider == "gcp":
+            planes[plane] = {"project": account}
+        elif provider == "azure":
+            # Grafana reads an Azure Monitor workspace by its query endpoint, which the tool doesn't
+            # learn when it builds the plane yet.
+            raise NotPossible("Azure planes need their Azure Monitor workspace's query endpoint: add the "
+                              "product's file by hand (docs/grafana.md)")
+        else:
+            raise NotPossible(f"{product_id}'s runtime.cloud has no provider")
+    if not planes:
+        raise NotPossible(f"{product_id}'s runtime.cloud has no accounts yet")
+    return {"product": product_id, "project": names(product_id)["project"], "data_class": data_class,
+            "planes": planes}
+
+
+def render(gh, repo: str, mine: dict, *, timeout: int = 60) -> dict[str, str]:
+    """The files to commit: the product's own and the generator's outputs as they change. Raises
+    NotPossible when the repo has no generator, or it refuses the file (its message says why)."""
+    script = gh.get_file(repo=repo, path=GENERATOR, ref="")
+    if not script:
+        raise NotPossible(f"{repo} has no {GENERATOR}: is it the platform's infrastructure repo?")
+    name = f"{mine['product']}.json"
+    text = json.dumps(mine, indent=2, sort_keys=True) + "\n"
+    with tempfile.TemporaryDirectory(prefix="valxel-products-") as tmp:
+        root = Path(tmp)
+        (root / "scripts").mkdir()
+        (root / GENERATOR).write_text(script)
+        products = root / PRODUCTS_DIR
+        products.mkdir(parents=True)
+        for other in gh.list_dir(repo=repo, path=PRODUCTS_DIR, ref=""):
+            if other.endswith(".json") and other != name:
+                (products / other).write_text(gh.get_file(repo=repo, path=f"{PRODUCTS_DIR}/{other}", ref="") or "")
+        (products / name).write_text(text)
+        env = {"PATH": os.environ.get("PATH", ""), "HOME": tmp, "PYTHONDONTWRITEBYTECODE": "1"}
+        done = subprocess.run([sys.executable, "-I", str(root / GENERATOR)], cwd=tmp, env=env,  # noqa: S603
+                              capture_output=True, text=True, timeout=timeout, check=False)
+        if done.returncode != 0:
+            raise NotPossible(f"the platform's generator refused it: {(done.stderr or done.stdout).strip()[:500]}")
+        out = {f"{PRODUCTS_DIR}/{name}": text}
+        for path in OUTPUTS:
+            made = root / path
+            if made.exists() and made.read_text() != (gh.get_file(repo=repo, path=path, ref="") or ""):
+                out[path] = made.read_text()
+    return out
+
+
+def propose(services, *, product_id: str, cloud: dict | None, infra_repo: str, thread_id: str = "") -> dict:
+    """Opens (or updates) the pull request with the product's file and the generator's outputs."""
+    registry = getattr(getattr(services, "settings", None), "registry", None) or {}
+    entry = registry.get(product_id)
+    data_class = getattr(entry, "data_class", "") if entry is not None else ""
+    if not infra_repo:
+        return {"skipped": True, "why": "VALXEL_INFRA_REPO isn't set: add the product's file by hand (docs/grafana.md)"}
+    try:
+        files = render(services.github, infra_repo, product_file(product_id, data_class, cloud))
+    except NotPossible as exc:
+        return {"skipped": True, "why": str(exc)}
+    gh, branch = services.github, f"valxel/observability-{product_id.lower()}"
+    for path, text in files.items():
+        gh.put_file(repo=infra_repo, branch=branch, path=path, content=text,
+                    message=f"{thread_id or product_id}: {path}")
+    pr = gh.open_pr(repo=infra_repo, branch=branch, title=f"Telemetry for {product_id}", files=sorted(files),
+                    labels=["valxel", "inception"],
+                    body=(f"{product_id}'s file for the platform: its Grafana organization and metrics reader, and its "
+                          f"reviewed data class ({data_class}) for its agent traces, with the platform generator's "
+                          "outputs (scripts/grafana-products.py), so CI passes as it is."))
+    return {"url": pr["url"], "repo": infra_repo, "files": sorted(files), "data_class": data_class}

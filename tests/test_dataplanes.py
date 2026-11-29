@@ -281,7 +281,7 @@ def test_the_product_gate_builds_planes_on_gcp_and_proposes_cluster_files_on_aws
     svc = SimpleNamespace(github=FakeGitHub(), openchoreo=oc)
     monkeypatch.setenv("VALXEL_CLOUD", "gcp")
     steps = environments.setup(svc, product_id="CLN", tier=2, approver="maria", infra_repo="acme/infra", cloud=GCP)
-    assert [s["step"] for s in steps] == ["data_planes", "environments"] and calls[0]["cloud"] == GCP
+    assert [s["step"] for s in steps] == ["data_planes", "telemetry_pr", "environments"] and calls[0]["cloud"] == GCP
     monkeypatch.setenv("VALXEL_CLOUD", "aws")
     steps = environments.setup(svc, product_id="CLN", tier=2, approver="maria", infra_repo="acme/infra")
-    assert [s["step"] for s in steps] == ["clusters_pr", "environments"] and len(calls) == 1
+    assert [s["step"] for s in steps] == ["clusters_pr", "telemetry_pr", "environments"] and len(calls) == 1

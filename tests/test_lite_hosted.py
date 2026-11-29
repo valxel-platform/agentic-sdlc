@@ -70,7 +70,9 @@ def test_a_full_product_still_gets_its_clusters():
     oc, gh = StubOpenChoreo(), StubGitHub()
     steps = environments.setup(SimpleNamespace(github=gh, openchoreo=oc), product_id="EMR", tier=2,
                                approver="sunil", infra_repo="acme/infra")
-    assert "url" in steps[0] and steps[1]["waiting"] == ["emr-nonprod", "emr-prod"]
+    by = {s["step"]: s for s in steps}
+    assert "url" in by["clusters_pr"] and by["environments"]["waiting"] == ["emr-nonprod", "emr-prod"]
+    assert by["telemetry_pr"]["skipped"]  # no registry entry, so no reviewed data class to write
 
 
 def test_runtime_entry_for_lite(monkeypatch):

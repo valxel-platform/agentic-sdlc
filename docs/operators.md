@@ -375,6 +375,34 @@ repo users reach must have an `## Audit` section naming its audited actions
 (`- consent.read: consent`); coders are told to publish those records, reviewers to check them,
 and the build fails its check if an action the HLD names appears in no task.
 
+### From one trace id to every store
+
+Every signal carries the same W3C trace id, so the tool can point to each store that holds one:
+`GET /api/traces/{trace_id}?product=PAY&env=production&version=<service.version>` returns
+links to the request in the cloud's trace view (X-Ray takes its own `1-xxxxxxxx-...` form, which
+the tool converts), its logs, the agent's trace in the product cluster's MLflow and its errors in
+GlitchTip, filled in from where the product's environment runs (config/telemetry.yaml
+`trace_links`). A link whose values aren't known is left out; consoles that can't take a query in
+their address get the query to paste. With `version` (the image the trace's spans name), it also
+returns the features whose releases put that image there, with the commit and the agent sessions
+that wrote it: deployments record the image they put in place. The tool doesn't read the stores;
+it knows where the id is.
+
+A triage session's span names the product traces of the incident it looked at
+(`valxel.incident_trace_ids`), so the tool's Langfuse leads from the session to each request.
+
+### The product's file for the platform
+
+At the product gate the tool opens a "Telemetry for <PRODUCT>" pull request in the infrastructure
+repo (`VALXEL_INFRA_REPO`) with the product's file, `gitops/apps/grafana/products/<PRODUCT>.json`:
+its OpenChoreo project, its planes' accounts, and its data class from the registry, the one
+reviewed with its architecture. That file gives the product its Grafana organization and decides
+whether its agents' prompts reach MLflow (only `general`). The tool runs the platform's own
+generator (`scripts/grafana-products.py`, from the repo's default branch, in a scratch directory
+with no credentials) and commits its outputs with the file, so the platform's CI passes as it is.
+On Azure the file needs the Azure Monitor workspace's query endpoint, which the tool doesn't learn
+yet: add it by hand there.
+
 ## Support: Grafana and MLflow through the tool
 
 A product's dashboards (Grafana) and its agents' traces (MLflow) open
