@@ -75,6 +75,9 @@ var role = {
   cryptoOfficer: '14b46e9e-c2b7-41b4-b07b-48a6ebf60603'
   cryptoUser: '12338af0-0e69-4776-bea7-57ae8d297424'
   secretsReader: '4633458b-17de-408a-b874-0445c86b69e6'
+  secretsOfficer: 'b86a8fe4-44ce-4948-aee5-eccb2c155cd7'
+  logAnalyticsReader: '73c42c96-874c-492b-b04d-ab87d138a893'
+  metricsPublisher: '3913510d-42f4-4e42-8a64-420c390055eb'
   dnsZoneContributor: 'befefa01-2a29-4197-83a8-272ff33ce314'
   storageBlobDataContributor: 'ba92f5b4-2d11-453d-a403-e96b0029c9fe'
 }
@@ -92,11 +95,11 @@ var dataRoles = [
 var dataRoleList = join(dataRoles, ', ')
 var delegation = '((!(ActionMatches{\'Microsoft.Authorization/roleAssignments/write\'})) OR (@Request[Microsoft.Authorization/roleAssignments:RoleDefinitionId] ForAnyOfAnyValues:GuidEquals {${dataRoleList}})) AND ((!(ActionMatches{\'Microsoft.Authorization/roleAssignments/delete\'})) OR (@Resource[Microsoft.Authorization/roleAssignments:RoleDefinitionId] ForAnyOfAnyValues:GuidEquals {${dataRoleList}}))'
 
-// Full mode: Contributor, plus administering the data plane's cluster and creating its keys (not
-// reading secrets).
+// Full mode: Contributor, plus administering the data plane's cluster, creating its keys and putting
+// what OpenChoreo's observability plane presents in the plane's vault.
 var deployRoles = mode == 'lite'
   ? [role.virtualMachineContributor, role.networkContributor, role.managedIdentityOperator]
-  : [role.contributor, role.aksRbacClusterAdmin, role.cryptoOfficer]
+  : [role.contributor, role.aksRbacClusterAdmin, role.cryptoOfficer, role.secretsOfficer]
 
 // Full mode: the data plane's identities and their roles on the subscription.
 var platformRoles = mode == 'full'
@@ -106,9 +109,13 @@ var platformRoles = mode == 'full'
       { name: 'crossplane', role: role.contributor }
       { name: 'cert-manager', role: role.dnsZoneContributor }
       { name: 'external-secrets', role: role.secretsReader }
+      { name: 'observability', role: role.logAnalyticsReader }
+      { name: 'observability', role: role.monitoringReader }
+      { name: 'telemetry', role: role.metricsPublisher }
     ]
   : []
-var platformNames = mode == 'full' ? ['aks', 'crossplane', 'db-logins', 'cert-manager', 'external-secrets'] : []
+var platformNames = mode == 'full' ? ['aks', 'crossplane', 'db-logins', 'cert-manager', 'external-secrets', 'observability', 'telemetry']
+  : []
 var agentsRoles = [role.reader, role.costManagementReader, role.monitoringReader, role.securityReader]
 
 resource group 'Microsoft.Resources/resourceGroups@2024-03-01' = {

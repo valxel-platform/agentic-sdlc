@@ -236,16 +236,22 @@ def test_a_built_plane_is_registered_by_a_pull_request_and_a_failed_one_says_whe
     runner = FakeRunner({"plane-apply-cln-nonprod": {"state": "succeeded", "output": out_np},
                          "plane-apply-cln-prod": {"state": "failed", "log": "Error: quota"}})
     svc = _services([_conn("gcp", "acme-cln-nonprod"), _conn("gcp", "acme-cln-prod")])
-    monkeypatch.setattr(dataplanes, "read_agent_ca", lambda provider, out, tok: "-----BEGIN CERTIFICATE-----\nAAA\n"
-                                                                                 "-----END CERTIFICATE-----")
+    monkeypatch.setattr(dataplanes, "read_agent_ca",
+                        lambda provider, out, tok, secret_ref=dataplanes.AGENT_SECRET:
+                        f"-----BEGIN CERTIFICATE-----\n{secret_ref[0]}\n-----END CERTIFICATE-----")
     out = dataplanes.build(svc, product_id="CLN", cloud=GCP, approver="maria", runner=runner, s=SETTINGS,
                            infra_repo="acme/infra", token=lambda *a: "tok")
     np_, p = out["planes"]["cln-nonprod"], out["planes"]["cln-prod"]
     assert np_["state"] == "registering" and np_["pr"].endswith("/pull/1")
     assert np_["delegate"] == {"domain": "cln-nonprod.planes.example.com", "name_servers": ["ns1.example."]}
-    doc = yaml.safe_load(svc.github.files["gitops/clusters/tools/planes/cln-nonprod.yaml"])
+    obs, doc = yaml.safe_load_all(svc.github.files["gitops/clusters/tools/planes/cln-nonprod.yaml"])
+    # The plane's own observability plane, which its data plane reports to; each with its agent's CA.
+    assert obs["kind"] == "ClusterObservabilityPlane" and obs["spec"]["planeID"] == "cln-nonprod"
+    assert obs["spec"]["observerURL"] == "https://observer.cln-nonprod.planes.example.com"
+    assert "openchoreo-observability-plane" in obs["spec"]["clusterAgent"]["clientCA"]["value"]
     assert doc["kind"] == "ClusterDataPlane" and doc["spec"]["planeID"] == "cln-nonprod"
-    assert "BEGIN CERTIFICATE" in doc["spec"]["clusterAgent"]["clientCA"]["value"]
+    assert "openchoreo-data-plane" in doc["spec"]["clusterAgent"]["clientCA"]["value"]
+    assert doc["spec"]["observabilityPlaneRef"] == {"kind": "ClusterObservabilityPlane", "name": "cln-nonprod"}
     assert doc["spec"]["gateway"]["ingress"]["external"]["https"]["host"] == "apps.cln-nonprod.planes.example.com"
     assert p["state"] == "failed" and "Error: quota" in p["log"]
     done = dataplanes.build(_services([_conn("gcp", "acme-cln-nonprod"), _conn("gcp", "acme-cln-prod")],

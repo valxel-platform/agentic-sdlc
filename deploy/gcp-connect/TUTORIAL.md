@@ -11,7 +11,8 @@ this project at the product gate) runs as, each with only its own roles: `valxel
 `valxel-crossplane`, `valxel-db-logins`, `valxel-cert-manager`, `valxel-external-secrets`,
 `valxel-observability` and `valxel-telemetry`, and a
 bucket (`<project>-valxel-state`) for the data plane's OpenTofu state. `valxel-deploy` can bind them to
-the cluster, but can't give any account a project role.
+the cluster, and write the plane's own secrets (named `valxel__…`), but can't give any account a
+project role or read your other secrets.
 
 ## Run the template
 

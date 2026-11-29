@@ -13,9 +13,10 @@ account in product.yaml's runtime.cloud (cloud/onboarding.py):
                      (`plane-build <cloud> apply`, tofu/stacks/product-plane-<cloud>) as the tool's own
                      service account, acting as the account's valxel-deploy identity; the state stays in
                      the customer's account
-                  -> when it succeeds: the plane's agent CA, read from the new cluster as valxel-deploy,
-                     and a pull request to the infrastructure repo registering the plane with
-                     OpenChoreo's control plane (as platform-foundation's scripts/register-plane.sh does)
+                  -> when it succeeds: the agent CAs of the plane's data and observability planes, read
+                     from the new cluster as valxel-deploy, and a pull request to the infrastructure repo
+                     registering both with OpenChoreo's control plane (as platform-foundation's
+                     scripts/register-plane.sh does)
                   -> environments.environments() creates the project and environments once it's ready
 
 Every step is safe to repeat: a plane's Job has a fixed name, so asking again reports its progress
@@ -39,6 +40,9 @@ KINDS = {"non_production": "nonprod", "production": "prod"}
 STATE_CONTAINER = "tfstate"
 AKS_SERVER_APP = "6dae42f8-4368-4678-94ff-3960e28e3630"  # AKS's Entra server app: every AKS token's audience
 AGENT_SECRET = ("openchoreo-data-plane", "cluster-agent-tls")
+# The plane's own observability plane (platform-foundation gitops/product-plane/<cloud>/observability-plane):
+# its observer reads the plane's logs, traces and metrics for the console and the incident triage.
+OBSERVABILITY_SECRET = ("openchoreo-observability-plane", "cluster-agent-tls")
 
 
 def plane_name(product_id: str, kind: str, cloud: dict | None = None) -> str:
@@ -202,27 +206,40 @@ def parse_log(log: str) -> dict:
 
 # ------------------------------------------------------------------------------ registration
 
-def registration(plane: str, domain: str, agent_ca: str, observability: str = "") -> str:
-    """The control plane's record of the plane: what scripts/register-plane.sh writes."""
-    ca = "\n".join(f"        {ln}" for ln in agent_ca.strip().splitlines())
-    obs = (f"  observabilityPlaneRef:\n    kind: ClusterObservabilityPlane\n    name: {observability}\n"
-           if observability else "")
+def _ca(agent_ca: str) -> str:
+    return "\n".join(f"        {ln}" for ln in agent_ca.strip().splitlines())
+
+
+def registration(plane: str, domain: str, agent_ca: str, observability_ca: str = "") -> str:
+    """The control plane's record of the plane: what scripts/register-plane.sh writes. With the
+    observability plane's agent CA, the plane's own ClusterObservabilityPlane too, which the data
+    plane then reports to (its observer at observer.<domain>)."""
+    obs = ""
+    if observability_ca:
+        obs = (f"apiVersion: openchoreo.dev/v1alpha1\nkind: ClusterObservabilityPlane\nmetadata:\n  name: {plane}\n"
+               f"  labels:\n    valxel.io/product: \"{plane.rsplit('-', 1)[0]}\"\nspec:\n  planeID: {plane}\n"
+               f"  observerURL: https://observer.{domain}\n"
+               f"  clusterAgent:\n    clientCA:\n      value: |\n{_ca(observability_ca)}\n---\n")
+    ref = (f"  observabilityPlaneRef:\n    kind: ClusterObservabilityPlane\n    name: {plane}\n"
+           if observability_ca else "")
     return (f"# Written by the SDLC tool when it built {plane} (agentic-sdlc dataplanes.py): the plane and its\n"
-            f"# agent's CA, a public certificate.\n"
+            f"# agents' CAs, public certificates.\n{obs}"
             f"apiVersion: openchoreo.dev/v1alpha1\nkind: ClusterDataPlane\nmetadata:\n  name: {plane}\n"
             f"  labels:\n    valxel.io/product: \"{plane.rsplit('-', 1)[0]}\"\nspec:\n  planeID: {plane}\n"
-            f"  clusterAgent:\n    clientCA:\n      value: |\n{ca}\n  secretStoreRef:\n    name: default\n{obs}"
+            f"  clusterAgent:\n    clientCA:\n      value: |\n{_ca(agent_ca)}\n"
+            f"  secretStoreRef:\n    name: default\n{ref}"
             f"  gateway:\n    ingress:\n      external:\n        name: gateway-default\n"
             f"        namespace: openchoreo-data-plane\n        https:\n          host: apps.{domain}\n"
             f"          listenerName: https\n          port: 443\n")
 
 
-def read_agent_ca(provider: str, output: dict, token: str, http: Any = None) -> str:
-    """The plane's agent CA, read from its cluster with a short-lived token for valxel-deploy. ''
-    until Flux has installed OpenChoreo's data plane there."""
+def read_agent_ca(provider: str, output: dict, token: str, http: Any = None,
+                  secret_ref: tuple[str, str] = AGENT_SECRET) -> str:
+    """An agent's CA (the data plane's by default), read from the plane's cluster with a short-lived
+    token for valxel-deploy. '' until Flux has installed that part of OpenChoreo there."""
     import httpx
 
-    ns, secret = AGENT_SECRET
+    ns, secret = secret_ref
     host = output.get("endpoint", "")
     host = host if host.startswith("https://") else f"https://{host}"
     ca = output.get("ca_certificate", "")
@@ -334,29 +351,35 @@ def _register(services, provider: str, account: str, plane: str, out: dict, rec:
                                          "hand (platform-foundation scripts/register-plane.sh)"}
     oc = getattr(services, "openchoreo", None)
     known = getattr(oc, "data_plane", None)
-    if callable(known) and known(name=plane).get("state") == "ready":
-        return {"state": "registered"}
+    if callable(known):
+        found = known(name=plane)
+        # A plane registered before it had its own observability plane reports to another: register
+        # it again, with its own (when the control plane says which it reports to).
+        if found.get("state") == "ready" and found.get("observability", plane) == plane:
+            return {"state": "registered"}
     try:
         tok = token(provider, account, rec) if token else cluster_token(services, provider, account, rec)
         ca = read_agent_ca(provider, out, tok)
+        obs_ca = read_agent_ca(provider, out, tok, secret_ref=OBSERVABILITY_SECRET) if ca else ""
     except Exception as exc:  # noqa: BLE001 - token, network or TLS: all mean "not reachable yet", retried later
         return {"state": "built", "why": f"couldn't read {plane}'s agent CA yet ({type(exc).__name__}): its platform "
                                          "may still be installing"}
-    if not ca:
-        return {"state": "built", "why": f"{plane}'s platform is still installing (OpenChoreo's agent has no CA yet)"}
+    if not ca or not obs_ca:
+        part = "agent" if not ca else "observability plane's agent"
+        return {"state": "built",
+                "why": f"{plane}'s platform is still installing (OpenChoreo's {part} has no CA yet)"}
     gh = services.github
     path = f"gitops/clusters/tools/planes/{plane}.yaml"
     branch = f"valxel/plane-{plane}"
-    text = registration(plane, str(out.get("domain", "")), ca,
-                        observability=os.environ.get("VALXEL_PLANE_OBSERVABILITY", "") or "nonprod")
+    text = registration(plane, str(out.get("domain", "")), ca, observability_ca=obs_ca)
     digest = hashlib.sha256(text.encode()).hexdigest()[:12]
     gh.put_file(repo=infra_repo, branch=branch, path=path, content=text, message=f"{thread_id}: register {plane}")
     pr = gh.open_pr(repo=infra_repo, branch=branch, title=f"Register data plane {plane}", files=[path],
                     labels=["valxel", "inception"],
                     body=(f"{plane} was built in {onboarding.name(provider)} {onboarding.noun(provider)} {account} for "
-                          f"the product gate {approver} approved. This registers it with the control plane (its "
-                          f"agent's CA, {digest}). Add it to gitops/clusters/tools/planes/kustomization.yaml if your "
-                          "repo lists planes there."))
+                          f"the product gate {approver} approved. This registers it and its observability plane with "
+                          f"the control plane (their agents' CAs, {digest}). Add it to "
+                          "gitops/clusters/tools/planes/kustomization.yaml if your repo lists planes there."))
     return {"state": "registering", "pr": pr.get("url"), "why": f"waiting for the pull request registering {plane}"}
 
 

@@ -115,6 +115,40 @@ def test_the_agent_ca_is_read_from_the_new_cluster():
     assert dataplanes.read_agent_ca("azure", aks, "tok", http=FakeHttp({})) == ""
     empty = FakeHttp({("GET", secret): Resp(body={"data": {}})})
     assert dataplanes.read_agent_ca("gcp", {"endpoint": "1.2.3.4"}, "tok", http=empty) == ""
+    obs = "/api/v1/namespaces/openchoreo-observability-plane/secrets/cluster-agent-tls"
+    http = FakeHttp({("GET", obs): Resp(body={"data": {"ca.crt": base64.b64encode(pem.encode()).decode()}})})
+    got = dataplanes.read_agent_ca("gcp", {"endpoint": "1.2.3.4"}, "tok", http=http,
+                                   secret_ref=dataplanes.OBSERVABILITY_SECRET)
+    assert got == pem and http.calls == [("GET", obs)]
+
+
+def _registering(monkeypatch, cas: dict, found: dict | None = None):
+    monkeypatch.setattr(dataplanes, "read_agent_ca", lambda provider, out, tok, secret_ref=dataplanes.AGENT_SECRET:
+                        cas.get(secret_ref[0], ""))
+    files: dict = {}
+    gh = SimpleNamespace(put_file=lambda **kw: files.__setitem__(kw["path"], kw["content"]),
+                         open_pr=lambda **kw: {"url": "https://pr/1"})
+    oc = SimpleNamespace(data_plane=lambda name: found or {"state": "absent", "name": name})
+    out = dataplanes._register(SimpleNamespace(github=gh, openchoreo=oc), "gcp", "p", "cln-prod",
+                               {"domain": "cln-prod.planes.example.com"}, {}, infra_repo="acme/infra",
+                               thread_id="t", approver="m", token=lambda *a: "tok")
+    return out, files
+
+
+def test_a_plane_waits_for_its_observability_plane_before_registering(monkeypatch):
+    out, files = _registering(monkeypatch, {"openchoreo-data-plane": "CA"})
+    assert out["state"] == "built" and "observability plane's agent" in out["why"] and not files
+
+
+def test_a_plane_reporting_to_another_observability_plane_is_registered_again(monkeypatch):
+    cas = {"openchoreo-data-plane": "CA", "openchoreo-observability-plane": "OBS"}
+    out, files = _registering(monkeypatch, cas, {"state": "ready", "name": "cln-prod", "observability": "nonprod"})
+    assert out["state"] == "registering" and "kind: ClusterObservabilityPlane" in files[
+        "gitops/clusters/tools/planes/cln-prod.yaml"]
+    out, files = _registering(monkeypatch, cas, {"state": "ready", "name": "cln-prod", "observability": "cln-prod"})
+    assert out["state"] == "registered" and not files
+    out, _ = _registering(monkeypatch, cas, {"state": "ready", "name": "cln-prod"})  # the server didn't say
+    assert out["state"] == "registered"
 
 
 def test_tokens_for_the_cluster_come_from_each_clouds_connection():

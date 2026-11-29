@@ -177,6 +177,24 @@ resource "google_project_iam_member" "crossplane_grants" {
   }
 }
 
+# The data plane's own secrets (what OpenChoreo's observability plane presents), which valxel-deploy
+# writes when it builds the plane: only secrets named valxel__..., never the products' or yours.
+data "google_project" "this" {
+  project_id = var.project
+}
+
+resource "google_project_iam_member" "deploy_plane_secrets" {
+  count   = var.mode == "full" ? 1 : 0
+  project = var.project
+  role    = "roles/secretmanager.admin"
+  member  = "serviceAccount:${google_service_account.valxel["deploy"].email}"
+  condition {
+    title       = "only the data plane's own secrets"
+    description = "Secrets whose names start valxel__ (the plane's), none other"
+    expression  = "resource.name.startsWith(\"projects/${data.google_project.this.number}/secrets/valxel__\")"
+  }
+}
+
 # The data plane's OpenTofu state, in this project: versioned, never public.
 resource "google_storage_bucket" "state" {
   count                       = var.mode == "full" ? 1 : 0

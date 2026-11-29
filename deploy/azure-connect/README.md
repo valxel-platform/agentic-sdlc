@@ -24,9 +24,12 @@ for the data plane's OpenTofu state:
 | `valxel-db-logins` | none: each product database's Entra admin, set by the catalog |
 | `valxel-cert-manager` | DNS Zone Contributor |
 | `valxel-external-secrets` | Key Vault Secrets User |
+| `valxel-observability` | Log Analytics Reader, Monitoring Reader (OpenChoreo's observer reads the plane's logs, traces and metrics) |
+| `valxel-telemetry` | Monitoring Metrics Publisher (the plane's collector writes products' metrics) |
 
-and gives `valxel-deploy` Azure Kubernetes Service RBAC Cluster Admin and Key Vault Crypto Officer, to
-build the cluster and its keys.
+and gives `valxel-deploy` Azure Kubernetes Service RBAC Cluster Admin, Key Vault Crypto Officer and Key
+Vault Secrets Officer, to build the cluster and its keys and put the observability plane's secrets in
+the plane's vault.
 
 Each identity has a federated credential that trusts only Valxel's workload identity, so there is
 no secret to create, store or rotate. Valxel signs in as one for a single job at a time.
