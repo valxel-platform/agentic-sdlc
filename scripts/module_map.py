@@ -173,6 +173,7 @@ CAPS = [
             "ops.signal_tokens",
             "ops.alarms",
             "ops.error_tracking",
+            "ops.trace_evidence",
             "ops.paging",
             "ops.lookback",
             "ops.servicenow",

@@ -36,6 +36,7 @@ from ..governance.prs import governance_pr
 from ..graph_events import event, now
 from ..state import last, merge_dict
 from . import remediation
+from .correlate import trace_ids
 from .signals import resolves, still_firing
 
 ACTIONS = ("flag_off", "rollback", "hotfix", "intent_change", "monitor")
@@ -298,8 +299,26 @@ def build_incident_graph(services, checkpointer=None):
             out.append(f"- it recommends: {x.get('description')}")
         return out
 
+    def evidence(state: IncidentState, ctx: dict) -> tuple[list[str], list[str]]:
+        """What the incident's own requests show (ops/trace_evidence.py): their spans, the change
+        running, their log lines and the errors' frames. Best effort; ([], []) when nothing names a trace."""
+        from . import trace_evidence
+
+        if not any(trace_ids(sig) for sig in ctx["signals"]):
+            return [], []
+        try:
+            snap = services.snapshot(state["product_id"])
+            got = trace_evidence.gather(services, product_id=state["product_id"], signals=ctx["signals"],
+                                        component=state.get("component", ""), runtime=dict(snap.product.runtime or {}),
+                                        data_class=str(snap.product.data_class or ""))
+        except Exception as exc:  # triage goes on from the rest
+            log.info("trace evidence for %s failed", state["incident_id"], exc_info=True)
+            return [f"(the incident's traces couldn't be read: {type(exc).__name__})"], []
+        return trace_evidence.brief(got)
+
     def triage(state: IncidentState) -> dict:
         ctx = context(state)
+        traced, traced_logs = evidence(state, ctx)
         tail = "\n".join([
             f"Triage incident {state['incident_id']} in {state['product_id']} (severity {state['severity']}).",
             "Signals (from monitoring, error trackers and reports):",
@@ -309,13 +328,19 @@ def build_incident_graph(services, checkpointer=None):
             *([untrusted.lines("openchoreo-analysis", analysis_lines(state["analysis"]))] if state.get("analysis") else []),
             untrusted.lines("joined-signals", [f"Joined because {s['labels']['joined_by']}: {s['title']}"
                                                for s in ctx["signals"] if (s.get("labels") or {}).get("joined_by")][-5:]),
+            *(["What the incident's own requests show (from their traces; structure only):",
+                untrusted.lines("traces", traced)] if traced else []),
+            *(["Log lines of those requests (by trace id):",
+               trace_logs := untrusted.lines("trace-logs", traced_logs)] if traced_logs else []),
             "Recent changes to the component (most recent first):",
             *[f"- {x['feature_id']} {x['title']}: released {x.get('released_at', '')}, flag "
               f"{'on' if x.get('flag_on') else 'off' if x.get('flag') else 'none'}" for x in ctx["suspects"][:10]],
             "Recent logs (may be partial):", logs := untrusted.lines("logs", (ctx["observed"].get("logs") or [])[-40:]),
             "Metrics:", untrusted.wrap("metrics", str(ctx["observed"].get("metrics") or {})[:1500]),
             *([f"Look again, because: {state['feedback']}"] if state.get("feedback") else []),
-            "Write Markdown: ## Summary, ## Impact, ## Likely cause, ## Proposed actions with one bullet per action:"
+            "When the requests' traces show where it failed and which change was running, base the likely cause on"
+            " them and say so; otherwise say what you inferred from."
+            " Write Markdown: ## Summary, ## Impact, ## Likely cause, ## Proposed actions with one bullet per action:"
             " '- flag_off: <feature id>', '- rollback: <repo>', '- hotfix: <repo>: <what to change>',"
             " '- intent_change: feature|initiative: <the new intent>' (when it works as built but not as users need),"
             " '- monitor: <why no action>'. Undo the smallest thing that stops it: turn the suspect feature's"
@@ -334,13 +359,12 @@ def build_incident_graph(services, checkpointer=None):
         # The triage session's span names the product traces it looked at (valxel.incident_trace_ids),
         # so the tool's Langfuse leads from the session to each request (GET /api/traces/{id}).
         from ..telemetry import labels
-        from .correlate import trace_ids
 
         seen = sorted(set().union(*(trace_ids(sig) for sig in ctx["signals"])) if ctx["signals"] else set())
         with labels(incident_id=state["incident_id"], incident_trace_ids=",".join(seen[:MAX_LINKED])):
             res = run_agent(services, role="ops", product_id=state["product_id"], thread_id=state["incident_id"],
                             phase="incident", skills=TRIAGE_SKILLS, tail=tail, stub_text=stub)
-        keep_case(state, ctx, tail, logs, stub, res.text)
+        keep_case(state, ctx, tail, [logs, *([trace_logs] if traced_logs else [])], stub, res.text)
         actions = parse_actions(res.text)
         if callable(getattr(services, "undo_plan", None)):
             try:  # dependents' flags first; no rollback the data can't survive (ops/undo.py)
@@ -351,7 +375,7 @@ def build_incident_graph(services, checkpointer=None):
                 "cost_usd": res.cost_usd, "tokens_used": res.tokens,
                 "events": [event("triage", "triaged", f"{len(actions)} actions proposed")]}
 
-    def keep_case(state: IncidentState, ctx: dict, tail: str, logs: str, stub: str, output: str) -> None:
+    def keep_case(state: IncidentState, ctx: dict, tail: str, logs: list[str], stub: str, output: str) -> None:
         """Each triage is an eval case (valxel_sdlc.evals), labeled with what fixed the incident when it
         closes. Logs are kept only for general data; for any other class the case says they're left out."""
         store = getattr(services, "evals", None)
@@ -362,8 +386,9 @@ def build_incident_graph(services, checkpointer=None):
             from ..eval_case import now as at
 
             data_class = services.snapshot(state["product_id"]).product.data_class
-            if data_class != "general" and logs:
-                tail = tail.replace(logs, "(logs not kept with the eval case for this data class)")
+            for block in logs if data_class != "general" else []:
+                if block:
+                    tail = tail.replace(block, "(logs not kept with the eval case for this data class)")
             n = sum(1 for e in state.get("events") or [] if e.get("node") == "triage" and e.get("kind") == "triaged")
             store.capture(EvalCase(
                 id=f"{state['incident_id']}:triage:{n + 1}", product_id=state["product_id"],

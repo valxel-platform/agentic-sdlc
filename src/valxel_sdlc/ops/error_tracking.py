@@ -65,20 +65,29 @@ def from_glitchtip(payload: dict, product_id: str) -> list[dict]:
     }]
 
 
-def enrich(signal: dict, base_url: str, token: str, opener=None) -> dict:
-    """Read the issue's latest event (Sentry-compatible API) for its trace id, endpoint and
-    environment. The address is GlitchTip's configured one, never taken from the alert."""
+def latest_event(signal: dict, base_url: str, token: str, *, opener=None, timeout: float = 3) -> dict | None:
+    """The signal's issue's latest event (Sentry-compatible API), or None. The address is GlitchTip's
+    configured one, never taken from the alert."""
     issue = (signal.get("labels") or {}).get("issue", "")
     if not (issue.isdigit() and base_url and token):
-        return signal
+        return None
     from urllib.request import Request, build_opener
 
     req = Request(f"{base_url.rstrip('/')}/api/0/issues/{issue}/events/latest/",
                   headers={"Authorization": f"Bearer {token}", "Accept": "application/json"})
     try:
-        with (opener or build_opener()).open(req, timeout=3) as resp:  # inside a webhook: keep it short
-            event = json.loads(resp.read().decode("utf-8"))
+        with (opener or build_opener()).open(req, timeout=timeout) as resp:
+            got = json.loads(resp.read().decode("utf-8"))
     except Exception:
+        return None
+    return got if isinstance(got, dict) else None
+
+
+def enrich(signal: dict, base_url: str, token: str, opener=None) -> dict:
+    """Read the issue's latest event (Sentry-compatible API) for its trace id, endpoint and
+    environment. The address is GlitchTip's configured one, never taken from the alert."""
+    event = latest_event(signal, base_url, token, opener=opener, timeout=3)  # inside a webhook: keep it short
+    if event is None:
         return signal
     tags = {}
     for t in event.get("tags") or []:
@@ -94,6 +103,35 @@ def enrich(signal: dict, base_url: str, token: str, opener=None) -> dict:
     if tags.get("environment"):
         out["env"] = tags["environment"]
     return out
+
+
+FRAMES = 6  # the innermost in-app frames triage sees
+
+
+def stack(signal: dict, base_url: str, token: str, *, with_message: bool, opener=None) -> dict:
+    """The issue's latest event, for triage: the exception's type, the innermost in-app frames
+    (file, function, line; never their variables or source) and, only when `with_message` (the
+    product's data class is general), the exception's message. {} if it can't be read."""
+    issue = (signal.get("labels") or {}).get("issue", "")
+    event = latest_event(signal, base_url, token, opener=opener, timeout=5)
+    if event is None:
+        return {}
+    for entry in event.get("entries") or []:
+        if not isinstance(entry, dict) or entry.get("type") != "exception":
+            continue
+        values = ((entry.get("data") or {}).get("values") or [])
+        if not values:
+            continue
+        exc = values[-1] if isinstance(values[-1], dict) else {}
+        frames = [f for f in ((exc.get("stacktrace") or {}).get("frames") or []) if isinstance(f, dict)]
+        mine = [f for f in frames if f.get("inApp")] or frames
+        out = {"issue": issue, "type": str(exc.get("type") or "")[:120],
+               "frames": [f"{f.get('filename') or f.get('module') or '?'}:{f.get('lineNo') or f.get('lineno') or '?'}"
+                          f" in {f.get('function') or '?'}" for f in mine[-FRAMES:]][::-1]}
+        if with_message and exc.get("value"):
+            out["message"] = str(exc["value"])[:300]
+        return out
+    return {}
 
 
 def api_token(product_id: str) -> str:

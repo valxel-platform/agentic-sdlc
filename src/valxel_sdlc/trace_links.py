@@ -121,3 +121,30 @@ def deployed_image(openchoreo, target: dict, rec: dict) -> str:
     except Exception:  # noqa: BLE001 - a lookup that fails only loses the link back
         return ""
     return str((got or {}).get("image") or "")
+
+
+SCAN = 200  # the product's newest features searched for an image
+
+
+def built_by(engine, product_id: str, version: str) -> list[dict]:
+    """The deployments (newest features first) whose image is `version` (a trace's service.version):
+    the feature, its release, the repo and commit, and the agent sessions that wrote it."""
+    from .telemetry import sessions
+
+    if not version:
+        return []
+    rows = sorted(engine._rows(product_id, "feature"), key=lambda r: r.get("seq", 0), reverse=True)[:SCAN]
+    out = []
+    for row in rows:
+        state = engine._state(row["feature_id"]) or {}
+        hits = [d for d in (state.get("deployments") or {}).values()
+                if isinstance(d, dict) and d.get("image") and d["image"] == version]
+        if not hits:
+            continue
+        release = state.get("release") or {}
+        out.append({"feature_id": row["feature_id"], "title": row.get("title", ""),
+                    "release": release.get("id") or release.get("version", ""),
+                    "deployments": [{k: d.get(k, "") for k in ("repo", "component", "env", "release", "sha")}
+                                    for d in hits],
+                    "sessions": sessions(engine.services.ledger.records(row["feature_id"]), engine.trace_link)})
+    return out
