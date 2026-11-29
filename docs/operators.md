@@ -391,6 +391,26 @@ it knows where the id is.
 A triage session's span names the product traces of the incident it looked at
 (`valxel.incident_trace_ids`), so the tool's Langfuse leads from the session to each request.
 
+**Triage reads the incident's own requests.** For up to three trace ids the incident's signals
+carry (those most signals share first), triage gets a brief before it reasons
+(`ops/trace_evidence.py`):
+
+- the request's spans, from OpenChoreo's observer (`query_trace_spans`, `get_span_details`): where
+  it failed (the deepest erroring span, with its status message), the slowest hop, and the agent's
+  steps (`invoke_agent`, `execute_tool`, ...). Of a span's attributes only structural ones are kept
+  (route, method, status code, error type, database or messaging system, model, tool name), never
+  bodies, prompts or people's details;
+- the image that was running (`service.version`), and the release, feature and commit that put it
+  there, so the cause names the change actually running;
+- the request's own log lines (the observer's logs, searched for the trace id);
+- each error report's exception type and innermost in-app frames from GlitchTip, and its message
+  only for products whose data class is `general`.
+
+All of it reaches the agent wrapped as untrusted, like the logs. Saved eval cases keep the request
+logs only for `general` products, as for the other logs. What can't be read (a trace sampled out or
+not indexed yet, no observer, no GlitchTip address) is said in the brief, and triage goes on from
+the rest.
+
 ### The product's file for the platform
 
 At the product gate the tool opens a "Telemetry for <PRODUCT>" pull request in the infrastructure

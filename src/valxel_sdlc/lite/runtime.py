@@ -324,7 +324,14 @@ class ComposeRuntime:
             return {"component": component, "env": env, "from": current, "to": previous, "actor": actor}
         return self._change(fn)
 
-    def observe(self, *, component, env, project=None, namespace=None, minutes=60) -> dict:
+    def trace_spans(self, *, trace_id, env, project=None, namespace=None, minutes=360) -> dict:
+        """No trace store on the lite VM: triage works from logs and signals."""
+        return {"available": False, "spans": []}
+
+    def span_details(self, *, trace_id, span_id) -> dict:
+        return {}
+
+    def observe(self, *, component, env, project=None, namespace=None, minutes=60, search="") -> dict:
         """What the component is doing: its containers' state and recent logs. Metrics come from the
         VM's Prometheus with the monitoring step."""
         data = self._read()
@@ -335,6 +342,8 @@ class ComposeRuntime:
         state = self._state(data, component, ns, env, proj)
         cp = self._compose_project(self._project_of(data, ns, env, proj), env)
         logs = self._host(data, ns, env, proj).logs(cp, short(component), minutes=minutes)
+        if search:
+            logs = [line for line in logs if search in line]
         return {"available": state == "ready", "logs": logs, "metrics": {}, "state": state,
                 "release": b["release"]}
 

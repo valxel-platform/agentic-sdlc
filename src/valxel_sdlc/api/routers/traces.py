@@ -16,8 +16,6 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from ... import trace_links
 
-SCAN = 200  # the product's newest features searched for the image
-
 
 def build(ctx: SimpleNamespace) -> APIRouter:
     api = APIRouter()
@@ -37,27 +35,6 @@ def build(ctx: SimpleNamespace) -> APIRouter:
         except Exception:  # noqa: BLE001 - unreadable governance: links that need it are left out
             return {}
 
-    def built_by(product_id: str, version: str) -> list[dict]:
-        """The deployments (newest features first) whose image is `version`."""
-        e = eng()
-        from ...telemetry import sessions
-
-        rows = sorted(e._rows(product_id, "feature"), key=lambda r: r.get("seq", 0), reverse=True)[:SCAN]
-        out = []
-        for row in rows:
-            state = e._state(row["feature_id"]) or {}
-            hits = [d for d in (state.get("deployments") or {}).values()
-                    if isinstance(d, dict) and d.get("image") and d["image"] == version]
-            if not hits:
-                continue
-            release = (state.get("release") or {})
-            out.append({"feature_id": row["feature_id"], "title": row.get("title", ""),
-                        "release": release.get("id") or release.get("version", ""),
-                        "deployments": [{k: d.get(k, "") for k in ("repo", "component", "env", "release", "sha")}
-                                        for d in hits],
-                        "sessions": sessions(e.services.ledger.records(row["feature_id"]), e.trace_link)})
-        return out
-
     @api.get("/traces/{trace_id}")
     def trace(trace_id: str, product: str, env: str = "production", version: str = "",
               user=Depends(current_user)) -> dict:
@@ -74,7 +51,7 @@ def build(ctx: SimpleNamespace) -> APIRouter:
                      "links": trace_links.product_links(templates(), tid, product, env, rt)}
         if version:
             out["version"] = version
-            out["built_by"] = built_by(product, version)
+            out["built_by"] = trace_links.built_by(eng(), product, version)
         return out
 
     return api
