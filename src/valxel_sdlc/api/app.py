@@ -34,6 +34,7 @@ from ..web.auth import AuthConfig, GitHubOAuth
 from .context import make_context
 from .routers import auth as auth_routes, evals, events, features, findings, intake, reports, signals, threads, workspaces
 from .routers import support as support_routes
+from .routers import traces as trace_routes
 from .routers.signals import record_review_effort  # noqa: F401 - importable from here as before
 
 
@@ -378,7 +379,7 @@ def create_app(engine: FeatureEngine | None = None, auth: AuthConfig | None = No
 
     api = APIRouter(prefix="/api")
     for group in (auth_routes, signals, evals, features, findings, workspaces, reports, threads, intake, events,
-                  support_routes):
+                  support_routes, trace_routes):
         api.include_router(group.build(ctx))
     app.include_router(api)
 

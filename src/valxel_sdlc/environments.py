@@ -177,6 +177,13 @@ def setup(services, *, product_id: str, tier: int, approver: str, infra_repo: st
                                                      infra_repo=infra_repo))
     else:
         step("clusters_pr", clusters)
+    if mode != "lite":
+        # The product's file for the platform's telemetry: its Grafana organization and the data
+        # class its agent traces get (platform_products.py).
+        from . import platform_products
+
+        step("telemetry_pr", lambda: platform_products.propose(services, product_id=product_id, cloud=cloud,
+                                                               infra_repo=infra_repo, thread_id=thread_id))
     step("environments", lambda: environments(services, product_id=product_id, approver=approver, mode=mode,
                                               planes=planes))
     return steps

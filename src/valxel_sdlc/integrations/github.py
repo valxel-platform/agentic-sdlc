@@ -143,6 +143,8 @@ class GitHub(Protocol):
     def upsert_comment(self, *, repo: str, number: int, marker: str, body: str) -> None: ...
     # Provisioning new repositories (see valxel_sdlc.provisioning); each call is idempotent.
     def get_file(self, *, repo: str, path: str, ref: str) -> str | None: ...  # ref '' = default branch
+    # The file names directly in a directory (not its subdirectories); [] if it isn't there.
+    def list_dir(self, *, repo: str, path: str, ref: str) -> list[str]: ...
     def get_bytes(self, *, repo: str, path: str, ref: str) -> bytes | None: ...  # a binary file (a screenshot)
     def head_sha(self, *, repo: str) -> str: ...  # the default branch's latest commit
     # The default branch's commits that changed path, newest first (shas): what a release reverts to.
@@ -390,6 +392,11 @@ class StubGitHub:
 
     def get_file(self, *, repo, path, ref):
         return self.files.get((repo, ref or "main", path))
+
+    def list_dir(self, *, repo, path, ref):
+        prefix = path.rstrip("/") + "/"
+        return sorted(p[len(prefix):] for (r, b, p) in self.files if r == repo and b == (ref or "main")
+                      and p.startswith(prefix) and "/" not in p[len(prefix):])
 
     def get_bytes(self, *, repo, path, ref):
         v = self.files.get((repo, ref or "main", path))
@@ -752,6 +759,12 @@ class GitHubRest:
         if not res or not isinstance(res, dict) or "content" not in res:
             return None
         return base64.b64decode(res["content"]).decode("utf-8")
+
+    def list_dir(self, *, repo, path, ref):
+        query = f"?ref={quote(ref, safe='')}" if ref else ""
+        res = self._call("GET", repo, f"/contents/{quote(path.rstrip('/'))}{query}", ok404=True)
+        return sorted(e["name"] for e in res if isinstance(e, dict) and e.get("type") == "file") \
+            if isinstance(res, list) else []
 
     def file_commits(self, *, repo, path, limit) -> list[str]:
         got = self._call("GET", repo, f"/commits?path={quote(path)}&per_page={int(limit)}")
