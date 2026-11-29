@@ -8,7 +8,8 @@ Valxel's: `valxel-deploy` (what your products need, scoped to the mode you chose
 
 In **full mode** it also makes the accounts your product's data plane (a GKE cluster Valxel builds in
 this project at the product gate) runs as, each with only its own roles: `valxel-nodes`,
-`valxel-crossplane`, `valxel-db-logins`, `valxel-cert-manager` and `valxel-external-secrets`, and a
+`valxel-crossplane`, `valxel-db-logins`, `valxel-cert-manager`, `valxel-external-secrets`,
+`valxel-observability` and `valxel-telemetry`, and a
 bucket (`<project>-valxel-state`) for the data plane's OpenTofu state. `valxel-deploy` can bind them to
 the cluster, but can't give any account a project role.
 

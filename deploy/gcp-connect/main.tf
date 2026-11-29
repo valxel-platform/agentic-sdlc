@@ -19,6 +19,9 @@
 #   valxel-db-logins         each product database's IAM admin: no database password anywhere
 #   valxel-cert-manager      proves the plane's domain to Let's Encrypt (Cloud DNS)
 #   valxel-external-secrets  reads your products' secrets in Secret Manager
+#   valxel-observability     reads the plane's logs, traces and metrics for OpenChoreo's observer (what
+#                            the plane's views and the tool's incident triage see); no changes
+#   valxel-telemetry         writes the products' traces and metrics (the plane's collectors)
 # and a bucket for the data plane's OpenTofu state, which stays in this project. Billing data: a BigQuery dataset for the Cloud Billing
 # export, which you turn on once in the console (Google has no API for that step).
 
@@ -55,7 +58,7 @@ locals {
     "sqladmin.googleapis.com", "servicenetworking.googleapis.com", "cloudkms.googleapis.com",
     "dns.googleapis.com", "secretmanager.googleapis.com", "pubsub.googleapis.com", "firestore.googleapis.com",
     "storage.googleapis.com", "artifactregistry.googleapis.com", "logging.googleapis.com",
-    "binaryauthorization.googleapis.com",
+    "binaryauthorization.googleapis.com", "cloudtrace.googleapis.com", "monitoring.googleapis.com",
   ] : [])
 
   # Full mode: the data plane's own accounts and their roles (see the top of this file).
@@ -68,6 +71,8 @@ locals {
     db-logins        = ["roles/cloudsql.client", "roles/cloudsql.instanceUser"]
     cert-manager     = ["roles/dns.admin"]
     external-secrets = ["roles/secretmanager.secretAccessor"]
+    observability    = ["roles/logging.viewer", "roles/cloudtrace.user", "roles/monitoring.viewer"]
+    telemetry        = ["roles/cloudtrace.agent", "roles/monitoring.metricWriter", "roles/logging.logWriter"]
   } : {}
   platform_grants = merge([for name, roles in local.platform : { for r in roles : "${name} ${r}" => { name = name, role = r } }]...)
   # The only project roles Crossplane may grant: what the catalog gives a product's account on its
