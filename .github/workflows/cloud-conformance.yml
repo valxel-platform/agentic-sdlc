@@ -9,7 +9,13 @@
 #                        cloudkms.signerVerifier on the key, storage.objectAdmin on the bucket,
 #                        cloudasset.viewer on the project, bigquery.dataViewer and jobUser for billing)
 #   GCP_PROJECT, GCP_CONFORMANCE_BUCKET, GCP_CONFORMANCE_KEY, GCP_BILLING_DATASET  (tests/live/)
-# Without them the job says so and passes, so a fork stays green.
+#
+# Azure (CP-122): the sandbox non-production subscription trusts this repository's main branch
+# through a federated credential on the nightly managed identity (platform-foundation
+# tofu/live/azure-sandbox, which prints these):
+#   AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID
+#   AZURE_CONFORMANCE_VAULT, AZURE_CONFORMANCE_KEY, AZURE_CONFORMANCE_CONTAINER  (tests/live/)
+# Without them a cloud's job says so and passes, so a fork stays green.
 name: cloud-conformance
 on:
   schedule: [{ cron: "23 7 * * *" }]
@@ -68,4 +74,42 @@ jobs:
           VALXEL_GCP_CONFORMANCE_BUCKET: ${{ vars.GCP_CONFORMANCE_BUCKET }}
           VALXEL_GCP_CONFORMANCE_KEY: ${{ vars.GCP_CONFORMANCE_KEY }}
           VALXEL_GCP_BILLING_DATASET: ${{ vars.GCP_BILLING_DATASET }}
-        run: python -m pytest -q tests/live
+        run: python -m pytest -q tests/live/test_gcp_conformance.py
+
+  azure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - id: configured
+        env:
+          CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+        run: |
+          if [ -z "$CLIENT_ID" ]; then
+            echo "::notice::AZURE_CLIENT_ID is not set: skipping the Azure conformance run"
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.configured.outputs.run == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - if: steps.configured.outputs.run == 'true'
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - if: steps.configured.outputs.run == 'true'
+        name: Federate GitHub's OIDC token into Azure credentials (no stored secret)
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - if: steps.configured.outputs.run == 'true'
+        run: pip install -r requirements.lock && pip install -e ".[dev,azure]"
+      - if: steps.configured.outputs.run == 'true'
+        env:
+          VALXEL_AZURE_LIVE: "1"
+          AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          VALXEL_AZURE_CONFORMANCE_VAULT: ${{ vars.AZURE_CONFORMANCE_VAULT }}
+          VALXEL_AZURE_CONFORMANCE_KEY: ${{ vars.AZURE_CONFORMANCE_KEY }}
+          VALXEL_AZURE_CONFORMANCE_CONTAINER: ${{ vars.AZURE_CONFORMANCE_CONTAINER }}
+        run: python -m pytest -q tests/live/test_azure_conformance.py

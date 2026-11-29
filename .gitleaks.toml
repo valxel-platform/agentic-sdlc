@@ -19,4 +19,6 @@ regexes = ['''c2lnbmF0dXJlLXZhbHVlLWhlcmU''', '''MIIEpAIBAAKCAQEAu1SU1LfVLPHCozM
 description = "Azure's built-in role definition IDs in the connect template (public, the same in every tenant)"
 condition = "AND"
 paths = ['''^deploy/azure-connect/main\.bicep$''']
-regexes = ['''14b46e9e-c2b7-41b4-b07b-48a6ebf60603''', '''12338af0-0e69-4776-bea7-57ae8d297424''', '''4633458b-17de-408a-b874-0445c86b69e6''']
+regexes = ['''14b46e9e-c2b7-41b4-b07b-48a6ebf60603''', '''12338af0-0e69-4776-bea7-57ae8d297424''', '''4633458b-17de-408a-b874-0445c86b69e6''',
+  # Key Vault Secrets Officer, Log Analytics Reader, Monitoring Metrics Publisher
+  '''b86a8fe4-44ce-4948-aee5-eccb2c155cd7''', '''73c42c96-874c-492b-b04d-ab87d138a893''', '''3913510d-42f4-4e42-8a64-420c390055eb''']
