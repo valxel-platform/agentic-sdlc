@@ -668,7 +668,13 @@ class OpenChoreoMcp:
                                                                    ("name", "data_plane", "dataplane", "data_plane_name"): name})
         except McpError:
             return {"state": "absent", "name": name}
-        return {"state": "ready" if dp else "absent", "name": name}
+        out = {"state": "ready" if dp else "absent", "name": name}
+        spec: dict = dp if isinstance(dp, dict) else {}
+        spec = spec["spec"] if isinstance(spec.get("spec"), dict) else spec
+        ref = spec.get("observabilityPlaneRef") or spec.get("observability_plane_ref")
+        if isinstance(ref, dict):  # only when the record says: absent from an older server's answer
+            out["observability"] = str(ref.get("name", ""))
+        return out
 
     def ensure_project(self, *, project, pipeline, namespace=None) -> str:
         scope = {**self._ns(namespace), _PROJECT: project}
