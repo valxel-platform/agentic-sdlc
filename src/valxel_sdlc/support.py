@@ -7,10 +7,14 @@ sign-in (web/oidc_provider.py), so it decides, at each sign-in:
 - Grafana: the product's own members (anyone who may see the product) and the workspace's Support
   group may open it, as Viewer; the workspace's admins and owners as Editor. It shows only that
   product's metrics, even on a plane products share (platform-foundation, docs/grafana.md).
-- MLflow: only the groups a workspace admin has granted it, per product (workspaces.support): agent
-  traces can hold prompts and tool data, so nobody has it until then.
+- MLflow: there is one per cluster, so products that share their workspace's clusters share it
+  (one for nonprod, one for prod), and a product with clusters of its own (always for PHI and
+  payments) has its own. Only the groups a workspace admin has granted may open it: per workspace
+  for the shared MLflow, per product for a product's own (workspaces.support). Agent traces can
+  hold prompts and tool data, so nobody has it until then. Inside a shared MLflow, people with it
+  see every sharing product's agent traces, filtered by product.
 
-Each sign-in is for one product: Grafana puts a person in that product's organization only.
+Each Grafana sign-in is for one product: Grafana puts a person in that product's organization only.
 """
 
 from __future__ import annotations
@@ -19,6 +23,7 @@ import os
 from dataclasses import dataclass
 
 PLANES = ("prod", "nonprod")
+PLANE_KEYS = {"nonprod": "non_production", "prod": "production"}
 EDITOR_ROLES = ("admin", "owner")
 
 
@@ -49,16 +54,36 @@ def grafana_url() -> str:
     return os.environ.get("VALXEL_GRAFANA_URL", "").rstrip("/")
 
 
-def mlflow_url(product_id: str, plane: str) -> str:
-    """The product's MLflow on a plane, from VALXEL_MLFLOW_URL
-    ("https://mlflow-{product}.{plane}.example.com"; {product} is the id in lower case)."""
+def clusters(product_id: str, runtime: dict | None) -> dict[str, str]:
+    """The product's cluster on each plane: product.yaml's runtime.data_planes (the workspace's
+    shared pair, or its own), else its own by name."""
+    from .environments import names
+
+    planes = (runtime or {}).get("data_planes") or {}
+    own = names(product_id)
+    return {plane: str(planes.get(key) or own[key]) for plane, key in PLANE_KEYS.items()}
+
+
+def shares(runtime: dict | None) -> bool:
+    return ((runtime or {}).get("cloud") or {}).get("placement") == "shared"
+
+
+def mlflow_scope(product_id: str, workspace: str, runtime: dict | None) -> str:
+    """Whose grant decides who opens the product's MLflow: its workspace's, when it shares the
+    workspace's clusters (and so their MLflow), else its own."""
+    return workspace if shares(runtime) and workspace else product_id
+
+
+def mlflow_url(cluster: str) -> str:
+    """A cluster's MLflow, from VALXEL_MLFLOW_URL ("https://mlflow.{cluster}.example.com"; the
+    platform puts it at mlflow.<the cluster's domain>)."""
     template = os.environ.get("VALXEL_MLFLOW_URL", "")
-    return template.format(product=product_id.lower(), plane=plane).rstrip("/") if template else ""
+    return template.format(cluster=cluster).rstrip("/") if template else ""
 
 
-def links(product_id: str, granted: Access) -> list[dict]:
+def links(product_id: str, granted: Access, planes: dict[str, str], shared: bool = False) -> list[dict]:
     """The Support page's links for the product, only those the person may open. Each goes through
-    the tool (/api/support/open), which signs them in to that product alone."""
+    the tool (/api/support/open), which signs them in. `planes` is the product's cluster per plane."""
     out = []
     base = f"/api/support/open?product={product_id}"
     if granted.grafana and grafana_url():
@@ -67,8 +92,11 @@ def links(product_id: str, granted: Access) -> list[dict]:
                     "href": f"{base}&to=grafana"})
     if granted.mlflow:
         for plane in PLANES:
-            if mlflow_url(product_id, plane):
-                out.append({"to": "mlflow", "plane": plane, "label": f"Agent traces ({plane})",
-                            "detail": "MLflow: what the product's agents did, step by step",
+            if planes.get(plane) and mlflow_url(planes[plane]):
+                out.append({"to": "mlflow", "plane": plane, "cluster": planes[plane],
+                            "label": f"Agent traces ({plane})",
+                            "detail": ("MLflow: what agents did, step by step. Shared by the workspace's products: "
+                                       f"filter by {product_id}" if shared else
+                                       "MLflow: what the product's agents did, step by step"),
                             "href": f"{base}&to=mlflow&plane={plane}"})
     return out

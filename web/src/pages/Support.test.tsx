@@ -50,7 +50,8 @@ describe("SupportPage", () => {
       detail({
         grafana_role: "Editor",
         settings: {
-          product: "FARM",
+          scope: "wrkspc-shared",
+          shared_by: ["FARM", "GARDEN"],
           mlflow_groups: [],
           version: 0,
           groups: [
@@ -61,13 +62,14 @@ describe("SupportPage", () => {
       }),
     );
     vi.mocked(api.setSupport).mockResolvedValue({
-      product: "FARM",
+      scope: "wrkspc-shared",
       mlflow_groups: ["support"],
       version: 1,
       groups: [],
     });
     render(<SupportPage />);
     const save = await screen.findByRole("button", { name: "Save trace access" });
+    expect(screen.getByText(/FARM, GARDEN/)).toBeTruthy();
     expect((save as HTMLButtonElement).disabled).toBe(true);
     await userEvent.click(screen.getByLabelText("Support"));
     await userEvent.click(save);

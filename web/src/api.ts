@@ -1669,6 +1669,7 @@ export interface SupportLink {
   href: string;
   role?: "Viewer" | "Editor";
   plane?: "prod" | "nonprod";
+  cluster?: string;
 }
 export interface SupportProduct {
   product: string;
@@ -1676,7 +1677,10 @@ export interface SupportProduct {
   links: SupportLink[];
 }
 export interface SupportSettings {
-  product: string;
+  /** Whose grant: the workspace's (its shared clusters' MLflow) or the product's own. */
+  scope: string;
+  /** The products sharing that MLflow, when it's the workspace's. */
+  shared_by?: string[];
   mlflow_groups: string[];
   version: number;
   by?: string;

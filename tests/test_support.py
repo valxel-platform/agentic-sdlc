@@ -22,7 +22,16 @@ from valxel_sdlc.workspaces import WorkspaceError
 WS = "wrkspc-shared"  # FARM and SHOP
 ISSUER = "http://testserver/api/oidc"
 GRAFANA_CB = "https://grafana.example.com/login/generic_oauth"
-MLFLOW_CB = "https://mlflow-farm.prod.example.com/oauth2/callback"
+# FARM shares the workspace's clusters (and so their MLflow); SHOP (payments) has its own.
+SHARED_PROD = "wrkspc-shared-prod"
+MLFLOW_CB = f"https://mlflow.{SHARED_PROD}.example.com/oauth2/callback"
+SHOP_CB = "https://mlflow.shop-prod.example.com/oauth2/callback"
+RUNTIMES = {
+    "FARM": {"cloud": {"placement": "shared", "workspace": WS},
+             "data_planes": {"non_production": "wrkspc-shared-nonprod", "production": SHARED_PROD}},
+    "SHOP": {"cloud": {"placement": "dedicated"},
+             "data_planes": {"non_production": "shop-nonprod", "production": "shop-prod"}},
+}
 
 
 def pem() -> str:
@@ -37,8 +46,10 @@ def sha(s: str) -> str:
 
 CLIENTS = [
     {"id": "grafana", "secret_sha256": sha("g-secret"), "redirect_uri": GRAFANA_CB, "kind": "grafana"},
-    {"id": "mlflow-farm-prod", "secret_sha256": sha("m-secret"), "redirect_uri": MLFLOW_CB, "kind": "mlflow",
-     "product": "FARM", "plane": "prod"},
+    {"id": "mlflow-shared-prod", "secret_sha256": sha("m-secret"), "redirect_uri": MLFLOW_CB, "kind": "mlflow",
+     "cluster": SHARED_PROD},
+    {"id": "mlflow-shop-prod", "secret_sha256": sha("s-secret"), "redirect_uri": SHOP_CB, "kind": "mlflow",
+     "cluster": "shop-prod"},
 ]
 
 
@@ -68,11 +79,13 @@ def test_mlflow_access_is_granted_per_product_by_existing_groups(engine):
     w = engine.services.workspaces
     w.bootstrap_owner(WS, {"github_login": "asha"})
     assert "support" in {g["slug"] for g in w.groups(WS)}
-    assert w.support("FARM") == {"product": "FARM", "mlflow_groups": [], "version": 0}
+    assert w.support("FARM") == {"scope": "FARM", "mlflow_groups": [], "version": 0}
     with pytest.raises(WorkspaceError, match="No such groups"):
         w.set_support("FARM", mlflow_groups=["nobody"], actor="asha")
     assert w.set_support("FARM", mlflow_groups=["support"], actor="asha")["version"] == 1
     assert w.support("SHOP")["mlflow_groups"] == []
+    # A workspace's own grant, for the MLflow its sharing products share.
+    assert w.set_support(WS, mlflow_groups=["support"], actor="asha")["scope"] == WS
     with pytest.raises(WorkspaceError):
         w.delete_group(WS, "support", actor="asha")  # in use
     assert "support.set" in [a["action"] for a in w.store.audit_log(WS)]
@@ -81,8 +94,8 @@ def test_mlflow_access_is_granted_per_product_by_existing_groups(engine):
 def test_clients_are_registered_exactly():
     with pytest.raises(ValueError, match="https"):
         clients_from_env(json.dumps([{**CLIENTS[0], "redirect_uri": "http://grafana.example.com/cb"}]))
-    with pytest.raises(ValueError, match="product and plane"):
-        clients_from_env(json.dumps([{**CLIENTS[1], "plane": ""}]))
+    with pytest.raises(ValueError, match="names its cluster"):
+        clients_from_env(json.dumps([{**CLIENTS[1], "cluster": ""}]))
     p = Provider(issuer=ISSUER, keys=Keys(pem()), clients=clients_from_env(json.dumps(CLIENTS)), codes=MemoryCodes())
     _, challenge = pkce()
     ok = {"client_id": "grafana", "redirect_uri": GRAFANA_CB, "response_type": "code", "scope": "openid email",
@@ -102,7 +115,11 @@ def client(engine, monkeypatch):
     monkeypatch.setenv("VALXEL_OIDC_SIGNING_KEY", pem())
     monkeypatch.setenv("VALXEL_OIDC_CLIENTS", json.dumps(CLIENTS))
     monkeypatch.setenv("VALXEL_GRAFANA_URL", "https://grafana.example.com")
-    monkeypatch.setenv("VALXEL_MLFLOW_URL", "https://mlflow-{product}.{plane}.example.com")
+    monkeypatch.setenv("VALXEL_MLFLOW_URL", "https://mlflow.{cluster}.example.com")
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(engine.services, "snapshot",
+                        lambda pid: SimpleNamespace(product=SimpleNamespace(runtime=RUNTIMES.get(pid))))
     w = engine.services.workspaces
     w.bootstrap_owner(WS, {"github_login": "asha"})
     for login, role in (("ben", "member"), ("sam", "viewer")):
@@ -196,26 +213,36 @@ def test_admins_edit_support_opens_any_product_and_mlflow_follows_the_grant(clie
     # Sam is a viewer of SHOP only, but in the Support group: FARM too, as Viewer; no MLflow yet.
     login(client, "sam")
     assert [p["product"] for p in client.get("/api/support").json()["products"]] == ["FARM", "SHOP"]
-    assert sign_in(client, "FARM", "mlflow", "mlflow-farm-prod", MLFLOW_CB, plane="prod")[0].status_code == 403
+    assert sign_in(client, "FARM", "mlflow", "mlflow-shared-prod", MLFLOW_CB, plane="prod")[0].status_code == 403
     assert client.put("/api/support/FARM/settings", json={"mlflow_groups": ["support"]}).status_code == 403
 
+    # FARM shares the workspace's MLflow, so its grant is the workspace's; SHOP's is its own.
     login(client, "asha")
     settings = client.get("/api/support/FARM").json()["settings"]
-    assert settings["mlflow_groups"] == [] and "support" in {g["slug"] for g in settings["groups"]}
+    assert settings["scope"] == WS and settings["shared_by"] == ["FARM"] and settings["mlflow_groups"] == []
+    assert client.get("/api/support/SHOP").json()["settings"]["scope"] == "SHOP"
     assert client.put("/api/support/FARM/settings", json={"mlflow_groups": ["support"]}).status_code == 200
+    assert engine.services.workspaces.support(WS)["mlflow_groups"] == ["support"]
+    assert engine.services.workspaces.support("SHOP")["mlflow_groups"] == []
 
     login(client, "sam")
     links = client.get("/api/support/FARM").json()["links"]
-    assert {(link["to"], link.get("plane", "")) for link in links} == {("grafana", ""), ("mlflow", "prod"),
-                                                                       ("mlflow", "nonprod")}
-    r, verifier = sign_in(client, "FARM", "mlflow", "mlflow-farm-prod", MLFLOW_CB, plane="prod")
+    assert {(link["to"], link.get("cluster", "")) for link in links} == {
+        ("grafana", ""), ("mlflow", SHARED_PROD), ("mlflow", "wrkspc-shared-nonprod")}
+    assert "filter by FARM" in next(link for link in links if link["to"] == "mlflow")["detail"]
+    r, verifier = sign_in(client, "FARM", "mlflow", "mlflow-shared-prod", MLFLOW_CB, plane="prod")
     assert r.status_code == 303 and r.headers["location"].startswith(MLFLOW_CB)
     code = parse_qs(urlparse(r.headers["location"]).query)["code"][0]
-    claims = jwt.decode(exchange(client, code, verifier, "mlflow-farm-prod", "m-secret", MLFLOW_CB).json()["id_token"],
-                        options={"verify_signature": False})
-    assert claims["groups"] == ["mlflow:FARM"] and claims["aud"] == "mlflow-farm-prod"
-    # The note is for FARM prod: the same client can't be opened for another plane's note.
-    assert sign_in(client, "FARM", "mlflow", "mlflow-farm-prod", MLFLOW_CB, plane="nonprod")[0].status_code == 403
+    tokens = exchange(client, code, verifier, "mlflow-shared-prod", "m-secret", MLFLOW_CB).json()
+    claims = jwt.decode(tokens["id_token"], options={"verify_signature": False})
+    assert claims["groups"] == [f"mlflow:{SHARED_PROD}"] and claims["aud"] == "mlflow-shared-prod"
+    # The note is for the shared prod cluster: nonprod's note can't open it.
+    assert sign_in(client, "FARM", "mlflow", "mlflow-shared-prod", MLFLOW_CB, plane="nonprod")[0].status_code == 403
+    # SHOP's own MLflow: not granted. And granted, a SHOP note still can't open the shared one.
+    assert sign_in(client, "SHOP", "mlflow", "mlflow-shop-prod", SHOP_CB, plane="prod")[0].status_code == 403
+    engine.services.workspaces.set_support("SHOP", mlflow_groups=["support"], actor="asha")
+    assert sign_in(client, "SHOP", "mlflow", "mlflow-shared-prod", MLFLOW_CB, plane="prod")[0].status_code == 403
+    assert sign_in(client, "SHOP", "mlflow", "mlflow-shop-prod", SHOP_CB, plane="prod")[0].status_code == 303
 
     signins = [a for a in engine.services.workspaces.store.audit_log(WS) if a["action"] == "support.signin"]
     assert signins and all("client" in a["detail"] for a in signins)
@@ -250,7 +277,7 @@ def test_a_refresh_rotates_and_a_reused_one_ends_the_line(client):
     assert refresh(client, second["refresh_token"]).json()["error"] == "invalid_grant"
     # Only the client it was issued to may use it.
     third = signed_in_tokens(client)["refresh_token"]
-    assert refresh(client, third, "mlflow-farm-prod", "m-secret").json()["error"] == "invalid_grant"
+    assert refresh(client, third, "mlflow-shared-prod", "m-secret").json()["error"] == "invalid_grant"
 
 
 def test_removed_from_the_workspace_ends_it_at_the_next_refresh(client, engine):
