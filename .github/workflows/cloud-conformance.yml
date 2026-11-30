@@ -17,6 +17,12 @@
 # tofu/live/azure-sandbox, which prints these as agentic_sdlc_secrets; secrets too):
 #   AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID
 #   AZURE_CONFORMANCE_VAULT, AZURE_CONFORMANCE_KEY, AZURE_CONFORMANCE_CONTAINER  (tests/live/)
+#
+# AWS (CP-133): the sandbox non-production account trusts this repository's main branch through its
+# gh-nightly role (GitHub's OIDC provider, audience sts.amazonaws.com; platform-foundation
+# tofu/live/aws-sandbox, which prints these as agentic_sdlc_secrets; secrets too):
+#   AWS_CONFORMANCE_ROLE_ARN, AWS_CONFORMANCE_REGION
+#   AWS_CONFORMANCE_KEY, AWS_CONFORMANCE_BUCKET, AWS_SANDBOX_ACCOUNT  (tests/live/)
 # Without them a cloud's job says so and passes, so a fork stays green.
 name: cloud-conformance
 on:
@@ -115,3 +121,41 @@ jobs:
           VALXEL_AZURE_CONFORMANCE_KEY: ${{ secrets.AZURE_CONFORMANCE_KEY }}
           VALXEL_AZURE_CONFORMANCE_CONTAINER: ${{ secrets.AZURE_CONFORMANCE_CONTAINER }}
         run: python -m pytest -q tests/live/test_azure_conformance.py
+
+  aws:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - id: configured
+        env:
+          ROLE: ${{ secrets.AWS_CONFORMANCE_ROLE_ARN }}
+        run: |
+          if [ -z "$ROLE" ]; then
+            echo "::notice::The AWS_CONFORMANCE_ROLE_ARN secret is not set: skipping the AWS conformance run"
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.configured.outputs.run == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - if: steps.configured.outputs.run == 'true'
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - if: steps.configured.outputs.run == 'true'
+        name: Federate GitHub's OIDC token into an AWS role (no stored key)
+        uses: aws-actions/configure-aws-credentials@e3dd6a429d7300a6a4c196c26e071d42e0343502 # v4.0.2
+        with:
+          role-to-assume: ${{ secrets.AWS_CONFORMANCE_ROLE_ARN }}
+          aws-region: ${{ secrets.AWS_CONFORMANCE_REGION }}
+          role-session-name: cloud-conformance
+          mask-aws-account-id: true
+      - if: steps.configured.outputs.run == 'true'
+        run: pip install -r requirements.lock && pip install -e ".[dev,aws]"
+      - if: steps.configured.outputs.run == 'true'
+        env:
+          VALXEL_AWS_LIVE: "1"
+          VALXEL_AWS_CONFORMANCE_KEY: ${{ secrets.AWS_CONFORMANCE_KEY }}
+          VALXEL_AWS_CONFORMANCE_BUCKET: ${{ secrets.AWS_CONFORMANCE_BUCKET }}
+          VALXEL_AWS_SANDBOX_ACCOUNT: ${{ secrets.AWS_SANDBOX_ACCOUNT }}
+        run: python -m pytest -q tests/live/test_aws_conformance.py
