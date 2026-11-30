@@ -259,9 +259,11 @@ describe("live pill", () => {
     globalThis.EventSource = FakeSource as unknown as typeof EventSource;
     await renderApp("/today");
     expect(await screen.findByText("Reconnecting…")).toBeInTheDocument();
-    FakeSource.instances[0]?.open();
+    // The stream is made in an effect after that first render: wait for it, or open() reaches nothing.
+    await vi.waitFor(() => expect(FakeSource.instances).toHaveLength(1));
+    FakeSource.instances[0].open();
     expect(await screen.findByText("Live")).toBeInTheDocument();
-    FakeSource.instances[0]?.fail();
+    FakeSource.instances[0].fail();
     expect(await screen.findByText("Reconnecting…")).toBeInTheDocument();
   });
 });

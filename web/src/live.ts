@@ -74,6 +74,8 @@ export function useLiveStatus(): boolean {
   useEffect(() => {
     ensure();
     statusListeners.add(setC);
+    // The stream may have opened (or dropped) between the first render and this subscription.
+    setC(connected);
     return () => {
       statusListeners.delete(setC);
     };
