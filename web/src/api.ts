@@ -1706,6 +1706,7 @@ export interface SupportLogs {
   component: string;
   env: string;
   minutes: number;
+  until?: string | null;
   available: boolean;
   lines: string[];
 }
@@ -1734,7 +1735,10 @@ export interface SupportTrace {
 export const api = {
   support: () => request<{ products: SupportProduct[]; configured: boolean }>("GET", "/support"),
   supportProduct: (id: string) => request<SupportDetail>("GET", `/support/${encodeURIComponent(id)}`),
-  supportLogs: (id: string, q: { component: string; env: string; minutes: number; search: string }) =>
+  supportLogs: (
+    id: string,
+    q: { component: string; env: string; minutes: number; search: string; until?: string },
+  ) =>
     request<SupportLogs>(
       "GET",
       `/support/${encodeURIComponent(id)}/logs?${new URLSearchParams({
@@ -1742,6 +1746,7 @@ export const api = {
         env: q.env,
         minutes: String(q.minutes),
         search: q.search,
+        ...(q.until ? { until: q.until } : {}),
       })}`,
     ),
   supportTrace: (id: string, traceId: string, env: string) =>

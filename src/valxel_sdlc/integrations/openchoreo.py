@@ -69,7 +69,9 @@ class OpenChoreo(Protocol):
                        namespace: str | None = None) -> str: ...
     # Operations: what a component is doing in an environment, and putting its previous release back.
     def observe(self, *, component: str, env: str, project: str | None = None, namespace: str | None = None,
-                minutes: int = 60, search: str = "") -> dict: ...  # {"available", "logs": [str], "metrics": {...}}
+                minutes: int = 60, search: str = "",
+                until: datetime | None = None) -> dict: ...  # {"available", "logs": [str], "metrics": {...}}
+    # until: the window's end (default now); the window is [until - minutes, until].
     # One request's trace from the observability plane (OpenChoreo 1.3's observer): its spans,
     # [{"span_id", "name", "kind", "parent", "start", "end", "duration_ms", "status", "message"}],
     # and one span's attributes. available=False when the observer can't say.
@@ -282,7 +284,7 @@ class StubOpenChoreo:
         with self._lock:
             self.env_bindings.pop((component, env), None)
 
-    def observe(self, *, component, env, project=None, namespace=None, minutes=60, search="") -> dict:
+    def observe(self, *, component, env, project=None, namespace=None, minutes=60, search="", until=None) -> dict:
         got = dict(self.observations.get((component, env)) or {"available": True, "logs": [], "metrics": {}})
         if search:
             got["logs"] = [line for line in got.get("logs") or [] if search in line]
@@ -857,14 +859,14 @@ class OpenChoreoMcp:
             return self._observer_clients[url]
 
     # -- operations
-    def observe(self, *, component, env, project=None, namespace=None, minutes=60, search="") -> dict:
+    def observe(self, *, component, env, project=None, namespace=None, minutes=60, search="", until=None) -> dict:
         """Recent logs and metrics from OpenChoreo's observability plane: its own MCP server in 1.3
         (openchoreo-observer), else tools on the main one. Neither: available=False, and triage works
         from the alerts alone. `search`: only log lines with it (a trace id, say)."""
         observer = self._observer_for(env, namespace)
         if observer is not None:
             return self._observe_observer(observer, component=component, env=env, project=project, namespace=namespace,
-                                          minutes=minutes, search=search)
+                                          minutes=minutes, search=search, until=until)
         scope = {**self._scope(component, project, namespace), _ENV: env,
                  ("since_minutes", "minutes", "duration_minutes", "window_minutes"): minutes,
                  **({("search_phrase", "search", "query"): search} if search else {})}
@@ -885,10 +887,11 @@ class OpenChoreoMcp:
             pass
         return out
 
-    def _observe_observer(self, observer: McpTools, *, component, env, project, namespace, minutes, search="") -> dict:
+    def _observe_observer(self, observer: McpTools, *, component, env, project, namespace, minutes, search="",
+                          until: datetime | None = None) -> dict:
         """OpenChoreo 1.3's observer: query_component_logs, query_resource_metrics and
-        query_http_metrics, each over [now - minutes, now]."""
-        end = datetime.now(UTC)
+        query_http_metrics, each over [until - minutes, until] (until: now by default)."""
+        end = until or datetime.now(UTC)
         start = end - timedelta(minutes=minutes)
         base = {"namespace": namespace or self.default_namespace, "project": project or "", "component": component,
                 "environment": env, "start_time": start.strftime("%Y-%m-%dT%H:%M:%SZ"),

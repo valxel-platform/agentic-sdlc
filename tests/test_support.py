@@ -344,7 +344,12 @@ def test_support_reads_a_products_logs_and_traces_through_the_observer_and_only_
     assert got["available"] and len(got["lines"]) == support.MAX_LOG_LINES and got["minutes"] == 24 * 60
     # Every read is pinned to the product's own namespace and project, whatever is asked.
     assert oc.calls[-1] == ("observe", {"component": "farm-api", "env": "production", "project": "farm",
-                                        "namespace": "acme", "minutes": 1440, "search": ""})
+                                        "namespace": "acme", "minutes": 1440, "search": "", "until": None})
+    # A dashboard panel's link reads the window it shows: Grafana gives its end in epoch milliseconds.
+    got = client.get("/api/support/FARM/logs", params={"component": "farm-api", "minutes": 30,
+                                                       "until": "1764500000000"}).json()
+    assert got["until"] == "2025-11-30T10:53:20+00:00"
+    assert oc.calls[-1][1]["until"].isoformat() == "2025-11-30T10:53:20+00:00"
     assert client.get("/api/support/FARM/logs", params={"component": "shop-api"}).status_code == 400
     assert client.get("/api/support/FARM/logs", params={"component": "farm-api", "env": "qa"}).status_code == 400
     assert client.get("/api/support/SHOP/logs", params={"component": "shop-api"}).status_code == 403
@@ -367,3 +372,11 @@ def test_support_reads_a_products_logs_and_traces_through_the_observer_and_only_
     assert client.put("/api/support/SHOP/settings", json={"mlflow_groups": ["support"]}).status_code == 200
     login(client, "sam")
     assert client.get("/api/support/SHOP/logs", params={"component": "shop-api"}).status_code == 200
+
+
+def test_a_logs_window_ends_now_unless_a_past_time_is_given():
+    assert support.window_end("") is None
+    assert support.window_end("2999-01-01T00:00:00Z") is None  # the future reads up to now
+    assert support.window_end("yesterday") is None
+    assert support.window_end("2026-11-30T10:00:00Z").isoformat() == "2026-11-30T10:00:00+00:00"
+    assert support.window_end("2026-11-30T10:00:00").tzinfo is not None

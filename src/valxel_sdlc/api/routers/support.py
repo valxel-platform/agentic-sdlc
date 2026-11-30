@@ -166,23 +166,29 @@ def build(ctx: SimpleNamespace) -> APIRouter:
 
     @api.get("/support/{product_id}/logs")
     def logs(product_id: str, component: str, env: str = "production", minutes: int = 60, search: str = "",
-             user=Depends(current_user)) -> dict:
+             until: str = "", user=Depends(current_user)) -> dict:
+        """`until` (ISO 8601, or epoch milliseconds as Grafana's links give it) ends the window; now by
+        default. A dashboard's panel links here with its own time range."""
         sc, _ = reading(user, product_id, "logs", env)
         if component not in sc.components:
             raise HTTPException(400, f"{component} isn't one of {product_id}'s components")
         minutes = max(5, min(minutes, 24 * 60))
         search = search.strip()[:200]
+        end = support.window_end(until)
         try:
             got = eng().services.openchoreo.observe(component=component, env=env, project=sc.project,
-                                                    namespace=sc.namespace, minutes=minutes, search=search)
+                                                    namespace=sc.namespace, minutes=minutes, search=search,
+                                                    until=end)
         except Exception:  # the observer's failure is said (available: false), not raised
             log.warning("support logs: %s %s %s", product_id, component, env, exc_info=True)
             got = {"available": False}
         lines = [str(x)[:support.MAX_LINE] for x in (got.get("logs") or [])][-support.MAX_LOG_LINES:]
         audit(user, product_id, "support.logs", {"component": component, "env": env, "minutes": minutes,
-                                                 "search": bool(search), "lines": len(lines)})
+                                                 "until": end.isoformat() if end else "", "search": bool(search),
+                                                 "lines": len(lines)})
         return {"product": product_id, "component": component, "env": env, "minutes": minutes,
-                "available": bool(got.get("available")), "lines": lines}
+                "until": end.isoformat() if end else None, "available": bool(got.get("available")),
+                "lines": lines}
 
     @api.get("/support/{product_id}/traces/{trace_id}")
     def trace(product_id: str, trace_id: str, env: str = "production", user=Depends(current_user)) -> dict:

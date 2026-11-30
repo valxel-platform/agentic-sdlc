@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import {
   api,
   type SupportDetail,
@@ -15,7 +16,38 @@ import {
  * its members and the workspace's Support group view, admins edit, and MLflow is open only to the
  * groups an admin grants it.
  */
+/**
+ * What a link asks the page to open: a Grafana panel's link carries the product, component,
+ * environment and its time range (epoch ms, $__from and $__to), or a trace id.
+ */
+export interface SupportFocus {
+  product: string;
+  component?: string;
+  env?: string;
+  minutes?: number;
+  until?: string;
+  trace?: string;
+}
+
+function focusFrom(params: URLSearchParams): SupportFocus | null {
+  const product = params.get("product");
+  if (!product) return null;
+  const from = Number(params.get("from"));
+  const to = Number(params.get("to"));
+  const windowed = Number.isFinite(from) && Number.isFinite(to) && to > from && from > 0;
+  return {
+    product,
+    component: params.get("component") ?? undefined,
+    env: params.get("env") ?? undefined,
+    minutes: windowed ? Math.min(1440, Math.max(5, Math.ceil((to - from) / 60000))) : undefined,
+    until: windowed ? String(to) : undefined,
+    trace: params.get("trace") ?? undefined,
+  };
+}
+
 export function SupportPage() {
+  const [params] = useSearchParams();
+  const focus = focusFrom(params);
   const [products, setProducts] = useState<SupportProduct[] | null>(null);
   const [configured, setConfigured] = useState(true);
   const [err, setErr] = useState("");
@@ -59,13 +91,24 @@ export function SupportPage() {
           <p>Ask a workspace admin to add you to the product, or to the workspace's Support group.</p>
         </div>
       ) : (
-        products.map((p) => <ProductSupport key={p.product} product={p} />)
+        products.map((p) => (
+          <ProductSupport
+            key={p.product}
+            product={p}
+            focus={focus?.product === p.product ? focus : undefined}
+          />
+        ))
       )}
     </>
   );
 }
 
-function ProductSupport({ product }: { product: SupportProduct }) {
+function ProductSupport({ product, focus }: { product: SupportProduct; focus?: SupportFocus }) {
+  const here = useRef<HTMLElement>(null);
+  const focused = Boolean(focus);
+  useEffect(() => {
+    if (focused) here.current?.scrollIntoView?.({ block: "start" });
+  }, [focused]);
   const [detail, setDetail] = useState<SupportDetail | null>(null);
   const load = useCallback(() => {
     api
@@ -77,7 +120,7 @@ function ProductSupport({ product }: { product: SupportProduct }) {
   const links = detail?.links ?? product.links;
 
   return (
-    <section className="panel" aria-label={`Support for ${product.name}`}>
+    <section className="panel" aria-label={`Support for ${product.name}`} ref={here}>
       <div className="pad">
         <h2>
           {product.name} <span className="small muted">{product.product}</span>
@@ -100,7 +143,7 @@ function ProductSupport({ product }: { product: SupportProduct }) {
           </p>
         )}
         {detail?.observe && detail.observe.traces && (
-          <Observe productId={product.product} observe={detail.observe} />
+          <Observe productId={product.product} observe={detail.observe} focus={focus} />
         )}
         {detail?.settings && <TraceAccess productId={product.product} detail={detail} onSaved={load} />}
       </div>
@@ -201,26 +244,39 @@ const WINDOWS: [number, string][] = [
 function Observe({
   productId,
   observe,
+  focus,
 }: {
   productId: string;
   observe: NonNullable<SupportDetail["observe"]>;
+  focus?: SupportFocus;
 }) {
-  const [env, setEnv] = useState(observe.environments[observe.environments.length - 1] ?? "production");
-  const [component, setComponent] = useState(observe.components[0] ?? "");
-  const [minutes, setMinutes] = useState(60);
+  const pick = (want: string | undefined, from: string[], fallback: string) =>
+    want && from.includes(want) ? want : fallback;
+  const [env, setEnv] = useState(
+    pick(
+      focus?.env,
+      observe.environments,
+      observe.environments[observe.environments.length - 1] ?? "production",
+    ),
+  );
+  const [component, setComponent] = useState(
+    pick(focus?.component, observe.components, observe.components[0] ?? ""),
+  );
+  const [minutes, setMinutes] = useState(focus?.minutes ?? 60);
+  const [until, setUntil] = useState(focus?.until ?? "");
   const [search, setSearch] = useState("");
-  const [traceId, setTraceId] = useState("");
+  const [traceId, setTraceId] = useState(focus?.trace ?? "");
   const [logs, setLogs] = useState<SupportLogs | null>(null);
   const [trace, setTrace] = useState<SupportTrace | null>(null);
   const [busy, setBusy] = useState("");
   const [err, setErr] = useState("");
 
-  async function readLogs(e: React.FormEvent) {
-    e.preventDefault();
+  async function readLogs(e?: React.FormEvent) {
+    e?.preventDefault();
     setErr("");
     setBusy("logs");
     try {
-      setLogs(await api.supportLogs(productId, { component, env, minutes, search }));
+      setLogs(await api.supportLogs(productId, { component, env, minutes, search, until }));
     } catch (ex) {
       setErr((ex as Error).message);
     } finally {
@@ -228,8 +284,8 @@ function Observe({
     }
   }
 
-  async function readTrace(e: React.FormEvent) {
-    e.preventDefault();
+  async function readTrace(e?: React.FormEvent) {
+    e?.preventDefault();
     setErr("");
     if (!/^[0-9a-f-]{32,35}$/i.test(traceId.trim())) {
       setErr("Enter a trace id: 32 hex characters, or an X-Ray id (1-…-…)");
@@ -244,6 +300,20 @@ function Observe({
       setBusy("");
     }
   }
+
+  // A link opens what it asks for once: the dashboard's window of logs, or the trace.
+  const opened = useRef(false);
+  useEffect(() => {
+    if (!focus || opened.current) return;
+    opened.current = true;
+    if (focus.trace) void readTrace();
+    else if (focus.component && observe.logs) void readLogs();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focus]);
+
+  const windowOptions: [number, string][] = WINDOWS.some(([m]) => m === minutes)
+    ? WINDOWS
+    : [...WINDOWS, [minutes, `${minutes} minutes`]];
 
   return (
     <div className="observe">
@@ -269,7 +339,7 @@ function Observe({
           <label className="field inline">
             Last{" "}
             <select value={minutes} onChange={(e) => setMinutes(Number(e.target.value))}>
-              {WINDOWS.map(([m, label]) => (
+              {windowOptions.map(([m, label]) => (
                 <option key={m} value={m}>
                   {label}
                 </option>
@@ -287,6 +357,14 @@ function Observe({
           <button className="btn" type="submit" disabled={!component || busy === "logs"}>
             {busy === "logs" ? "Reading…" : "Read logs"}
           </button>
+          {until && (
+            <p className="small muted">
+              Ending {new Date(Number(until)).toLocaleString()}, the dashboard's window.{" "}
+              <button type="button" className="textlink" onClick={() => setUntil("")}>
+                Read up to now instead
+              </button>
+            </p>
+          )}
         </form>
       ) : (
         <p className="small muted">

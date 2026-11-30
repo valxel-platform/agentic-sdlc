@@ -461,6 +461,10 @@ Span attributes are limited to the structural ones triage keeps, and an error's 
 unless the data class is `general`. Each read is recorded in the audit (`support.logs`,
 `support.trace`), without its contents.
 
+A product's Grafana dashboard links here: each panel opens the Support page at the same
+component, environment and time window, and reads those logs (`/support?product=&component=&env=&from=&to=`,
+epoch milliseconds; `trace=` opens a request's trace instead).
+
 Configure the provider with:
 
 - `VALXEL_OIDC_ISSUER`: `<VALXEL_PUBLIC_URL>/api/oidc` (discovery at `/.well-known/openid-configuration`).

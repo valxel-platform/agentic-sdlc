@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
+from datetime import UTC, datetime
 
 PLANES = ("prod", "nonprod")
 PLANE_KEYS = {"nonprod": "non_production", "prod": "production"}
@@ -137,3 +138,19 @@ def may_read(granted: Access, what: str, data_class: str) -> bool:
     if what == "logs":
         return data_class == "general" or granted.mlflow
     return what == "traces"
+
+
+def window_end(until: str) -> datetime | None:
+    """A logs window's end: ISO 8601 or epoch milliseconds (Grafana's $__to). None means now; so does
+    anything unreadable or in the future (a link's oddity reads up to now rather than failing)."""
+    text = (until or "").strip()
+    if not text:
+        return None
+    try:
+        end = (datetime.fromtimestamp(int(text) / 1000, UTC) if text.isdigit()
+               else datetime.fromisoformat(text.replace("Z", "+00:00")))
+    except (ValueError, OverflowError, OSError):
+        return None
+    if end.tzinfo is None:
+        end = end.replace(tzinfo=UTC)
+    return None if end >= datetime.now(UTC) else end

@@ -331,7 +331,7 @@ class ComposeRuntime:
     def span_details(self, *, trace_id, span_id, env=None, namespace=None) -> dict:
         return {}
 
-    def observe(self, *, component, env, project=None, namespace=None, minutes=60, search="") -> dict:
+    def observe(self, *, component, env, project=None, namespace=None, minutes=60, search="", until=None) -> dict:
         """What the component is doing: its containers' state and recent logs. Metrics come from the
         VM's Prometheus with the monitoring step."""
         data = self._read()
