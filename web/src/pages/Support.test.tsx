@@ -83,4 +83,70 @@ describe("SupportPage", () => {
     expect(await screen.findByText("No products to support")).toBeTruthy();
     expect(screen.getByRole("status").textContent).toMatch(/isn't set up/);
   });
+  it("reads a product's logs and looks up a request's trace", async () => {
+    vi.mocked(api.supportProduct).mockResolvedValue(
+      detail({
+        observe: {
+          components: ["farm-api"],
+          environments: ["staging", "production"],
+          logs: true,
+          traces: true,
+        },
+      }),
+    );
+    vi.mocked(api.supportLogs).mockResolvedValue({
+      component: "farm-api",
+      env: "production",
+      minutes: 60,
+      available: true,
+      lines: ["GET /orders 200", "POST /orders 500"],
+    });
+    vi.mocked(api.supportTrace).mockResolvedValue({
+      trace_id: "4bf92f3577b34da6a3ce929d0e0e4736",
+      env: "production",
+      available: true,
+      summary: {
+        spans: 2,
+        errors: 2,
+        request: { name: "POST /orders", duration_ms: 900, status: "error" },
+        failed_at: { name: "INSERT orders", duration_ms: 850 },
+      },
+      spans: [
+        { span_id: "a", parent: null, name: "POST /orders", duration_ms: 900, status: "error" },
+        { span_id: "b", parent: "a", name: "INSERT orders", duration_ms: 850, status: "error" },
+      ],
+    });
+    const user = userEvent.setup();
+    render(<SupportPage />);
+    await user.click(await screen.findByRole("button", { name: /read logs/i }));
+    expect(vi.mocked(api.supportLogs)).toHaveBeenCalledWith("FARM", {
+      component: "farm-api",
+      env: "production",
+      minutes: 60,
+      search: "",
+    });
+    expect((await screen.findByLabelText("Log lines")).textContent).toContain("POST /orders 500");
+
+    await user.type(screen.getByLabelText(/request trace id/i), "not-a-trace");
+    await user.click(screen.getByRole("button", { name: /look up/i }));
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(vi.mocked(api.supportTrace)).not.toHaveBeenCalled();
+    await user.clear(screen.getByLabelText(/request trace id/i));
+    await user.type(screen.getByLabelText(/request trace id/i), "4bf92f3577b34da6a3ce929d0e0e4736");
+    await user.click(screen.getByRole("button", { name: /look up/i }));
+    expect(await screen.findByText(/failed at/i)).toBeTruthy();
+    expect(screen.getByLabelText("Request trace").textContent).toContain("INSERT orders");
+  });
+
+  it("says why log lines are closed when the product's data isn't general", async () => {
+    vi.mocked(api.supportProduct).mockResolvedValue(
+      detail({
+        observe: { components: ["shop-api"], environments: ["production"], logs: false, traces: true },
+      }),
+    );
+    render(<SupportPage />);
+    expect(await screen.findByText(/log lines can carry customer data/i)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /read logs/i })).toBeNull();
+    expect(screen.getByRole("button", { name: /look up/i })).toBeTruthy();
+  });
 });

@@ -446,6 +446,21 @@ product's (versioned and audited, `support.set`). Inside a shared MLflow, traces
 Each sign-in is checked against the workspace as it is then, and recorded in its audit
 (`support.signin`, granted or not).
 
+**Logs and request traces** are read on the same page, in the tool itself, through each
+environment's OpenChoreo observer (the same reads as incident triage): a component's log lines for a
+window, optionally containing some text or a trace id, and one request's spans by trace id with
+where it failed and its slowest hop. Every read is pinned to the product's own OpenChoreo namespace,
+project, components and environments, so products on a shared cluster stay apart, and the platform
+never reads the cloud's log stores itself. Who reads what:
+
+| Who | Request traces (hops, timings, status, routes) | Log lines |
+| --- | --- | --- |
+| Members and the Support group | yes | yes when the product's data class is `general`; otherwise only the groups granted agent traces |
+
+Span attributes are limited to the structural ones triage keeps, and an error's message is left out
+unless the data class is `general`. Each read is recorded in the audit (`support.logs`,
+`support.trace`), without its contents.
+
 Configure the provider with:
 
 - `VALXEL_OIDC_ISSUER`: `<VALXEL_PUBLIC_URL>/api/oidc` (discovery at `/.well-known/openid-configuration`).
