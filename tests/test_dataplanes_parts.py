@@ -97,6 +97,12 @@ def test_starting_a_job_replaces_its_configmap_and_runs_as_the_tool(jobs):
     assert pod["serviceAccountName"] == "valxel" and pod["containers"][0]["args"] == ["gcp", "apply"]
     assert pod["containers"][0]["securityContext"]["runAsNonRoot"] is True
     assert pod["containers"][0]["env"] == [{"name": "PLANE", "value": "cln-prod"}]
+    k.start("plane-apply-cln-prod", args=["gcp", "apply"], env={"PLANE": "cln-prod"},
+            files={"terraform.tfvars.json": "{}"},
+            secrets={"TF_VAR_observer_client_secret": ("plane-observer-client", "observer")})
+    env = http.calls[-1][2]["spec"]["template"]["spec"]["containers"][0]["env"]
+    assert env[-1] == {"name": "TF_VAR_observer_client_secret",
+                       "valueFrom": {"secretKeyRef": {"name": "plane-observer-client", "key": "observer"}}}
 
 
 def test_the_cluster_refusing_says_so(jobs):
@@ -192,6 +198,11 @@ def test_settings_say_what_is_missing():
     assert s["namespace"] == "tools" and s["service_account"] == "valxel"
     assert "VALXEL_PLANE_BUILDER_IMAGE" in dataplanes.missing_settings(s)
     assert "VALXEL_PLANE_ADMIN_CIDRS" not in dataplanes.missing_settings(s)
+    assert "VALXEL_PLANE_OBSERVER_SECRET" in dataplanes.missing_settings(s)
+    assert dataplanes.settings({"VALXEL_PLANE_OBSERVER_SECRET": "plane-observer"})["observer_secret"] == (
+        "plane-observer", "observer")
+    assert dataplanes.settings({"VALXEL_PLANE_OBSERVER_SECRET": "oc-clients/observer-secret"})["observer_secret"] == (
+        "oc-clients", "observer-secret")
 
 
 def test_aws_products_are_left_to_cluster_files_and_unconnected_tools_wait():

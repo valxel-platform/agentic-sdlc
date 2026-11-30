@@ -223,6 +223,77 @@ def test_logs_and_metrics_come_from_1_3s_observer():
     assert down == {"available": False, "logs": [], "metrics": {}}  # triage works from the alerts alone
 
 
+class PlanesApi:
+    """1.3's control plane MCP, as far as finding an environment's observer: environments name their
+    data plane, cluster data planes name their observability plane, which names its observer."""
+    name = "openchoreo"
+
+    def __init__(self, envs, planes, observers, fail=False):
+        self.envs, self.planes, self.observers, self.fail, self.calls = envs, planes, observers, fail, []
+
+    def tool_names(self):
+        return ["list_environments", "get_dataplane", "get_observability_plane"]
+
+    def tool_schema(self, tool):
+        return {"properties": {"scope": {}, "name": {}, "namespace_name": {}}}
+
+    def call(self, tool, args):
+        self.calls.append((tool, args))
+        if self.fail:
+            raise McpError("forbidden")
+        if tool == "list_environments":
+            return {"environments": [{"name": n, "dataPlaneRef": {"kind": "ClusterDataPlane", "name": dp}}
+                                     for n, dp in self.envs.items()]}
+        if tool == "get_dataplane":
+            assert args["scope"] == "cluster"
+            ref = self.planes.get(args["name"])
+            return {"name": args["name"], "spec": {"planeID": args["name"], **(
+                {"observabilityPlaneRef": {"kind": "ClusterObservabilityPlane", "name": ref}} if ref else {})}}
+        assert args["scope"] == "cluster"
+        return {"name": args["name"], "spec": {"observerURL": self.observers[args["name"]]}}
+
+
+def test_each_environment_is_read_from_its_own_data_planes_observer():
+    api = PlanesApi({"production": "cln-prod", "staging": "cln-nonprod", "dev": "laptop"},
+                    {"cln-prod": "cln-prod", "cln-nonprod": "cln-nonprod"},
+                    {"cln-prod": "https://observer.cln-prod.planes.example.com/",
+                     "cln-nonprod": "https://observer.cln-nonprod.planes.example.com"})
+    opened, now = {}, [0.0]
+    default = Observer()
+
+    def open_observer(url):
+        opened[url] = Observer()
+        return opened[url]
+
+    oc = OpenChoreoMcp(api, default_namespace="acme", observer=default, observers=open_observer,
+                       clock=lambda: now[0])
+    oc.trace_spans(trace_id="4bf9", env="production")
+    oc.span_details(trace_id="4bf9", span_id="00f0", env="production")
+    oc.observe(component="cln-intake-api", env="staging")
+    prod = opened["https://observer.cln-prod.planes.example.com/mcp"]
+    assert [t for t, _ in prod.calls] == ["query_trace_spans", "get_span_details"]
+    assert opened["https://observer.cln-nonprod.planes.example.com/mcp"].calls
+    # A data plane that names no observability plane: the configured observer.
+    oc.observe(component="cln-intake-api", env="dev")
+    assert default.calls and len(opened) == 2
+    # Each environment's answer is kept for a while, and each observer's client reused.
+    looked = len(api.calls)
+    oc.trace_spans(trace_id="4bf9", env="production")
+    assert len(api.calls) == looked and len(opened) == 2
+    now[0] += OpenChoreoMcp.OBSERVER_URL_TTL + 1
+    oc.trace_spans(trace_id="4bf9", env="production")
+    assert len(api.calls) > looked and len(opened) == 2
+
+
+def test_an_environment_the_control_plane_wont_describe_uses_the_configured_observer():
+    default = Observer()
+    oc = OpenChoreoMcp(PlanesApi({}, {}, {}, fail=True), observer=default, observers=lambda url: Observer())
+    oc.observe(component="c", env="production")
+    assert default.calls
+    nothing = OpenChoreoMcp(PlanesApi({}, {}, {}, fail=True), observers=lambda url: Observer())
+    assert nothing.trace_spans(trace_id="t", env="production") == {"available": False, "spans": []}
+
+
 def test_the_laptop_check_names_missing_observer_tools():
     found = cluster.check(tool_names=set(), installed_types=set(), installed_flows=set(), wanted_types=set(),
                           wanted_flows=set(), observer_tools={"query_component_logs"})

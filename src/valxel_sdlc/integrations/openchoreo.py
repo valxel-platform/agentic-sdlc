@@ -23,6 +23,8 @@ from __future__ import annotations
 import itertools
 import logging
 import threading
+import time
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
@@ -73,7 +75,8 @@ class OpenChoreo(Protocol):
     # and one span's attributes. available=False when the observer can't say.
     def trace_spans(self, *, trace_id: str, env: str, project: str | None = None, namespace: str | None = None,
                     minutes: int = 360) -> dict: ...  # {"available", "spans": [...]}
-    def span_details(self, *, trace_id: str, span_id: str) -> dict: ...  # {"attributes", "resource"}
+    def span_details(self, *, trace_id: str, span_id: str, env: str | None = None,
+                     namespace: str | None = None) -> dict: ...  # {"attributes", "resource"}
     def rollback(self, *, component: str, env: str, actor: str, actor_type: str, project: str | None = None,
                  namespace: str | None = None) -> dict: ...  # {"from", "to"}
     # Managed services (VX-19).
@@ -289,7 +292,7 @@ class StubOpenChoreo:
         spans = (getattr(self, "traces", {}) or {}).get(trace_id)
         return {"available": spans is not None, "spans": [dict(x) for x in spans or []]}
 
-    def span_details(self, *, trace_id, span_id) -> dict:
+    def span_details(self, *, trace_id, span_id, env=None, namespace=None) -> dict:
         return dict((getattr(self, "span_attrs", {}) or {}).get((trace_id, span_id)) or {})
 
     def rollback(self, *, component, env, actor, actor_type, project=None, namespace=None) -> dict:
@@ -466,9 +469,19 @@ def tools_used() -> list[tuple[str, ...]]:
 
 class OpenChoreoMcp:
     def __init__(self, server: McpTools, *, default_namespace: str = "default", console_url: str = "",
-                 git_secret_ref: str = "", observer: McpTools | None = None) -> None:
+                 git_secret_ref: str = "", observer: McpTools | None = None,
+                 observers: Callable[[str], McpTools] | None = None,
+                 clock: Callable[[], float] = time.monotonic) -> None:
         self.server = server
-        self.observer = observer  # the observability plane's MCP server (1.3: openchoreo-observer)
+        # The observability plane's MCP server (1.3: openchoreo-observer). Each environment's data plane
+        # names its own observability plane, whose observer answers for that plane only; `observers`
+        # opens a client for an observer URL, and `observer` is the one used when an environment's
+        # records don't name one (the laptop, an older control plane).
+        self.observer = observer
+        self._observers = observers
+        self._clock = clock
+        self._observer_urls: dict[tuple[str, str], tuple[str, float]] = {}
+        self._observer_clients: dict[str, McpTools] = {}
         self.default_namespace = default_namespace
         self.console_url = console_url.rstrip("/")
         # The SecretReference that holds GitHub credentials for builds of private repos (OpenChoreo
@@ -794,13 +807,63 @@ class OpenChoreoMcp:
         with self._lock:
             return self._requested.get(component)
 
+    # -- the observer that answers for an environment
+    OBSERVER_URL_TTL = 600.0  # seconds; a plane's observer moves only when the plane is rebuilt
+
+    def observer_url(self, *, env: str, namespace: str | None = None) -> str:
+        """The MCP endpoint of the environment's observer, found as OpenChoreo's own clients find it
+        (occ's resolveObserverURL): environment -> dataPlaneRef -> the data plane's
+        observabilityPlaneRef -> its observerURL. '' when any link is missing or the control plane
+        won't say; kept for OBSERVER_URL_TTL either way."""
+        key = (namespace or self.default_namespace, env)
+        cached = self._observer_urls.get(key)
+        if cached and cached[1] > self._clock():
+            return cached[0]
+        url = ""
+        try:
+            url = self._resolve_observer_url(env, namespace)
+        except McpError:
+            log.info("%s: couldn't find its observer", env, exc_info=True)
+        self._observer_urls[key] = (url, self._clock() + self.OBSERVER_URL_TTL)
+        return url
+
+    def _resolve_observer_url(self, env: str, namespace: str | None) -> str:
+        rec = self._env(env, namespace) or {}
+        dp_ref = _get(rec, "dataPlaneRef", "spec.dataPlaneRef") or {}
+        if not isinstance(dp_ref, dict) or not dp_ref.get("name"):
+            return ""
+        dp = self._call(("get_dataplane", "get_data_plane"), self._plane_args(dp_ref, namespace)) or {}
+        op_ref = _get(dp, "spec.observabilityPlaneRef", "observabilityPlaneRef") or {}
+        if not isinstance(op_ref, dict) or not op_ref.get("name"):
+            return ""
+        op = self._call(("get_observability_plane",), self._plane_args(op_ref, namespace)) or {}
+        base = str(_get(op, "observerURL", "spec.observerURL") or "").rstrip("/")
+        return f"{base}/mcp" if base else ""  # the observer serves MCP at /mcp beside its REST API
+
+    def _plane_args(self, ref: dict, namespace: str | None) -> dict:
+        cluster = str(ref.get("kind") or "").startswith("Cluster")
+        return {("scope",): "cluster" if cluster else "namespace", ("name",): ref["name"],
+                **({} if cluster else {("namespace_name", "namespace"): namespace or self.default_namespace})}
+
+    def _observer_for(self, env: str | None, namespace: str | None) -> McpTools | None:
+        if self._observers is None or not env:
+            return self.observer
+        url = self.observer_url(env=env, namespace=namespace)
+        if not url:
+            return self.observer
+        with self._lock:
+            if url not in self._observer_clients:
+                self._observer_clients[url] = self._observers(url)
+            return self._observer_clients[url]
+
     # -- operations
     def observe(self, *, component, env, project=None, namespace=None, minutes=60, search="") -> dict:
         """Recent logs and metrics from OpenChoreo's observability plane: its own MCP server in 1.3
         (openchoreo-observer), else tools on the main one. Neither: available=False, and triage works
         from the alerts alone. `search`: only log lines with it (a trace id, say)."""
-        if self.observer is not None:
-            return self._observe_observer(component=component, env=env, project=project, namespace=namespace,
+        observer = self._observer_for(env, namespace)
+        if observer is not None:
+            return self._observe_observer(observer, component=component, env=env, project=project, namespace=namespace,
                                           minutes=minutes, search=search)
         scope = {**self._scope(component, project, namespace), _ENV: env,
                  ("since_minutes", "minutes", "duration_minutes", "window_minutes"): minutes,
@@ -822,7 +885,7 @@ class OpenChoreoMcp:
             pass
         return out
 
-    def _observe_observer(self, *, component, env, project, namespace, minutes, search="") -> dict:
+    def _observe_observer(self, observer: McpTools, *, component, env, project, namespace, minutes, search="") -> dict:
         """OpenChoreo 1.3's observer: query_component_logs, query_resource_metrics and
         query_http_metrics, each over [now - minutes, now]."""
         end = datetime.now(UTC)
@@ -833,7 +896,7 @@ class OpenChoreoMcp:
         base = {k: v for k, v in base.items() if v}
         out: dict = {"available": False, "logs": [], "metrics": {}}
         try:
-            res = self.observer.call("query_component_logs", {**base, "limit": 200, "sort_order": "desc",
+            res = observer.call("query_component_logs", {**base, "limit": 200, "sort_order": "desc",
                                                               **({"search_phrase": search} if search else {})})
             entries = (res or {}).get("logs") if isinstance(res, dict) else _list(res)
             out["logs"] = [(f"{e.get('timestamp', '')} {e.get('level', '')} {e.get('log', '')}".strip()
@@ -843,7 +906,7 @@ class OpenChoreoMcp:
             log.info("%s: no logs from the observer", component, exc_info=True)
         for tool, key in (("query_resource_metrics", "resources"), ("query_http_metrics", "http")):
             try:
-                res = self.observer.call(tool, {**base, "step": "5m"})
+                res = observer.call(tool, {**base, "step": "5m"})
                 if isinstance(res, dict):
                     out["metrics"][key] = {name: series[-12:] for name, series in res.items()
                                            if isinstance(series, list)}  # the last hour at 5-minute steps
@@ -854,7 +917,8 @@ class OpenChoreoMcp:
 
     def trace_spans(self, *, trace_id, env, project=None, namespace=None, minutes=360) -> dict:
         """The observer's query_trace_spans: every span of one request's trace in the window."""
-        if self.observer is None:
+        observer = self._observer_for(env, namespace)
+        if observer is None:
             return {"available": False, "spans": []}
         end = datetime.now(UTC)
         start = end - timedelta(minutes=minutes)
@@ -862,7 +926,7 @@ class OpenChoreoMcp:
                 "environment": env, "start_time": start.strftime("%Y-%m-%dT%H:%M:%SZ"),
                 "end_time": end.strftime("%Y-%m-%dT%H:%M:%SZ"), "limit": 200, "sort_order": "asc"}
         try:
-            res = self.observer.call("query_trace_spans", {k: v for k, v in args.items() if v != ""})
+            res = observer.call("query_trace_spans", {k: v for k, v in args.items() if v != ""})
         except McpError:
             log.info("%s: no spans from the observer", trace_id, exc_info=True)
             return {"available": False, "spans": []}
@@ -881,12 +945,14 @@ class OpenChoreoMcp:
                           "message": str(status.get("message") or "")[:300]})
         return {"available": True, "spans": spans}
 
-    def span_details(self, *, trace_id, span_id) -> dict:
-        """The observer's get_span_details: a span's attributes and its resource attributes."""
-        if self.observer is None:
+    def span_details(self, *, trace_id, span_id, env=None, namespace=None) -> dict:
+        """The observer's get_span_details: a span's attributes and its resource attributes, from the
+        observer that answers for `env` (the one its spans came from)."""
+        observer = self._observer_for(env, namespace)
+        if observer is None:
             return {}
         try:
-            res = self.observer.call("get_span_details", {"trace_id": trace_id, "span_id": span_id})
+            res = observer.call("get_span_details", {"trace_id": trace_id, "span_id": span_id})
         except McpError:
             return {}
         res = res if isinstance(res, dict) else {}

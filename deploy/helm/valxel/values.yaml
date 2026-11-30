@@ -139,6 +139,9 @@ planes:
   controlPlaneDomain: ""            # OpenChoreo's control plane; plane agents dial cluster-gateway.<this>
   acmeEmail: ""
   adminCidrs: []                    # the tool's egress addresses: the only ones besides the customer's that reach a plane's API
+  # The Secret, in this namespace, holding the client secret each plane's OpenChoreo observer signs in
+  # with (Thunder's openchoreo-observer-resource-reader-client); the build hands it to the plane.
+  observerSecret: {name: "", key: observer}
 
 sessions:
   namespace: valxel-sessions

@@ -328,7 +328,7 @@ class ComposeRuntime:
         """No trace store on the lite VM: triage works from logs and signals."""
         return {"available": False, "spans": []}
 
-    def span_details(self, *, trace_id, span_id) -> dict:
+    def span_details(self, *, trace_id, span_id, env=None, namespace=None) -> dict:
         return {}
 
     def observe(self, *, component, env, project=None, namespace=None, minutes=60, search="") -> dict:
