@@ -61,6 +61,9 @@ jobs:
           token_file="$RUNNER_TEMP/github-oidc-token"
           curl -sSf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
             "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=//iam.googleapis.com/$PROVIDER" | jq -r .value > "$token_file"
+          # The subject Google matches the service account's binding against (repository and ref:
+          # public already), so a refused sign-in says what was presented.
+          python -c 'import base64, json, sys; p = open(sys.argv[1]).read().split(".")[1]; print("GitHub token subject:", json.loads(base64.urlsafe_b64decode(p + "=" * (-len(p) % 4)))["sub"])' "$token_file" || true
           python - "$PROVIDER" "$SERVICE_ACCOUNT" "$token_file" > "$RUNNER_TEMP/gcp-credentials.json" <<'PY'
           import json, sys
           provider, account, token_file = sys.argv[1:4]
@@ -78,6 +81,7 @@ jobs:
       - if: steps.configured.outputs.run == 'true'
         env:
           VALXEL_GCP_LIVE: "1"
+          GOOGLE_CLOUD_PROJECT: ${{ secrets.GCP_PROJECT }}
           VALXEL_GCP_PROJECT: ${{ secrets.GCP_PROJECT }}
           VALXEL_GCP_CONFORMANCE_BUCKET: ${{ secrets.GCP_CONFORMANCE_BUCKET }}
           VALXEL_GCP_CONFORMANCE_KEY: ${{ secrets.GCP_CONFORMANCE_KEY }}
