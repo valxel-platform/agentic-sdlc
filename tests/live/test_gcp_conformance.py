@@ -20,10 +20,11 @@ pytestmark = pytest.mark.skipif(os.environ.get("VALXEL_GCP_LIVE") != "1", reason
 def test_secret_manager():
     from google.cloud import secretmanager
 
-    from valxel_sdlc.cloud.gcp.secrets import GcpSecretStore, gcp_id
+    from valxel_sdlc.cloud.gcp.secrets import GcpSecretStore, gcp_id, replication
     from valxel_sdlc.secret_ring import secret_id
 
     project, client = os.environ["VALXEL_GCP_PROJECT"], secretmanager.SecretManagerServiceClient()
+    region = os.environ.get("VALXEL_GCP_REGION", "us-central1")
     prefix = f"conformance-{uuid.uuid4().hex[:8]}"
     store = GcpSecretStore(project=project, prefix=prefix, client=client, ttl=0)
     made: list[str] = []
@@ -33,7 +34,8 @@ def test_secret_manager():
         parent = f"projects/{project}/secrets/{sid}"
         if parent not in made:
             client.create_secret(request={"parent": f"projects/{project}", "secret_id": sid,
-                                          "secret": {"replication": {"automatic": {}},
+                                          # US-only organization: not `global`
+                                          "secret": {"replication": replication([region]),
                                                      "labels": {"valxel-kind": "conformance"}}})
             made.append(parent)
         client.add_secret_version(request={"parent": parent, "payload": {"data": value.encode()}})

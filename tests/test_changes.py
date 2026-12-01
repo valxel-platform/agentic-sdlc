@@ -3,7 +3,7 @@ automatic), an incident's mitigation names the release that caused it, and the l
 incidents, how they ended and the change failure rate."""
 
 import shutil
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -89,7 +89,8 @@ def test_a_release_records_who_approved_it_and_the_evidence(eng):
 def test_the_tools_fix_is_automatic_and_names_the_release_behind_the_incident(eng, monkeypatch):
     fid = eng.create(product_id="CLN", title="Consent capture at intake")
     eng.auto_drive(fid)
-    [iid] = eng.ingest(alert())
+    now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")  # the lookback counts this month
+    [iid] = eng.ingest(alert(at=now))
     eng._pool.shutdown(wait=True)  # the hotfix the tool started runs in the background
     rows = eng.services.changes.list("CLN")
     flag = next(r for r in rows if r["action"] == "flag_off")
@@ -101,7 +102,7 @@ def test_the_tools_fix_is_automatic_and_names_the_release_behind_the_incident(en
 
     # Recovered: the lookback counts it as fixed by the tool, and the release as a failed change.
     monkeypatch.setattr(incident_mod, "_clock", lambda: datetime.now(timezone.utc) + timedelta(minutes=16))
-    eng.ingest(alert(status="resolved"))
+    eng.ingest(alert(status="resolved", at=now))
     month = eng.lookback("CLN", 1)["months"][-1]
     assert month["incidents"] == 1 and month["fixed_by_tool"] == 1 and month["escalated"] == 0
     assert month["releases"] == 1 and month["releases_causing_incidents"] == 1 and month["change_failure_rate"] == 1.0

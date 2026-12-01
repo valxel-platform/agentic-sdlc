@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from valxel_sdlc.cloud import conformance, immutable_store
-from valxel_sdlc.cloud.gcp.secrets import GcpSecretStore, GcpVault, gcp_id
+from valxel_sdlc.cloud.gcp.secrets import GcpSecretStore, GcpVault, gcp_id, replication
 from valxel_sdlc.cloud.gcp.signing import GcpKmsSigner
 from valxel_sdlc.cloud.gcp.storage import GcsImmutable
 
@@ -29,6 +29,7 @@ class FakeSecretManager:
     def __init__(self):
         self.secrets: dict[str, list] = {}
         self.labels: dict[str, dict] = {}
+        self.replication: dict[str, dict] = {}
         self.t = 0
 
     def list_secret_versions(self, request):
@@ -56,6 +57,7 @@ class FakeSecretManager:
         name = f"{request['parent']}/secrets/{request['secret_id']}"
         self.secrets[name] = []
         self.labels[name] = request["secret"]["labels"]
+        self.replication[name] = request["secret"]["replication"]
 
     def delete_secret(self, request):
         if request["name"] not in self.secrets:
@@ -193,3 +195,25 @@ def test_strict_mode_checks_the_store_and_key_against_the_cloud():
     assert "AWS KMS key id" in strict.app_key_in_kms({**gcp, "VALXEL_CLOUD": "aws"})[0]
     got = strict.secrets_in_environment({"VALXEL_CLOUD": "gcp", "VALXEL_SECRET_STORE": "aws"}, live=True)
     assert "runs on gcp" in got[0]
+
+
+def test_the_vault_keeps_new_secrets_where_it_is_told():
+    """An organization limiting resource locations refuses `global` (automatic replication)."""
+    sm = FakeSecretManager()
+    GcpVault(project="p1", client=sm).put("valxel/a", {"t": 1})
+    GcpVault(project="p1", client=sm, locations=["us-central1", "us-east1"]).put("valxel/b", {"t": 1})
+    assert sm.replication["projects/p1/secrets/valxel__a"] == {"automatic": {}}
+    assert sm.replication["projects/p1/secrets/valxel__b"] == {
+        "user_managed": {"replicas": [{"location": "us-central1"}, {"location": "us-east1"}]}}
+    assert replication() == {"automatic": {}}
+
+
+def test_the_gcp_vault_reads_its_locations_from_the_environment(monkeypatch):
+    from valxel_sdlc import oauth_connections
+    from valxel_sdlc.cloud.gcp import secrets
+
+    monkeypatch.setattr(secrets, "_client", lambda client: client or FakeSecretManager())
+    env = {"VALXEL_SECRET_STORE": "gcp", "VALXEL_GCP_PROJECT": "p1"}
+    assert oauth_connections.vault_for(env).locations == ()
+    env["VALXEL_GCP_SECRET_LOCATIONS"] = "us-central1, us-east1"
+    assert oauth_connections.vault_for(env).locations == ("us-central1", "us-east1")
