@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
+from datetime import UTC, datetime
 
 PLANES = ("prod", "nonprod")
 PLANE_KEYS = {"nonprod": "non_production", "prod": "production"}
@@ -100,3 +101,56 @@ def links(product_id: str, granted: Access, planes: dict[str, str], shared: bool
                                        "MLflow: what the product's agents did, step by step"),
                             "href": f"{base}&to=mlflow&plane={plane}"})
     return out
+
+
+# -- logs and request traces, read through each environment's OpenChoreo observer -----------------
+
+MAX_LOG_LINES = 300
+MAX_LINE = 2000
+
+
+@dataclass(frozen=True)
+class Scope:
+    """Where a product's logs and traces may be read: its own OpenChoreo namespace and project, its
+    components and its environments. Every read is pinned to these, never to what the browser asks
+    beyond them, so products on a shared cluster stay apart."""
+    namespace: str
+    project: str
+    components: tuple[str, ...]
+    environments: tuple[str, ...]
+
+
+def scope(product_id: str, runtime: dict | None) -> Scope:
+    rt = runtime or {}
+    comps = tuple(sorted({str(c) for c in (rt.get("components") or {}).values() if c}))
+    envs = tuple(str(e) for e in (rt.get("pipeline") or []) if e) or ("production",)
+    return Scope(namespace=str(rt.get("namespace") or "default"),
+                 project=str(rt.get("openchoreo_project") or product_id.lower()),
+                 components=comps, environments=envs)
+
+
+def may_read(granted: Access, what: str, data_class: str) -> bool:
+    """Request traces (their structure: hops, timings, status, routes) for everyone who may support
+    the product. Log lines can carry customer data, so for a product whose data class isn't general
+    only the groups an admin grants (the same grant as agent traces)."""
+    if not granted.grafana:
+        return False
+    if what == "logs":
+        return data_class == "general" or granted.mlflow
+    return what == "traces"
+
+
+def window_end(until: str) -> datetime | None:
+    """A logs window's end: ISO 8601 or epoch milliseconds (Grafana's $__to). None means now; so does
+    anything unreadable or in the future (a link's oddity reads up to now rather than failing)."""
+    text = (until or "").strip()
+    if not text:
+        return None
+    try:
+        end = (datetime.fromtimestamp(int(text) / 1000, UTC) if text.isdigit()
+               else datetime.fromisoformat(text.replace("Z", "+00:00")))
+    except (ValueError, OverflowError, OSError):
+        return None
+    if end.tzinfo is None:
+        end = end.replace(tzinfo=UTC)
+    return None if end >= datetime.now(UTC) else end

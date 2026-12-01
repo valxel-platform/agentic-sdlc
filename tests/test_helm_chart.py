@@ -288,7 +288,8 @@ def test_building_data_planes_lets_the_tool_make_jobs_and_nothing_more():
     sets = ("planes.enabled=true", "planes.builderImage=ghcr.io/valxel-platform/plane-builder:main@sha256:" + "a" * 64,
             "planes.dbLoginsImage=ghcr.io/valxel-platform/db-logins:main@sha256:" + "b" * 64,
             "planes.domain=planes.example.com", "planes.controlPlaneDomain=cp.example.com",
-            "planes.acmeEmail=ops@example.com", "planes.adminCidrs={203.0.113.10/32}")
+            "planes.acmeEmail=ops@example.com", "planes.adminCidrs={203.0.113.10/32}",
+            "planes.observerSecret.name=plane-observer-client")
     docs = _render(*sets)
     role = next(d for d in docs if d["kind"] == "Role" and d["metadata"]["name"].endswith("-build-planes"))
     assert {r["resources"][0]: tuple(r["verbs"]) for r in role["rules"]} == {
@@ -296,4 +297,6 @@ def test_building_data_planes_lets_the_tool_make_jobs_and_nothing_more():
         "pods/log": ("get",)}
     settings = next(d for d in docs if d["kind"] == "ConfigMap" and d["metadata"]["name"].endswith("-settings"))
     assert settings["data"]["VALXEL_PLANE_ADMIN_CIDRS"] == "203.0.113.10/32"
+    assert settings["data"]["VALXEL_PLANE_OBSERVER_SECRET"] == "plane-observer-client/observer"
+    assert "planes.observerSecret.name" in _render(*sets[:-1], ok=False)
     assert "planes.builderImage" in _render("planes.enabled=true", ok=False)

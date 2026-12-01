@@ -158,6 +158,14 @@ and ConfigMaps in its namespace and read their pods' logs, and nothing else; eac
 service account, whose cloud identity the customers' connect templates trust. Set
 `VALXEL_INFRA_REPO` so the tool can propose each plane's registration with the control plane.
 
+Each plane runs its own OpenChoreo observer, which signs in to the control plane's identity provider
+(Thunder) as `openchoreo-observer-resource-reader-client` to turn names into IDs. Put that client's
+secret in a Secret in the tool's namespace and name it in `planes.observerSecret` (`name`, and `key`,
+default `observer`); each build hands it to the plane's own secret store as an environment variable,
+never through a file. The tool refuses to build a plane without it. Triage then reads each
+environment from its own plane's observer, found from OpenChoreo's records; `VALXEL_OPENCHOREO_OBSERVER_MCP_URL`
+stays the observer for environments whose data plane names none.
+
 ## 2. Install
 
 Find the release's image digests in its release notes (see [releases](releases.md)). Check their signatures before installing:

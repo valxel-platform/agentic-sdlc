@@ -1687,17 +1687,73 @@ export interface SupportSettings {
   at?: string;
   groups: { slug: string; name: string }[];
 }
+/** What the person may read of the product through its environments' observers, and where. */
+export interface SupportObserve {
+  components: string[];
+  environments: string[];
+  logs: boolean;
+  traces: boolean;
+}
 export interface SupportDetail {
   product: string;
   links: SupportLink[];
   grafana_role: string;
   mlflow: boolean;
+  observe?: SupportObserve;
   settings?: SupportSettings;
+}
+export interface SupportLogs {
+  component: string;
+  env: string;
+  minutes: number;
+  until?: string | null;
+  available: boolean;
+  lines: string[];
+}
+export interface SupportSpan {
+  span_id: string;
+  parent?: string | null;
+  name: string;
+  start?: string;
+  duration_ms: number;
+  status?: string;
+}
+export interface SupportTrace {
+  trace_id: string;
+  env: string;
+  available: boolean;
+  summary: {
+    spans?: number;
+    errors?: number;
+    request?: { name: string; duration_ms: number; status?: string };
+    failed_at?: { name: string; duration_ms: number; message?: string; service?: string };
+    slowest?: { name: string; duration_ms: number; service?: string };
+  };
+  spans: SupportSpan[];
 }
 
 export const api = {
   support: () => request<{ products: SupportProduct[]; configured: boolean }>("GET", "/support"),
   supportProduct: (id: string) => request<SupportDetail>("GET", `/support/${encodeURIComponent(id)}`),
+  supportLogs: (
+    id: string,
+    q: { component: string; env: string; minutes: number; search: string; until?: string },
+  ) =>
+    request<SupportLogs>(
+      "GET",
+      `/support/${encodeURIComponent(id)}/logs?${new URLSearchParams({
+        component: q.component,
+        env: q.env,
+        minutes: String(q.minutes),
+        search: q.search,
+        ...(q.until ? { until: q.until } : {}),
+      })}`,
+    ),
+  supportTrace: (id: string, traceId: string, env: string) =>
+    request<SupportTrace>(
+      "GET",
+      `/support/${encodeURIComponent(id)}/traces/${encodeURIComponent(traceId)}?env=${encodeURIComponent(env)}`,
+    ),
   setSupport: (id: string, mlflowGroups: string[]) =>
     request<SupportSettings>("PUT", `/support/${encodeURIComponent(id)}/settings`, {
       mlflow_groups: mlflowGroups,

@@ -28,9 +28,13 @@ MLFLOW_CB = f"https://mlflow.{SHARED_PROD}.example.com/oauth2/callback"
 SHOP_CB = "https://mlflow.shop-prod.example.com/oauth2/callback"
 RUNTIMES = {
     "FARM": {"cloud": {"placement": "shared", "workspace": WS},
-             "data_planes": {"non_production": "wrkspc-shared-nonprod", "production": SHARED_PROD}},
+             "data_planes": {"non_production": "wrkspc-shared-nonprod", "production": SHARED_PROD},
+             "namespace": "acme", "openchoreo_project": "farm", "components": {"farm-api": "farm-api"},
+             "pipeline": ["staging", "production"]},
     "SHOP": {"cloud": {"placement": "dedicated"},
-             "data_planes": {"non_production": "shop-nonprod", "production": "shop-prod"}},
+             "data_planes": {"non_production": "shop-nonprod", "production": "shop-prod"},
+             "namespace": "acme", "openchoreo_project": "shop", "components": {"shop-api": "shop-api"},
+             "pipeline": ["staging", "production"]},
 }
 
 
@@ -301,3 +305,78 @@ def test_signing_out_of_the_tool_ends_it_and_a_role_change_follows(client, engin
     assert jwt.decode(fresh["id_token"], options={"verify_signature": False})["groups"] == ["FARM/Editor"]
     assert client.post("/api/auth/logout").status_code in (200, 204)
     assert refresh(client, fresh["refresh_token"]).json()["error"] == "invalid_grant"
+
+
+class Observer:
+    """The OpenChoreo integration's observer reads, as the Support page uses them."""
+
+    def __init__(self):
+        self.calls = []
+
+    def observe(self, **kw):
+        self.calls.append(("observe", kw))
+        return {"available": True, "logs": [f"line {i}" for i in range(400)], "metrics": {}}
+
+    def trace_spans(self, **kw):
+        self.calls.append(("trace_spans", kw))
+        return {"available": True, "spans": [
+            {"span_id": "a", "parent": None, "name": "POST /orders", "duration_ms": 900, "status": "error"},
+            {"span_id": "b", "parent": "a", "name": "INSERT orders", "duration_ms": 850, "status": "error",
+             "message": "duplicate key: card 4111..."}]}
+
+    def span_details(self, **kw):
+        self.calls.append(("span_details", kw))
+        return {"attributes": {"http.route": "/orders", "db.statement": "INSERT ... 4111"}, "resource": {}}
+
+
+TID = "4bf92f3577b34da6a3ce929d0e0e4736"
+
+
+def test_support_reads_a_products_logs_and_traces_through_the_observer_and_only_its_own(client, engine,
+                                                                                         monkeypatch):
+    oc = Observer()
+    monkeypatch.setattr(engine.services, "openchoreo", oc)
+    login(client, "ben")  # FARM's member; FARM is general
+    seen = client.get("/api/support/FARM").json()["observe"]
+    assert seen == {"components": ["farm-api"], "environments": ["staging", "production"], "logs": True,
+                    "traces": True}
+    got = client.get("/api/support/FARM/logs", params={"component": "farm-api", "minutes": 5000}).json()
+    assert got["available"] and len(got["lines"]) == support.MAX_LOG_LINES and got["minutes"] == 24 * 60
+    # Every read is pinned to the product's own namespace and project, whatever is asked.
+    assert oc.calls[-1] == ("observe", {"component": "farm-api", "env": "production", "project": "farm",
+                                        "namespace": "acme", "minutes": 1440, "search": "", "until": None})
+    # A dashboard panel's link reads the window it shows: Grafana gives its end in epoch milliseconds.
+    got = client.get("/api/support/FARM/logs", params={"component": "farm-api", "minutes": 30,
+                                                       "until": "1764500000000"}).json()
+    assert got["until"] == "2025-11-30T10:53:20+00:00"
+    assert oc.calls[-1][1]["until"].isoformat() == "2025-11-30T10:53:20+00:00"
+    assert client.get("/api/support/FARM/logs", params={"component": "shop-api"}).status_code == 400
+    assert client.get("/api/support/FARM/logs", params={"component": "farm-api", "env": "qa"}).status_code == 400
+    assert client.get("/api/support/SHOP/logs", params={"component": "shop-api"}).status_code == 403
+    trace = client.get(f"/api/support/FARM/traces/{TID}", params={"env": "staging"}).json()
+    assert [s["name"] for s in trace["spans"]] == ["POST /orders", "INSERT orders"]
+    assert trace["summary"]["failed_at"]["message"].startswith("duplicate key")  # general: kept
+    assert trace["summary"]["failed_at"]["attributes"] == {"http.route": "/orders"}  # never db.statement
+    assert all(kw["project"] == "farm" for name, kw in oc.calls if name == "trace_spans")
+
+    login(client, "sam")  # the workspace's Support group; SHOP is payments
+    seen = client.get("/api/support/SHOP").json()["observe"]
+    assert seen["traces"] and not seen["logs"]
+    r = client.get("/api/support/SHOP/logs", params={"component": "shop-api"})
+    assert r.status_code == 403 and "workspace admin" in r.json()["detail"]
+    trace = client.get(f"/api/support/SHOP/traces/{TID}").json()
+    assert "message" not in trace["summary"]["failed_at"]  # payments: an error's text can quote the request
+    assert client.get("/api/support/SHOP/traces/not-a-trace").status_code == 400
+
+    login(client, "asha")
+    assert client.put("/api/support/SHOP/settings", json={"mlflow_groups": ["support"]}).status_code == 200
+    login(client, "sam")
+    assert client.get("/api/support/SHOP/logs", params={"component": "shop-api"}).status_code == 200
+
+
+def test_a_logs_window_ends_now_unless_a_past_time_is_given():
+    assert support.window_end("") is None
+    assert support.window_end("2999-01-01T00:00:00Z") is None  # the future reads up to now
+    assert support.window_end("yesterday") is None
+    assert support.window_end("2026-11-30T10:00:00Z").isoformat() == "2026-11-30T10:00:00+00:00"
+    assert support.window_end("2026-11-30T10:00:00").tzinfo is not None

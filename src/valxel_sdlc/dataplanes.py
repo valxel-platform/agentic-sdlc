@@ -69,13 +69,23 @@ def settings(env: Any = None) -> dict:
         "gitops_branch": env.get("VALXEL_PLANE_GITOPS_BRANCH", "") or "main",
         # The db-logins controller each plane runs, pinned by digest (platform-resources publishes it).
         "db_logins_image": env.get("VALXEL_DB_LOGINS_IMAGE", ""),
+        # The Kubernetes Secret (<name>/<key>, in the tool's namespace) holding the client secret every
+        # plane's observer signs in to OpenChoreo's identity provider with (openchoreo-observer-resource-
+        # reader-client): the build passes it to the plane's secret store, never through a file.
+        "observer_secret": _secret_ref(env.get("VALXEL_PLANE_OBSERVER_SECRET", "")),
     }
+
+
+def _secret_ref(value: str) -> tuple[str, str] | None:
+    name, _, key = value.strip().partition("/")
+    return (name, key or "observer") if name else None
 
 
 def missing_settings(s: dict) -> list[str]:
     names = {"image": "VALXEL_PLANE_BUILDER_IMAGE", "domain": "VALXEL_PLANE_DOMAIN",
              "control_plane_domain": "VALXEL_CONTROL_PLANE_DOMAIN", "acme_email": "VALXEL_PLANE_ACME_EMAIL",
-             "admin_cidrs": "VALXEL_PLANE_ADMIN_CIDRS", "db_logins_image": "VALXEL_DB_LOGINS_IMAGE"}
+             "admin_cidrs": "VALXEL_PLANE_ADMIN_CIDRS", "db_logins_image": "VALXEL_DB_LOGINS_IMAGE",
+             "observer_secret": "VALXEL_PLANE_OBSERVER_SECRET"}
     return [env for key, env in names.items() if not s.get(key)]
 
 
@@ -117,7 +127,9 @@ def state_location(provider: str, account: str) -> dict:
 
 class Runner(Protocol):
     def status(self, name: str) -> dict: ...  # {"state": absent|running|succeeded|failed, "output", "log"}
-    def start(self, name: str, *, args: list[str], env: dict[str, str], files: dict[str, str]) -> None: ...
+    # secrets: environment variables read from Secrets in the Job's namespace, {var: (secret, key)}.
+    def start(self, name: str, *, args: list[str], env: dict[str, str], files: dict[str, str],
+              secrets: dict[str, tuple[str, str]] | None = None) -> None: ...
 
 
 def job_name(plane: str, action: str = "apply") -> str:
@@ -163,14 +175,17 @@ class KubernetesJobs:
             out.update(parse_log(log or ""))
         return out
 
-    def start(self, name: str, *, args: list[str], env: dict[str, str], files: dict[str, str]) -> None:
+    def start(self, name: str, *, args: list[str], env: dict[str, str], files: dict[str, str],
+              secrets: dict[str, tuple[str, str]] | None = None) -> None:
         labels = {"app.kubernetes.io/name": "plane-builder", "app.kubernetes.io/part-of": "valxel"}
         self._call("DELETE", f"/api/v1/namespaces/{self.ns}/configmaps/{name}")  # an earlier run's, if any
         self._call("POST", f"/api/v1/namespaces/{self.ns}/configmaps",
                    {"metadata": {"name": name, "labels": labels}, "data": files})
         container = {
             "name": "plane-build", "image": self.s["image"], "args": args,
-            "env": [{"name": k, "value": v} for k, v in sorted(env.items())],
+            "env": [{"name": k, "value": v} for k, v in sorted(env.items())]
+            + [{"name": k, "valueFrom": {"secretKeyRef": {"name": ref[0], "key": ref[1]}}}
+               for k, ref in sorted((secrets or {}).items())],
             "volumeMounts": [{"name": "work", "mountPath": "/work", "readOnly": True}],
             "resources": {"requests": {"cpu": "250m", "memory": "512Mi"}, "limits": {"memory": "2Gi"}},
             "securityContext": {"allowPrivilegeEscalation": False, "runAsNonRoot": True,
@@ -297,7 +312,8 @@ def build(services, *, product_id: str, cloud: dict | None, approver: str, zones
         if st["state"] == "absent":
             vars_ = plane_vars(product_id, kind, cloud or {}, s, zones=zones)
             runner.start(job, args=[provider, "apply"], env=_job_env(provider, account, name, rec),
-                         files={"terraform.tfvars.json": json.dumps(vars_, indent=2)})
+                         files={"terraform.tfvars.json": json.dumps(vars_, indent=2)},
+                         secrets={"TF_VAR_observer_client_secret": s["observer_secret"]})
             planes[name] = {"state": "building", "account": account, "job": job}
             waiting.append(f"{name} is being built (about 30 minutes)")
             continue

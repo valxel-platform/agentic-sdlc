@@ -21,7 +21,8 @@ AZURE = {"provider": "azure", "region": "eastus2", "accounts": {"dev": SUB_NP, "
 SETTINGS = {"image": "ghcr.io/valxel-platform/plane-builder:main@sha256:" + "a" * 64, "namespace": "valxel",
             "service_account": "valxel", "domain": "planes.example.com", "control_plane_domain": "cp.example.com",
             "acme_email": "ops@example.com", "admin_cidrs": {"valxel-0": "203.0.113.10/32"}, "gitops_branch": "main",
-            "db_logins_image": "ghcr.io/valxel-platform/db-logins:main@sha256:" + "b" * 64}
+            "db_logins_image": "ghcr.io/valxel-platform/db-logins:main@sha256:" + "b" * 64,
+            "observer_secret": ("plane-observer-client", "observer")}
 
 
 # ------------------------------------------------------------------------------ onboarding
@@ -154,8 +155,9 @@ class FakeRunner:
     def status(self, name):
         return self.states.get(name, {"state": "absent"})
 
-    def start(self, name, *, args, env, files):
-        self.started[name] = {"args": args, "env": env, "vars": json.loads(files["terraform.tfvars.json"])}
+    def start(self, name, *, args, env, files, secrets=None):
+        self.started[name] = {"args": args, "env": env, "secrets": secrets or {},
+                              "vars": json.loads(files["terraform.tfvars.json"])}
         self.states[name] = {"state": "running"}
 
 
@@ -214,6 +216,9 @@ def test_a_connected_project_gets_a_job_acting_as_its_deploy_account():
     assert job["env"]["GOOGLE_IMPERSONATE_SERVICE_ACCOUNT"] == "valxel-deploy@acme-cln-prod.iam.gserviceaccount.com"
     assert job["env"]["STATE_BUCKET"] == "acme-cln-prod-valxel-state" and job["env"]["PLANE"] == "cln-prod"
     assert job["vars"]["project"] == "acme-cln-prod" and job["vars"]["env"] == "prod"
+    # The observer's client secret reaches the plane from a Secret, never through the variables file.
+    assert job["secrets"] == {"TF_VAR_observer_client_secret": ("plane-observer-client", "observer")}
+    assert "observer" not in json.dumps(job["vars"])
     again = dataplanes.build(svc, product_id="CLN", cloud=GCP, approver="maria", runner=runner, s=SETTINGS,
                              infra_repo="acme/infra")
     assert len(runner.started) == 2 and all(p["state"] == "building" for p in again["planes"].values())

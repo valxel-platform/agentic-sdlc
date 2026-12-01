@@ -90,7 +90,7 @@ def summarize(spans: list[dict], details: dict[str, dict]) -> dict:
     return out
 
 
-def _spans(oc, tid: str, env: str, project, namespace) -> tuple[list[dict], dict[str, dict]]:
+def read_spans(oc, tid: str, env: str, project, namespace) -> tuple[list[dict], dict[str, dict]]:
     """A trace's spans and the details of the few that matter (errors, the root, the slowest)."""
     try:
         got = oc.trace_spans(trace_id=tid, env=env, project=project, namespace=namespace)
@@ -106,7 +106,7 @@ def _spans(oc, tid: str, env: str, project, namespace) -> tuple[list[dict], dict
     details: dict[str, dict] = {}
     for sid in sorted(wanted)[:6]:
         try:
-            details[sid] = oc.span_details(trace_id=tid, span_id=sid) or {}
+            details[sid] = oc.span_details(trace_id=tid, span_id=sid, env=env, namespace=namespace) or {}
         except Exception:  # noqa: BLE001 - one span's details are a nicety
             details[sid] = {}
     return spans, details
@@ -145,7 +145,7 @@ def gather(services, *, product_id: str, signals: list[dict], component: str, ru
     out: list[dict] = []
     for tid in chosen(signals):
         one: dict = {"trace_id": tid}
-        spans, details = _spans(oc, tid, env, project, namespace)
+        spans, details = read_spans(oc, tid, env, project, namespace)
         if not spans:
             notes.append(f"{tid}: no spans from the observability plane (sampled out, not indexed yet, "
                          "or unavailable)")

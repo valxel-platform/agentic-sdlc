@@ -5,6 +5,8 @@ web/oidc_provider.py).
     GET  /api/support/{product}           one product: links, and its MLflow access if they're an admin
     PUT  /api/support/{product}/settings  which groups may open its agent traces (admins)
     GET  /api/support/open                opens Grafana or MLflow for one product, in a new window
+    GET  /api/support/{product}/logs      a component's log lines, through the environment's observer
+    GET  /api/support/{product}/traces/{trace_id}   one request's spans, through the observer
 
     GET  /api/oidc/.well-known/openid-configuration, /api/oidc/jwks
     GET  /api/oidc/authorize              only after /api/support/open, for the product opened
@@ -25,7 +27,8 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel
 
-from ... import support
+from ... import support, trace_links
+from ...ops import trace_evidence
 from ...web.oidc_provider import NOTE_COOKIE, NOTE_TTL, OIDCError, claims_for, provider_from_env
 
 log = logging.getLogger(__name__)
@@ -127,8 +130,13 @@ def build(ctx: SimpleNamespace) -> APIRouter:
         if not (a.grafana or a.mlflow):
             raise HTTPException(403, "You can't support this product")
         ws = workspace_of(product_id)
+        sc = support.scope(product_id, rt)
+        data_class = str(getattr(eng().services.settings.registry.get(product_id), "data_class", "") or "")
         out: dict = {"product": product_id, "grafana_role": a.grafana, "mlflow": a.mlflow,
-                     "links": support.links(product_id, a, support.clusters(product_id, rt), support.shares(rt))}
+                     "links": support.links(product_id, a, support.clusters(product_id, rt), support.shares(rt)),
+                     "observe": {"components": list(sc.components), "environments": list(sc.environments),
+                                 "logs": support.may_read(a, "logs", data_class),
+                                 "traces": support.may_read(a, "traces", data_class)}}
         store = workspaces()
         if store is not None and ws and role_in(user, ws) in support.EDITOR_ROLES:
             scope = support.mlflow_scope(product_id, ws, rt)
@@ -137,6 +145,68 @@ def build(ctx: SimpleNamespace) -> APIRouter:
             out["settings"] = {**store.support(scope), "shared_by": sharing if scope == ws else [],
                                "groups": [{"slug": g["slug"], "name": g["name"]} for g in store.groups(ws)]}
         return out
+
+    # ------------------------------------------------------------------ logs and request traces
+
+    def reading(user, product_id: str, what: str, env: str) -> tuple[support.Scope, str]:
+        """The product's scope and data class, once the person may read `what` there, else 403/404."""
+        reg = eng().services.settings.registry
+        if product_id not in reg:
+            raise HTTPException(404, f"No product {product_id}")
+        rt = runtime_of(product_id)
+        sc = support.scope(product_id, rt)
+        data_class = str(getattr(reg[product_id], "data_class", "") or "")
+        if not support.may_read(granted(user, product_id, rt), what, data_class):
+            raise HTTPException(403, f"You can't read {product_id}'s {what}"
+                                + (": its log lines open only for groups a workspace admin allows"
+                                   if what == "logs" and granted(user, product_id, rt).grafana else ""))
+        if env not in sc.environments:
+            raise HTTPException(400, f"{product_id} runs in {', '.join(sc.environments)}")
+        return sc, data_class
+
+    @api.get("/support/{product_id}/logs")
+    def logs(product_id: str, component: str, env: str = "production", minutes: int = 60, search: str = "",
+             until: str = "", user=Depends(current_user)) -> dict:
+        """`until` (ISO 8601, or epoch milliseconds as Grafana's links give it) ends the window; now by
+        default. A dashboard's panel links here with its own time range."""
+        sc, _ = reading(user, product_id, "logs", env)
+        if component not in sc.components:
+            raise HTTPException(400, f"{component} isn't one of {product_id}'s components")
+        minutes = max(5, min(minutes, 24 * 60))
+        search = search.strip()[:200]
+        end = support.window_end(until)
+        try:
+            got = eng().services.openchoreo.observe(component=component, env=env, project=sc.project,
+                                                    namespace=sc.namespace, minutes=minutes, search=search,
+                                                    until=end)
+        except Exception:  # the observer's failure is said (available: false), not raised
+            log.warning("support logs: %s %s %s", product_id, component, env, exc_info=True)
+            got = {"available": False}
+        lines = [str(x)[:support.MAX_LINE] for x in (got.get("logs") or [])][-support.MAX_LOG_LINES:]
+        audit(user, product_id, "support.logs", {"component": component, "env": env, "minutes": minutes,
+                                                 "until": end.isoformat() if end else "", "search": bool(search),
+                                                 "lines": len(lines)})
+        return {"product": product_id, "component": component, "env": env, "minutes": minutes,
+                "until": end.isoformat() if end else None, "available": bool(got.get("available")),
+                "lines": lines}
+
+    @api.get("/support/{product_id}/traces/{trace_id}")
+    def trace(product_id: str, trace_id: str, env: str = "production", user=Depends(current_user)) -> dict:
+        sc, data_class = reading(user, product_id, "traces", env)
+        try:
+            tid = trace_links.normalize(trace_id)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        spans, details = trace_evidence.read_spans(eng().services.openchoreo, tid, env, sc.project, sc.namespace)
+        summary = trace_evidence.summarize(spans, details) if spans else {}
+        if data_class != "general":  # an error's message can quote the request's data
+            summary.get("failed_at", {}).pop("message", None)
+        audit(user, product_id, "support.trace", {"trace_id": tid, "env": env, "spans": len(spans)})
+        return {"product": product_id, "trace_id": tid, "env": env, "available": bool(spans),
+                "summary": summary,
+                "spans": [{"span_id": s["span_id"], "parent": s.get("parent"), "name": s.get("name", ""),
+                           "start": s.get("start"), "duration_ms": s.get("duration_ms", 0),
+                           "status": s.get("status")} for s in spans[:500]]}
 
     @api.put("/support/{product_id}/settings")
     def set_settings(product_id: str, body: SupportSettingsIn, user=Depends(current_user)) -> dict:
