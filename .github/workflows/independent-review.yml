@@ -133,6 +133,11 @@ jobs:
 
             Risk: ${{ steps.risk.outputs.level }}. High-risk paths it touches: ${{ steps.risk.outputs.paths || 'none' }}.
 
+            When the risk is high, also read docs/adr/0008-threat-model-agent-plane.md (the tool's threat
+            model) and CLAUDE.md's security rules in the working directory, if they exist. A change that
+            adds a way in or a credential without a row in that table (or a reason in the description
+            starting "Threat model: no change,"), or weakens a control the table lists, is a major finding.
+
             Look for, in this order:
             1. Security: authentication and authorization (who can do this, checked server-side), secrets
                in code or logs, injection, unsafe deserialization, tenant or data-class leaks, sandbox or
