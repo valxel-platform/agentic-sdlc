@@ -163,7 +163,10 @@ def vault_for(env=None):
         from .cloud.gcp import project
         from .cloud.gcp.secrets import GcpVault
 
-        return GcpVault(project=project(env))
+        # Comma-separated regions for new secrets, e.g. us-central1, where the organization limits
+        # resource locations; unset replicates automatically.
+        locations = [x.strip() for x in env.get("VALXEL_GCP_SECRET_LOCATIONS", "").split(",") if x.strip()]
+        return GcpVault(project=project(env), locations=locations)
     if kind == "azure":
         from .cloud.azure import key_vault
         from .cloud.azure.secrets import AzureVault

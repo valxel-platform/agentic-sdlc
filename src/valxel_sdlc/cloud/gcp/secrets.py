@@ -14,7 +14,7 @@ import json
 import re
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any
 
 from ...secret_ring import secret_id
@@ -65,12 +65,22 @@ class GcpSecretStore:
         return list(got)
 
 
+def replication(locations: Sequence[str] = ()) -> dict:
+    """Secret Manager's replication: in `locations` (user-managed) when given, else automatic.
+    Automatic replication stores the secret in location `global`, which an organization limiting
+    resource locations (gcp.resourceLocations, as Valxel's does) refuses."""
+    if locations:
+        return {"user_managed": {"replicas": [{"location": loc} for loc in locations]}}
+    return {"automatic": {}}
+
+
 class GcpVault:
     """Connection tokens as secrets labelled valxel-kind=connection-token; a deleted connection's
-    secret is deleted with all its versions."""
+    secret is deleted with all its versions. New secrets are kept in `locations` when given
+    (VALXEL_GCP_SECRET_LOCATIONS), else replicated automatically."""
 
-    def __init__(self, *, project: str, client: Any = None) -> None:
-        self.client, self.project = _client(client), project
+    def __init__(self, *, project: str, client: Any = None, locations: Sequence[str] = ()) -> None:
+        self.client, self.project, self.locations = _client(client), project, tuple(locations)
 
     def _name(self, path: str) -> str:
         return f"projects/{self.project}/secrets/{gcp_id(path)}"
@@ -93,7 +103,7 @@ class GcpVault:
                 raise
             self.client.create_secret(request={
                 "parent": f"projects/{self.project}", "secret_id": gcp_id(path),
-                "secret": {"replication": {"automatic": {}}, "labels": {"valxel-kind": "connection-token"}}})
+                "secret": {"replication": replication(self.locations), "labels": {"valxel-kind": "connection-token"}}})
             self.client.add_secret_version(request={"parent": self._name(path), "payload": payload})
 
     def delete(self, path: str) -> None:
