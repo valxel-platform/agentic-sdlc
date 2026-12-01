@@ -55,6 +55,11 @@ Status: **in place**, **new** (with the review fixes), or **gap** (tracker item)
 | Outside attacker through the web app | Sign-in on every route, workspace roles re-read per request, JSON-only writes, frame-ancestors none, HSTS | in place (headers new, T-142) |
 | Assistants and agents acting for a person | MCP and A2A accept only a person's token; calls carry the client and are audited | in place (T-117) |
 | One customer sees another's data | Row-level security per workspace; per-workspace network policy for sessions; checkpoint archive keys by workspace | in place |
+| A stolen assistant token decides every gate its person can | MCP and A2A tokens carry only `openid email profile`: no read-only or decide scope; revoking one assistant means signing the person out everywhere | gap (assessment 2026-12-01: scopes and per-client revocation) |
+| An ID token, or a token minted for another API, is accepted at /mcp or /a2a | Client allow-list; Cognito access tokens checked for `token_use`. Generic OIDC providers: no `aud` (RFC 8707) or `typ: at+jwt` (RFC 9068) check | gap (assessment 2026-12-01) |
+| A killed session's git access lives on | Gateway token revoked at session end; the git pass and its installation tokens stay good until they expire (up to about an hour) | gap (assessment 2026-12-01: deny list at the proxy, delete installation tokens) |
+| A product's agent calls its MCP servers with more than one person's authority | VX-17: mTLS for the workload plus a token exchanged per server for the person or service behind the step; the coder is told to. Nothing yet checks the generated code does it | gap (assessment 2026-12-01: G5 check and an MCP server template test) |
+| A change adds a way in or a credential without anyone weighing it | `CLAUDE.md`'s security rules for every session that writes the tool; `scripts/threat_model_check.py` fails a pull request that adds a route, egress or credential without a row here or a written reason; the independent review judges high-risk changes against this table | new |
 | Code kept longer than the work needs | Sandboxes deleted with the session, leftovers swept after 6 hours; transcripts after 24 hours; trace content off by default; agents' notes keep only short code excerpts, secrets masked; a deletion rule for every place ([code and secrets](../code-and-secrets.md)) | in place (T-121) |
 
 ## Decision
@@ -74,4 +79,5 @@ Status: **in place**, **new** (with the review fixes), or **gap** (tracker item)
   lists: each self-approval then carries a reason, says `waived` in the decision and the audit
   event, and is listed for someone (an advisor, a later hire) to review. That is a compensating
   control, not the control; it ends when a second approver joins.
-- Open gaps stay listed until closed: T-136 and T-137 (T-121 closed 2026-11-23).
+- Open gaps stay listed until closed: T-136 and T-137 (T-121 closed 2026-11-23), and the four
+  from the agent security assessment of 2026-12-01.
