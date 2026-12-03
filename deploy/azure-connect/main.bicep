@@ -120,8 +120,13 @@ var platformNames = mode == 'full' ? ['aks', 'crossplane', 'db-logins', 'cert-ma
   : []
 // Monitoring Data Reader: PromQL on the Azure Monitor workspaces' metrics (goals and the incident
 // triage read the products' own request metrics there); Monitoring Reader doesn't include that data.
-var agentsRoles = [role.reader, role.costManagementReader, role.monitoringReader, role.monitoringDataReader,
-  role.securityReader]
+var agentsRoles = [
+  role.reader
+  role.costManagementReader
+  role.monitoringReader
+  role.monitoringDataReader
+  role.securityReader
+]
 
 resource group 'Microsoft.Resources/resourceGroups@2024-03-01' = {
   name: 'valxel'
