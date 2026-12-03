@@ -27,6 +27,21 @@ Four colours carry status and nothing else: red stopped, amber waiting on a pers
 blue agents working. Neutrals are cool slate, and the dark theme follows the logo's navy. Every
 text colour meets WCAG AA (4.5:1) on the backgrounds it sits on, in both themes.
 
+**Finding your way.** The rail has five sections, and **New request** sits in the top bar:
+
+| Section | Its pages |
+|---|---|
+| Home | What needs you today |
+| Decisions | The gates and escalations waiting on you, or on everyone |
+| Projects | Features, Products, Roadmap |
+| Operate | Incidents, Changes, Costs, Agent health, Inventory, Lessons, Pilot, Support |
+| Settings | Workspace, Connected apps, Activity, New workspace |
+
+The section you're in opens in the rail to list its pages, and the same pages are tabs at the top
+of each one (on a phone, the tab bar has Home, Decisions, Projects and More). Pages keep their
+own addresses; `/decisions`, `/projects`, `/operate` and `/settings` open a section's first page.
+One list, `web/src/sections.ts`, feeds the rail, the tabs, the More screen and the ⌘K palette.
+
 Three screens, all updated live over server-sent events (`/api/events`):
 
 - **Decisions** lists the gates and escalations waiting on you, or on everyone. Each opens with

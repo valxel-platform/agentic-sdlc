@@ -154,6 +154,25 @@ describe("kanban columns", () => {
     expect(screen.getByRole("heading", { name: "Live · 1" })).toBeInTheDocument();
   });
 
+  it("keeps a feature waiting for its release approval in Ship, not Live", async () => {
+    apiMock.features.mockResolvedValue([
+      feature({
+        feature_id: "CLN-6",
+        title: "Ship feature",
+        rail: [
+          { key: "discovery", kind: "phase", state: "done" },
+          { key: "build", kind: "phase", state: "done" },
+          { key: "release", kind: "phase", state: "done" },
+          { key: "g6", kind: "gate", state: "waiting" },
+        ],
+      }),
+    ]);
+    renderBoard();
+    await screen.findByText("Ship feature");
+    expect(within(column("Ship")).getByText("Ship feature")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Live · 0" })).toBeInTheDocument();
+  });
+
   it("hides released and stopped features until show-done is checked", async () => {
     const user = userEvent.setup();
     apiMock.features.mockResolvedValue([

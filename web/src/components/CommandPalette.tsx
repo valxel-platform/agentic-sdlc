@@ -2,24 +2,16 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api, type FeatureSummary, type Me, type PendingItem } from "../api";
 import { threadPath } from "../vocab";
+import { SECTIONS } from "../sections";
 
 type Entry = { label: string; hint?: string; to: string; group: string };
 
+// Every section, then every page in one, named as the rail names them (see sections.ts).
 const GO_TO: Entry[] = [
-  { label: "Today", to: "/today", group: "Go to" },
-  { label: "Approvals", to: "/inbox", group: "Go to" },
-  { label: "Features", to: "/board", group: "Go to" },
-  { label: "Products", to: "/products", group: "Go to" },
-  { label: "Roadmap", to: "/roadmap", group: "Go to" },
-  { label: "Incidents", to: "/incidents", group: "Go to" },
-  { label: "Changes", to: "/changes", group: "Go to" },
-  { label: "Costs", to: "/costs", group: "Go to" },
-  { label: "Inventory", to: "/inventory", group: "Go to" },
-  { label: "Lessons", to: "/lessons", group: "Go to" },
-  { label: "Pilot", to: "/pilot", group: "Go to" },
-  { label: "Connected apps", to: "/connected-apps", group: "Go to" },
-  { label: "Activity", to: "/activity", group: "Go to" },
-  { label: "Workspace admin", to: "/workspaces", group: "Go to" },
+  ...SECTIONS.filter((s) => s.pages.length === 0).map((s) => ({ label: s.label, to: s.to, group: "Go to" })),
+  ...SECTIONS.flatMap((s) =>
+    s.pages.map((p) => ({ label: p.label, hint: s.label, to: p.to, group: "Go to" })),
+  ),
   { label: "Start a new product", to: "/products", group: "Actions" },
   { label: "Start a new request", to: "/intake", group: "Actions" },
 ];
@@ -61,7 +53,7 @@ export function CommandPalette({ open, onClose, me }: { open: boolean; onClose: 
         label: p.title ?? p.feature_id ?? "Decision",
         hint: p.feature_id,
         to: p.feature_id ? threadPath(p.feature_id) : "/inbox",
-        group: "Approvals",
+        group: "Decisions",
       });
     }
     for (const l of me.lanes) {

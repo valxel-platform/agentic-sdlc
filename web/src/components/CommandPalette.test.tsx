@@ -113,21 +113,21 @@ describe("opening and closing", () => {
     expect(input()).toHaveFocus();
     expect(apiMock.features).toHaveBeenCalledTimes(1);
     expect(apiMock.inbox).toHaveBeenCalledWith(true);
-    expect(await screen.findByRole("option", { name: /Today/ })).toBeInTheDocument();
+    expect(await screen.findByRole("option", { name: /^Home/ })).toBeInTheDocument();
   });
 
   it("still shows the route entries when the data loads fail", async () => {
     apiMock.features.mockRejectedValue(new Error("down"));
     apiMock.inbox.mockRejectedValue(new Error("down"));
     renderPalette();
-    expect(await screen.findByRole("option", { name: /Today/ })).toBeInTheDocument();
+    expect(await screen.findByRole("option", { name: /^Home/ })).toBeInTheDocument();
     expect(screen.getByRole("option", { name: /Costs/ })).toBeInTheDocument();
   });
 
   it("closes on Escape", async () => {
     const user = userEvent.setup();
     renderPalette();
-    await screen.findByRole("option", { name: /Today/ });
+    await screen.findByRole("option", { name: /^Home/ });
     await user.keyboard("{Escape}");
     expect(screen.queryByLabelText("Search projects, approvals, apps")).not.toBeInTheDocument();
   });
@@ -135,11 +135,11 @@ describe("opening and closing", () => {
   it("closes when the overlay is clicked, but not when the palette itself is clicked", async () => {
     const user = userEvent.setup();
     renderPalette();
-    await screen.findByRole("option", { name: /Today/ });
+    await screen.findByRole("option", { name: /^Home/ });
     await user.click(screen.getByRole("dialog"));
     expect(screen.queryByLabelText("Search projects, approvals, apps")).not.toBeInTheDocument();
     await user.click(screen.getByText("Open palette"));
-    await screen.findByRole("option", { name: /Today/ });
+    await screen.findByRole("option", { name: /^Home/ });
     await user.click(screen.getByRole("listbox"));
     expect(screen.getByLabelText("Search projects, approvals, apps")).toBeInTheDocument();
   });
@@ -147,7 +147,7 @@ describe("opening and closing", () => {
   it("resets the query when reopened", async () => {
     const user = userEvent.setup();
     renderPalette();
-    await screen.findByRole("option", { name: /Today/ });
+    await screen.findByRole("option", { name: /^Home/ });
     await user.type(input(), "cost");
     expect(options()).toHaveLength(1);
     await user.keyboard("{Escape}");
@@ -160,9 +160,9 @@ describe("opening and closing", () => {
 describe("filtering", () => {
   it("shows every entry with an empty query, grouped", async () => {
     renderPalette();
-    await screen.findByRole("option", { name: /Today/ });
+    await screen.findByRole("option", { name: /^Home/ });
     const groups = [...document.querySelectorAll(".palette-group")].map((el) => el.textContent);
-    expect(groups).toEqual(["Go to", "Actions", "Features", "Approvals", "Products"]);
+    expect(groups).toEqual(["Go to", "Actions", "Features", "Decisions", "Products"]);
     expect(screen.getByRole("option", { name: /Add search/ })).toBeInTheDocument();
     expect(screen.getByText("CLN-1")).toBeInTheDocument();
   });
@@ -170,7 +170,7 @@ describe("filtering", () => {
   it("filters live as the query is typed", async () => {
     const user = userEvent.setup();
     renderPalette();
-    await screen.findByRole("option", { name: /Today/ });
+    await screen.findByRole("option", { name: /^Home/ });
     await user.type(input(), "road");
     expect(options()).toHaveLength(1);
     expect(options()[0]).toHaveTextContent("Roadmap");
@@ -179,7 +179,7 @@ describe("filtering", () => {
   it("matches on the hint as well as the label", async () => {
     const user = userEvent.setup();
     renderPalette();
-    await screen.findByRole("option", { name: /Today/ });
+    await screen.findByRole("option", { name: /^Home/ });
     await user.type(input(), "cln-ini-7");
     expect(options()).toHaveLength(1);
     expect(options()[0]).toHaveTextContent("Approve the idea");
@@ -199,20 +199,21 @@ describe("filtering", () => {
       { interrupt_id: "i4", type: "gate", gate: "g1", approvers: ["ada"], can_decide: true },
     ]);
     renderPalette();
-    await screen.findByRole("option", { name: /Today/ });
+    await screen.findByRole("option", { name: /^Home/ });
     await user.type(input(), "cln-2");
     expect(options()).toHaveLength(1);
     expect(options()[0]).toHaveTextContent("CLN-2");
     await user.clear(input());
     await user.type(input(), "decision");
-    expect(options()).toHaveLength(1);
-    expect(options()[0]).toHaveTextContent("Decision");
+    // The Decisions section itself, then the untitled approval.
+    expect(options()).toHaveLength(2);
+    expect(options()[1]).toHaveTextContent(/^Decision$/);
   });
 
   it("matches a product lane by name", async () => {
     const user = userEvent.setup();
     renderPalette();
-    await screen.findByRole("option", { name: /Today/ });
+    await screen.findByRole("option", { name: /^Home/ });
     await user.type(input(), "clean");
     const found = options();
     expect(found).toHaveLength(1);
@@ -222,7 +223,7 @@ describe("filtering", () => {
   it("shows the empty state when nothing matches", async () => {
     const user = userEvent.setup();
     renderPalette();
-    await screen.findByRole("option", { name: /Today/ });
+    await screen.findByRole("option", { name: /^Home/ });
     await user.type(input(), "zzzz");
     expect(options()).toHaveLength(0);
     expect(screen.getByText("Nothing matches “zzzz”.")).toBeInTheDocument();
@@ -231,7 +232,7 @@ describe("filtering", () => {
   it("trims and lower-cases the query", async () => {
     const user = userEvent.setup();
     renderPalette();
-    await screen.findByRole("option", { name: /Today/ });
+    await screen.findByRole("option", { name: /^Home/ });
     await user.type(input(), "  COSTS ");
     expect(options()).toHaveLength(1);
     expect(options()[0]).toHaveTextContent("Costs");
@@ -242,23 +243,23 @@ describe("keyboard navigation", () => {
   it("moves the selection with ArrowDown and ArrowUp, clamped at the ends", async () => {
     const user = userEvent.setup();
     renderPalette();
-    const today = await screen.findByRole("option", { name: /Today/ });
-    expect(today).toHaveAttribute("aria-selected", "true");
+    const home = await screen.findByRole("option", { name: /^Home/ });
+    expect(home).toHaveAttribute("aria-selected", "true");
     await user.keyboard("{ArrowDown}");
-    expect(screen.getByRole("option", { name: /Approvals/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("option", { name: /^Decisions/ })).toHaveAttribute("aria-selected", "true");
     await user.keyboard("{ArrowDown}");
     expect(screen.getByRole("option", { name: /Features/ })).toHaveAttribute("aria-selected", "true");
     await user.keyboard("{ArrowUp}");
-    expect(screen.getByRole("option", { name: /Approvals/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("option", { name: /^Decisions/ })).toHaveAttribute("aria-selected", "true");
     await user.keyboard("{ArrowUp}");
     await user.keyboard("{ArrowUp}");
-    expect(screen.getByRole("option", { name: /Today/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("option", { name: /^Home/ })).toHaveAttribute("aria-selected", "true");
   });
 
   it("does not move past the last entry", async () => {
     const user = userEvent.setup();
     renderPalette();
-    await screen.findByRole("option", { name: /Today/ });
+    await screen.findByRole("option", { name: /^Home/ });
     const count = options().length;
     for (let i = 0; i < count + 3; i++) await user.keyboard("{ArrowDown}");
     expect(options()[count - 1]).toHaveAttribute("aria-selected", "true");
@@ -267,7 +268,7 @@ describe("keyboard navigation", () => {
   it("resets the selection when the query changes", async () => {
     const user = userEvent.setup();
     renderPalette();
-    await screen.findByRole("option", { name: /Today/ });
+    await screen.findByRole("option", { name: /^Home/ });
     await user.keyboard("{ArrowDown}");
     await user.keyboard("{ArrowDown}");
     await user.type(input(), "cost");
@@ -277,7 +278,7 @@ describe("keyboard navigation", () => {
   it("Enter navigates to the selected route and closes", async () => {
     const user = userEvent.setup();
     renderPalette();
-    await screen.findByRole("option", { name: /Today/ });
+    await screen.findByRole("option", { name: /^Home/ });
     await user.keyboard("{ArrowDown}");
     await user.keyboard("{ArrowDown}");
     await user.keyboard("{Enter}");
@@ -288,7 +289,7 @@ describe("keyboard navigation", () => {
   it("Enter on a feature entry opens that feature", async () => {
     const user = userEvent.setup();
     renderPalette();
-    await screen.findByRole("option", { name: /Today/ });
+    await screen.findByRole("option", { name: /^Home/ });
     await user.type(input(), "search");
     await user.keyboard("{Enter}");
     expect(await screen.findByText("/features/CLN-1")).toBeInTheDocument();
@@ -297,7 +298,7 @@ describe("keyboard navigation", () => {
   it("Enter on an approval entry opens its thread", async () => {
     const user = userEvent.setup();
     renderPalette();
-    await screen.findByRole("option", { name: /Today/ });
+    await screen.findByRole("option", { name: /^Home/ });
     await user.type(input(), "approve the idea");
     await user.keyboard("{Enter}");
     expect(await screen.findByText("/initiatives/CLN-INI-7")).toBeInTheDocument();
@@ -306,7 +307,7 @@ describe("keyboard navigation", () => {
   it("Enter on an approval without a feature id falls back to the inbox", async () => {
     const user = userEvent.setup();
     renderPalette();
-    await screen.findByRole("option", { name: /Today/ });
+    await screen.findByRole("option", { name: /^Home/ });
     await user.type(input(), "stuck gate");
     await user.keyboard("{Enter}");
     expect(await screen.findByText("/inbox")).toBeInTheDocument();
@@ -315,7 +316,7 @@ describe("keyboard navigation", () => {
   it("Enter on a lane entry opens the products page", async () => {
     const user = userEvent.setup();
     renderPalette();
-    await screen.findByRole("option", { name: /Today/ });
+    await screen.findByRole("option", { name: /^Home/ });
     await user.type(input(), "acme");
     await user.keyboard("{Enter}");
     expect(await screen.findByText("/products")).toBeInTheDocument();
@@ -324,7 +325,7 @@ describe("keyboard navigation", () => {
   it("Enter with no matches does nothing", async () => {
     const user = userEvent.setup();
     renderPalette();
-    await screen.findByRole("option", { name: /Today/ });
+    await screen.findByRole("option", { name: /^Home/ });
     await user.type(input(), "zzzz");
     await user.keyboard("{Enter}");
     expect(screen.getByTestId("loc")).toHaveTextContent("/today");

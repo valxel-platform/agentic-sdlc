@@ -30,7 +30,10 @@ test("sign-in lands on Today @smoke", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Decisions waiting" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Your projects" })).toBeVisible();
   await expect(
-    page.getByRole("navigation", { name: "Main" }).first().getByRole("link", { name: "Approvals" }),
+    page
+      .getByRole("navigation", { name: "Main" })
+      .first()
+      .getByRole("link", { name: /^Decisions/ }),
   ).toBeVisible();
 });
 

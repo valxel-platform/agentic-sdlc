@@ -23,23 +23,49 @@ function tabBar(page: Page) {
   return page.getByRole("navigation", { name: "Main" }).last();
 }
 
-test("rail navigation reaches every main section", async ({ page }) => {
+test("rail navigation reaches every section and the pages inside one", async ({ page }) => {
   await page.goto("/today");
   await expect(page.getByRole("heading", { name: /Here.s what needs you/ })).toBeVisible();
 
-  await rail(page).getByRole("link", { name: "Products" }).click();
+  // A section's link opens its first page, and its pages appear under it in the rail.
+  await rail(page).getByRole("link", { name: "Projects" }).click();
+  await expect(page).toHaveURL(/\/board$/);
+  await expect(page.getByRole("heading", { name: "Features", exact: true })).toBeVisible();
+  await rail(page)
+    .getByRole("group", { name: "Projects pages" })
+    .getByRole("link", { name: "Products" })
+    .click();
   await expect(page).toHaveURL(/\/products$/);
   await expect(page.getByRole("heading", { name: "Products", exact: true })).toBeVisible();
 
-  await rail(page).getByRole("link", { name: "Approvals" }).click();
+  // The same pages are tabs at the top of the page.
+  await page
+    .getByRole("navigation", { name: "Projects pages" })
+    .getByRole("link", { name: "Roadmap" })
+    .click();
+  await expect(page).toHaveURL(/\/roadmap$/);
+  await expect(page.getByRole("heading", { name: "Roadmap", exact: true })).toBeVisible();
+
+  await rail(page)
+    .getByRole("link", { name: /^Decisions/ })
+    .click();
   await expect(page).toHaveURL(/\/inbox$/);
   await expect(page.getByRole("heading", { name: "Decisions", exact: true })).toBeVisible();
 
-  await rail(page).getByRole("link", { name: "Connected apps" }).click();
+  await rail(page).getByRole("link", { name: "Operate" }).click();
+  await expect(page).toHaveURL(/\/incidents$/);
+  await expect(page.getByRole("heading", { name: "Incidents", exact: true })).toBeVisible();
+
+  await rail(page).getByRole("link", { name: "Settings" }).click();
+  await expect(page).toHaveURL(/\/workspaces$/);
+  await rail(page)
+    .getByRole("group", { name: "Settings pages" })
+    .getByRole("link", { name: "Connected apps" })
+    .click();
   await expect(page).toHaveURL(/\/connected-apps$/);
   await expect(page.getByRole("heading", { name: "Connected apps", exact: true })).toBeVisible();
 
-  await rail(page).getByRole("link", { name: "Today" }).click();
+  await rail(page).getByRole("link", { name: "Home" }).click();
   await expect(page).toHaveURL(/\/today$/);
   await expect(page.getByRole("heading", { name: /Here.s what needs you/ })).toBeVisible();
 });
@@ -93,7 +119,7 @@ test("mobile: bottom tab bar and the More screen reach the rest", async ({ brows
   await expect(page).toHaveURL(/\/connected-apps$/);
   await expect(page.getByRole("heading", { name: "Connected apps", exact: true })).toBeVisible();
 
-  await tabBar(page).getByRole("link", { name: "Today" }).click();
+  await tabBar(page).getByRole("link", { name: "Home" }).click();
   await expect(page).toHaveURL(/\/today$/);
 
   await context.close();
