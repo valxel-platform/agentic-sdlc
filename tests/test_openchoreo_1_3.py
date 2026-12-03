@@ -444,3 +444,33 @@ def test_setting_mesh_parameters_keeps_the_components_others():
     assert oc.set_parameters(component="api", parameters={"allowedCallers": callers}, project="pay") == "updated"
     assert api.params == {"dataClass": "phi", "allowedCallers": callers}  # patch replaces all: merged first
     assert oc.set_parameters(component="api", parameters={"allowedCallers": callers}, project="pay") == "unchanged"
+
+
+class Projects:
+    """1.3's list_projects, with each project's type as the API reports it."""
+    name = "openchoreo"
+
+    def __init__(self, projects):
+        self.projects = projects
+
+    def tool_names(self):
+        return ["list_projects", "create_project"]
+
+    def tool_schema(self, tool):
+        return {"properties": {"namespace_name": {}, "project_name": {}, "deployment_pipeline": {},
+                               "type_name": {}, "type_kind": {}}}
+
+    def call(self, tool, args):
+        assert tool == "list_projects"
+        return {"projects": self.projects}
+
+
+def test_a_project_made_before_the_platforms_type_is_reported_not_changed():
+    oc = OpenChoreoMcp(Projects([
+        {"name": "farm", "type": {"kind": "ClusterProjectType", "name": "valxel"}},
+        {"name": "shop", "type": {"kind": "ClusterProjectType", "name": "default"}},
+        {"name": "old"}]), default_namespace="acme")
+    assert oc.ensure_project(project="farm", pipeline="farm") == "exists"
+    said = oc.ensure_project(project="shop", pipeline="shop")
+    assert said.startswith("exists, but as ClusterProjectType default") and "recreate" in said
+    assert oc.ensure_project(project="old", pipeline="old") == "exists"  # the server didn't say its type

@@ -37,6 +37,20 @@ PIPELINE = ("dev", "staging", "production")
 PROJECT_TYPE = "valxel"
 
 
+def untyped(project: dict) -> str:
+    """'' for a project of the platform's type, else what to say about it. A project's type can't
+    change after creation (OpenChoreo rejects it), so one made before the platform's type existed
+    (OpenChoreo's "default") stays outside the mesh rules until it's recreated."""
+    t = _get(project, "type", "spec.type")
+    if not isinstance(t, dict) or not t.get("name"):
+        return ""  # the server didn't say: nothing to report
+    if t.get("name") == PROJECT_TYPE and t.get("kind", "ClusterProjectType") == "ClusterProjectType":
+        return ""
+    return (f"exists, but as {t.get('kind', 'ClusterProjectType')} {t['name']}, not the platform's {PROJECT_TYPE}: "
+            "its environments don't get the mesh rules (mTLS, deny by default, declared calls). A project's "
+            "type can't change, so recreate the project to get them")
+
+
 class OpenChoreo(Protocol):
     def run_workflow(self, *, component: str, ref: str, kind: str, project: str | None = None,
                      namespace: str | None = None) -> dict: ...  # {"run_id", "status", "url"}
@@ -224,8 +238,9 @@ class StubOpenChoreo:
     def ensure_project(self, *, project, pipeline, namespace=None) -> str:
         with self._lock:
             new = project not in self.projects
-            self.projects.setdefault(project, {"pipeline": pipeline, "namespace": namespace, "type": PROJECT_TYPE})
-        return "created" if new else "exists"
+            self.projects.setdefault(project, {"pipeline": pipeline, "namespace": namespace,
+                                               "type": {"kind": "ClusterProjectType", "name": PROJECT_TYPE}})
+        return "created" if new else (untyped(self.projects[project]) or "exists")
 
     def ensure_environment(self, *, name, data_plane, production, actor, namespace=None, labels=None) -> str:
         if production and not str(actor).startswith("human:"):
@@ -693,8 +708,9 @@ class OpenChoreoMcp:
 
     def ensure_project(self, *, project, pipeline, namespace=None) -> str:
         scope = {**self._ns(namespace), _PROJECT: project}
-        if self._get_or_find(("get_project",), "list_projects", scope, project, namespace):
-            return "exists"
+        found = self._get_or_find(("get_project",), "list_projects", scope, project, namespace)
+        if found:
+            return untyped(found) or "exists"
         self._call(("create_project",), {**scope, ("deployment_pipeline", "deploymentPipeline", "pipeline"): pipeline,
                                           # The platform's project type: each environment's namespace in the
                                           # mesh, mTLS STRICT, deny by default (platform/openchoreo/project-type.yaml)
