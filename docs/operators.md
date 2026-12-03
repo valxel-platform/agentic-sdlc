@@ -148,6 +148,20 @@ refused for everything. A decision records the person, with `via: mcp`. An acces
 proof of a passkey, so approving through a workspace group is done in the web app; batch approval
 isn't offered.
 
+On an OIDC provider (`VALXEL_AUTH=oidc`) the token must also be an access token for this resource,
+never an ID token or a token minted for another API (ADR 0008):
+- **The audience.** `VALXEL_MCP_AUDIENCE` (and `VALXEL_A2A_AUDIENCE`) is what the provider puts in
+  the access token's `aud`. It defaults to `<VALXEL_PUBLIC_URL>/mcp`, which Okta, Auth0 and other
+  providers that follow RFC 8707 use. Entra ID and Keycloak put the API's client ID there, so for them
+  it must be set; strict mode needs it set on every OIDC provider.
+- **The token's type**, by profile (`VALXEL_MCP_TOKEN_PROFILE`: generic, okta, entra or keycloak;
+  entra by default with the entra sign-in profile): `typ: at+jwt` where the provider sets it, a v2
+  token with delegated scopes (`scp`) on Entra (set `accessTokenAcceptedVersion` to 2 on the API's
+  app registration), `typ: Bearer` on Keycloak. On every profile a token addressed to the client
+  itself, or carrying `nonce`, `at_hash` or `c_hash`, is an ID token and is refused.
+- **Register the API apart from the client** the assistant signs in with (Entra: its own app
+  registration, exposing the scopes), so its tokens' audience is never the client's ID.
+
 **Other agents over A2A.** With `VALXEL_A2A_CLIENT_IDS` set (Cognito app clients like the MCP one,
 for agents that act for a person), the intake and incident agents are published in an A2A v1.0 card
 at `/.well-known/agent-card.json` and answer JSON-RPC at `/a2a` (`src/valxel_sdlc/api/a2a.py`): the
@@ -250,8 +264,11 @@ How it behaves:
   the account the tool runs in, the workspace, the mode and the workspace's external ID. After creating it,
   they enter their account ID and Valxel assumes both roles to check them.
 
-  The stack makes one role per job, each trusting only the tool's account (`VALXEL_AWS_ACCOUNT_ID`),
-  only with that external ID, and acting only on resources tagged `valxel:workspace`:
+  The stack makes one role per job, each trusting only the tool's own role in its account
+  (`VALXEL_AWS_PRINCIPAL_ARN`, a role in `VALXEL_AWS_ACCOUNT_ID`; the tool won't start the AWS
+  connection without it), only with that external ID, and acting only on resources tagged
+  `valxel:workspace`. No other role or person in the tool's account can assume them, even one that
+  learns the external ID:
   - **Deploy, lite mode:** the products' VMs, reached over SSH with one-minute EC2 Instance Connect
     keys.
   - **Deploy, full mode:** EKS clusters, passing only the roles the stack makes. Crossplane's own
@@ -259,8 +276,10 @@ How it behaves:
   - **Agents:** AWS's `ViewOnlyAccess` (metadata, never data), tags and costs.
 
   Valxel stores no AWS secret; sessions last 15 minutes. The hourly health check assumes the
-  roles again, so a deleted stack shows within the hour. Host the template where the console can
-  read it and set `VALXEL_AWS_STACK_TEMPLATE_URL`.
+  roles again, so a deleted stack shows within the hour, and reads the stack's version from its
+  roles' tags: a stack made before the roles trusted only the tool's role shows "connect stack out
+  of date" until the customer updates it (it keeps working meanwhile). Host the template where the
+  console can read it and set `VALXEL_AWS_STACK_TEMPLATE_URL`.
 - **Jira, Lucid, Sentry and PagerDuty** connect through the vendor's own consent screen
   (`src/valxel_sdlc/oauth_connections.py`). Whoever runs Valxel registers one OAuth client with
   each vendor, with the redirect URL `<VALXEL_PUBLIC_URL>/api/connections/oauth/callback`. For

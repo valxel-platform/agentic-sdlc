@@ -181,24 +181,40 @@ class GitHubInstalls:
                 "suspended": bool(inst.get("suspended_at"))}
 
 
+STACK_VERSION = 2  # deploy/customer-stack.yaml's valxel:stack-version tag; 2 = trusts only the tool's role
+
+
 class AwsConnect:
     """AWS's side: the console's quick-create page for the customer stack (deploy/customer-stack.yaml,
-    hosted at `template_url`), and assuming its roles with the workspace's external ID. Valxel's
-    account is the only one the roles trust; a session lasts 15 minutes."""
+    hosted at `template_url`), and assuming its roles with the workspace's external ID. The roles
+    trust one role in Valxel's account, the tool's own (`principal_arn`, ADR 0008 fix 3): any other
+    principal there is refused even with the external ID. A session lasts 15 minutes."""
 
-    def __init__(self, *, valxel_account: str, template_url: str, assume: Callable[..., dict] | None = None) -> None:
-        self.valxel_account, self.template_url = valxel_account, template_url
-        if assume is None:
+    def __init__(self, *, valxel_account: str, template_url: str, principal_arn: str,
+                 assume: Callable[..., dict] | None = None, stack_version: Callable[..., int] | None = None) -> None:
+        if f":iam::{valxel_account}:role/" not in principal_arn:
+            raise RuntimeError(f"VALXEL_AWS_PRINCIPAL_ARN must be a role in Valxel's account {valxel_account}, "
+                               f"not {principal_arn!r}")
+        self.valxel_account, self.template_url, self.principal_arn = valxel_account, template_url, principal_arn
+        if assume is None or stack_version is None:
+            from .cloud.aws.accounts import stack_version as read_version
             from .cloud.aws.accounts import sts_assume
 
-            assume = sts_assume
+            assume, stack_version = assume or sts_assume, stack_version or read_version
         self._assume: Callable[..., dict] = assume
+        self._stack_version: Callable[..., int] = stack_version
 
     @classmethod
     def from_env(cls, env=None) -> AwsConnect | None:
         env = env if env is not None else os.environ
         acct, url = env.get("VALXEL_AWS_ACCOUNT_ID", ""), env.get("VALXEL_AWS_STACK_TEMPLATE_URL", "")
-        return cls(valxel_account=acct, template_url=url) if acct and url.startswith("https://") else None
+        if not (acct and url.startswith("https://")):
+            return None
+        principal = env.get("VALXEL_AWS_PRINCIPAL_ARN", "").strip()
+        if not principal:
+            raise RuntimeError("VALXEL_AWS_PRINCIPAL_ARN is not set: the connect stack's roles trust only the tool's "
+                               "own role, so name it (arn:aws:iam::<Valxel account>:role/<the tool's role>)")
+        return cls(valxel_account=acct, template_url=url, principal_arn=principal)
 
     @staticmethod
     def roles(workspace: str, account: str) -> dict[str, str]:
@@ -207,7 +223,8 @@ class AwsConnect:
 
     def launch_url(self, workspace: str, *, external_id: str, mode: str, region: str) -> str:
         q = urlencode({"templateURL": self.template_url, "stackName": f"valxel-{workspace}",
-                       "param_ValxelAccountId": self.valxel_account, "param_ExternalId": external_id,
+                       "param_ValxelAccountId": self.valxel_account, "param_ValxelPrincipalArn": self.principal_arn,
+                       "param_ExternalId": external_id,
                        "param_WorkspaceId": workspace, "param_Mode": mode})
         return f"https://console.aws.amazon.com/cloudformation/home?region={quote(region)}#/stacks/quickcreate?{q}"
 
@@ -221,6 +238,17 @@ class AwsConnect:
             if str(who.get("Account")) != account:
                 raise ConnectionError_(f"The {job} role answered from account {who.get('Account')}, not {account}")
         return {"account_id": account, "deploy_role": roles["deploy"], "agents_role": roles["agents"]}
+
+    def version(self, workspace: str, *, account: str, external_id: str) -> int:
+        """The connect stack's version, from its deploy role's tags; 0 when it can't be read (a stack
+        made before version 2, whose agents role can't list its tags)."""
+        roles = self.roles(workspace, account)
+        try:
+            return int(self._stack_version(roles["agents"], external_id=external_id,
+                                           session=f"valxel-{workspace}-version",
+                                           role_name=roles["deploy"].rsplit("/", 1)[1]))
+        except Exception:  # noqa: BLE001 - an old stack refuses iam:ListRoleTags; that is the answer
+            return 0
 
 
 def aws_reason(exc: Exception, job: str, account: str) -> str:
@@ -237,10 +265,14 @@ def aws_health(conns: Connections) -> Callable[[dict], str]:
     def check(c: dict) -> str:
         if conns.aws is None:
             return ""
+        ext = conns.external_id(c["workspace"])
         try:
-            conns.aws.check(c["workspace"], account=c["account"], external_id=conns.external_id(c["workspace"]))
+            conns.aws.check(c["workspace"], account=c["account"], external_id=ext)
         except ConnectionError_ as exc:
             return str(exc)
+        if conns.aws.version(c["workspace"], account=c["account"], external_id=ext) < STACK_VERSION:
+            return ("Connect stack out of date: it lets any role in Valxel's account use your external ID. Update the "
+                    f"valxel-{c['workspace']} stack from the connections page; until then it keeps working")
         return ""
 
     return check

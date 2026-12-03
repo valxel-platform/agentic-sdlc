@@ -10,12 +10,13 @@ import yaml
 from fastapi.testclient import TestClient
 
 from valxel_sdlc.api.app import create_app
-from valxel_sdlc.connections import AwsConnect, ConnectionError_, Connections, aws_health
+from valxel_sdlc.connections import STACK_VERSION, AwsConnect, ConnectionError_, Connections, aws_health
 from valxel_sdlc.web.auth import AuthConfig
 
 WS = "wrkspc-shared"
 ACCOUNT = "123456789012"
 TEMPLATE = "https://valxel-public.s3.amazonaws.com/customer-stack.yaml"
+TOOL = "arn:aws:iam::999999999999:role/valxel-valxel-platform-sdlc-tool"
 
 
 class FakeSts:
@@ -24,6 +25,13 @@ class FakeSts:
     def __init__(self):
         self.stacks: dict[str, str] = {}  # role arn -> the external id it trusts
         self.calls = []
+        self.version = STACK_VERSION  # the stack's valxel:stack-version tag; 0: an old stack refuses ListRoleTags
+
+    def stack_version(self, arn, *, external_id, session, role_name):
+        self(arn, external_id=external_id, session=session)
+        if not self.version:
+            raise RuntimeError("AccessDenied: not authorized to perform: iam:ListRoleTags")
+        return self.version
 
     def create_stack(self, conns, workspace, account):
         for arn in AwsConnect.roles(workspace, account).values():
@@ -45,7 +53,8 @@ def sts():
 @pytest.fixture
 def conns(engine, sts):
     c = Connections(engine.services.workspaces, aws=AwsConnect(valxel_account="999999999999", template_url=TEMPLATE,
-                                                               assume=sts))
+                                                               principal_arn=TOOL, assume=sts,
+                                                               stack_version=sts.stack_version))
     engine.services.connections = c
     engine.services.workspaces.bootstrap_owner(WS, {"name": "Asha", "github_login": "asha", "email": "asha@farm.example"})
     return c
@@ -67,6 +76,7 @@ def test_the_launch_link_opens_awss_quick_create_with_this_workspaces_stack(clie
     q = parse_qs(query)
     assert q["templateURL"] == [TEMPLATE] and q["stackName"] == [f"valxel-{WS}"]
     assert q["param_ValxelAccountId"] == ["999999999999"] and q["param_WorkspaceId"] == [WS] and q["param_Mode"] == ["lite"]
+    assert q["param_ValxelPrincipalArn"] == [TOOL]  # the roles trust only the tool's own role (fix 3)
     xid = q["param_ExternalId"][0]
     assert xid.startswith(f"valxel-{WS}-") and len(xid) > 40
     assert conns.external_id(WS) == xid  # made once, kept on the workspace
@@ -107,7 +117,8 @@ def test_a_check_that_fails_says_why_in_plain_words(client, conns, sts, account,
 
 
 def test_a_role_answering_from_another_account_is_refused(conns):
-    aws = AwsConnect(valxel_account="9" * 12, template_url=TEMPLATE, assume=lambda arn, **kw: {"Account": "000000000000"})
+    aws = AwsConnect(valxel_account="9" * 12, template_url=TEMPLATE, principal_arn=TOOL,
+                     assume=lambda arn, **kw: {"Account": "000000000000"}, stack_version=lambda *a, **kw: 2)
     with pytest.raises(ConnectionError_, match="answered from account 000000000000"):
         aws.check(WS, account=ACCOUNT, external_id="x")
 
@@ -152,7 +163,10 @@ def test_every_role_trusts_only_valxel_with_the_external_id_and_acts_only_on_tag
     for k in assumed_by_valxel:
         [stmt] = roles[k]["AssumeRolePolicyDocument"]["Statement"]
         assert stmt["Principal"]["AWS"].endswith(":iam::${ValxelAccountId}:root")
-        assert stmt["Condition"] == {"StringEquals": {"sts:ExternalId": "ExternalId"}}
+        # Fix 3 (ADR 0008): the external ID alone isn't enough; only the tool's own role may assume.
+        assert stmt["Condition"] == {"StringEquals": {"sts:ExternalId": "ExternalId",
+                                                      "aws:PrincipalArn": "ValxelPrincipalArn"}}
+        assert {"Key": "valxel:stack-version", "Value": str(STACK_VERSION)} in roles[k]["Tags"]
         assert roles[k]["Path"] == "/valxel/" and roles[k]["MaxSessionDuration"] == 3600
     # Agents see metadata, never data: ViewOnlyAccess, not ReadOnlyAccess.
     assert [a.rsplit("/", 1)[-1] for a in roles["AgentsRole"]["ManagedPolicyArns"]] == ["ViewOnlyAccess"]
@@ -173,3 +187,27 @@ def test_a_known_account_is_named_and_valxel_checks_it_by_itself(client, conns, 
     sts.create_stack(conns, WS, ACCOUNT)
     done = client.get(poll, params={"account": "1234-5678-9012"}).json()
     assert done["status"] == "connected" and done["connection"]["reach"]["mode"] == "full"
+
+
+def test_an_old_stack_is_flagged_but_keeps_working(conns, sts):
+    """A stack made before fix 3 trusts any role in Valxel's account that has the external ID: the
+    hourly check says so until the customer updates it, and nothing breaks in between."""
+    sts.create_stack(conns, WS, ACCOUNT)
+    conns.aws_check(WS, account=ACCOUNT, mode="full", actor="asha")
+    conns.health_checks["aws"] = aws_health(conns)
+    assert conns.check(WS) == []
+    sts.version = 0
+    [c] = conns.check(WS)
+    assert c["status"] == "needs_attention" and "Connect stack out of date" in c["last_error"]
+
+
+def test_the_tools_role_must_be_named_and_in_valxels_account():
+    env = {"VALXEL_AWS_ACCOUNT_ID": "999999999999", "VALXEL_AWS_STACK_TEMPLATE_URL": TEMPLATE}
+    with pytest.raises(RuntimeError, match="VALXEL_AWS_PRINCIPAL_ARN is not set"):
+        AwsConnect.from_env(env)
+    with pytest.raises(RuntimeError, match="a role in Valxel's account"):
+        AwsConnect.from_env(env | {"VALXEL_AWS_PRINCIPAL_ARN": "arn:aws:iam::111111111111:role/elsewhere"})
+    with pytest.raises(RuntimeError, match="a role in Valxel's account"):
+        AwsConnect.from_env(env | {"VALXEL_AWS_PRINCIPAL_ARN": "arn:aws:iam::999999999999:root"})
+    assert AwsConnect.from_env(env | {"VALXEL_AWS_PRINCIPAL_ARN": TOOL}).principal_arn == TOOL
+    assert AwsConnect.from_env({}) is None

@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 ACCOUNT = "123456789012"  # moto's account
+PRINCIPAL = f"arn:aws:iam::{ACCOUNT}:role/valxel-local-tool"  # the tool's role the connect stack trusts
 REGION = "us-east-1"
 CHECKPOINTS, ANCHORS = "valxel-local-checkpoints", "valxel-local-anchors"
 # Where moto answers on the laptop tier (the compose service) and in tests: `valxel aws-local` runs
@@ -41,7 +42,8 @@ def deploy_stack(cf: Any, workspace: str, *, external_id: str, mode: str, templa
     """What a customer does in the AWS console: the connect stack (deploy/customer-stack.yaml) for
     the workspace. Moto can't update it in place (it makes the roles again), so a second connect
     replaces it."""
-    params = {"ValxelAccountId": ACCOUNT, "ExternalId": external_id, "WorkspaceId": workspace, "Mode": mode}
+    params = {"ValxelAccountId": ACCOUNT, "ValxelPrincipalArn": PRINCIPAL, "ExternalId": external_id,
+              "WorkspaceId": workspace, "Mode": mode}
     name = f"valxel-{workspace}"
     kw = {"StackName": name, "TemplateBody": (template or TEMPLATE).read_text(),
           "Capabilities": ["CAPABILITY_NAMED_IAM"],

@@ -17,7 +17,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from ..cloud.aws.local import ACCOUNT, ANCHORS, CHECKPOINTS, REGION
+from ..cloud.aws.local import ACCOUNT, ANCHORS, CHECKPOINTS, PRINCIPAL, REGION
 
 MOTO_CONTAINER = "valxel-moto"
 
@@ -36,6 +36,7 @@ SETTINGS = {
     "VALXEL_CHECKPOINT_ARCHIVE_BUCKET": CHECKPOINTS,
     "VALXEL_AUDIT_ANCHOR_BUCKET": ANCHORS,
     "VALXEL_AWS_ACCOUNT_ID": ACCOUNT,
+    "VALXEL_AWS_PRINCIPAL_ARN": PRINCIPAL,
     "VALXEL_AWS_STACK_TEMPLATE_URL": "https://valxel-local.invalid/customer-stack.yaml",
     "VALXEL_AWS_COST_EXPLORER": "1",
 }
