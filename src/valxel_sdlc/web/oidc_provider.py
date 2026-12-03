@@ -32,6 +32,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 import threading
 import time
@@ -81,6 +82,35 @@ def clients_from_env(raw: str | None = None) -> dict[str, Client]:
             raise ValueError(f"OIDC client {client.id}: redirect_uri must be https")
         out[client.id] = client
     return out
+
+
+PLANE = re.compile(r"[a-z0-9][a-z0-9-]{0,50}-(?:nonprod|prod)")
+
+
+class Clients(dict):
+    """The registered clients (VALXEL_OIDC_CLIENTS) and, where this tool builds data planes
+    (VALXEL_PLANE_DOMAIN), each plane's MLflow as mlflow-<plane>: redirect to mlflow.<plane>.<domain>,
+    secret derived from the signing key (dataplanes.mlflow_signin_secret), so nothing is stored. A
+    name that isn't a plane this tool built has no MLflow answering at that address."""
+
+    def __init__(self, static: dict[str, Client], *, plane_domain: str = "", signing_key: str = "") -> None:
+        super().__init__(static)
+        self.plane_domain = plane_domain.strip(".").lower()
+        self.signing_key = signing_key
+
+    def get(self, client_id, default=None):  # type: ignore[override]
+        found = super().get(client_id)
+        if found is not None:
+            return found
+        plane = str(client_id or "").removeprefix("mlflow-")
+        if not (self.plane_domain and self.signing_key and client_id != plane and PLANE.fullmatch(plane)):
+            return default
+        from ..dataplanes import mlflow_signin_secret
+
+        secret = mlflow_signin_secret(plane, self.signing_key)
+        return Client(id=client_id, secret_sha256=hashlib.sha256(secret.encode()).hexdigest(),
+                      redirect_uri=f"https://mlflow.{plane}.{self.plane_domain}/oauth2/callback",
+                      kind="mlflow", cluster=plane)
 
 
 def _b64(data: bytes) -> str:
@@ -369,4 +399,5 @@ def provider_from_env() -> Provider | None:
     issuer, pem = os.environ.get("VALXEL_OIDC_ISSUER", "").rstrip("/"), os.environ.get("VALXEL_OIDC_SIGNING_KEY", "")
     if not (issuer and pem):
         return None
-    return Provider(issuer=issuer, keys=Keys(pem), clients=clients_from_env())
+    clients = Clients(clients_from_env(), plane_domain=os.environ.get("VALXEL_PLANE_DOMAIN", ""), signing_key=pem)
+    return Provider(issuer=issuer, keys=Keys(pem), clients=clients)

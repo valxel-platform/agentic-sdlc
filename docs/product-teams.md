@@ -786,16 +786,22 @@ goals:
 
 The product names its sources in product.yaml, and adds no new tool by default: most outcomes are
 already business records, so `sql` reads the product's read replica; `prometheus` reads behaviour
-counters from the collector the product already runs; `posthog` is optional; `manual` needs
-nothing (the owner types the number in).
+counters (`valxel_events_total`) where the platform already keeps the product's metrics; `posthog`
+is optional; `manual` needs nothing (the owner types the number in).
 
 ```yaml
 tools:
   metrics:
     sql: {}                       # DSN: platform secret VALXEL_METRICS_DSN_<PRODUCT_ID>
-    prometheus: { url: https://prometheus.cln.example.com }   # token: VALXEL_PROMETHEUS_TOKEN_<ID>
+    prometheus: { store: platform }   # the cloud's metrics store, the product's prod plane (plane: nonprod for the other)
     min_cell: 11                  # counts 1-10 show as "under 11": fixed at 11+ for PHI, off by default otherwise
 ```
+
+`store: platform` reads what Grafana reads: on AWS through the plane account's metrics reader,
+which keeps every query to the product's own series; on Google Cloud and Azure as the account's
+`valxel-agents` identity. Where a workspace's products share Google Cloud or Azure planes nothing
+keeps one product's series from another's there, so a goal's PromQL isn't sent: read it with `sql`.
+A Prometheus of the product's own still works with `url:` (token: VALXEL_PROMETHEUS_TOKEN_<ID>).
 
 The tool only ever holds aggregates. A query is checked when it is defined: one read-only SELECT
 (or one PromQL aggregation with no `by`), filtered on `:start` and `:end`, returning one row named

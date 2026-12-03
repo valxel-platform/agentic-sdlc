@@ -8,7 +8,10 @@ one aggregate for a window; none of them ever hands the tool rows about people.
     prometheus   the product's Prometheus (behaviour events as OpenTelemetry counters, through the
                  collector the product already runs). One aggregation, no `by`/`without`, so the
                  answer is one series; `$window` becomes the window's length. Evaluated at the
-                 window's end. Optional bearer token VALXEL_PROMETHEUS_TOKEN_<PRODUCT_ID>.
+                 window's end. Either the platform's metrics store, where the product's metrics
+                 already are (`store: platform`, `plane: prod` by default; product_metrics.py signs in
+                 per cloud and keeps the query to the product), or a server at `url` with an optional
+                 bearer token VALXEL_PROMETHEUS_TOKEN_<PRODUCT_ID>.
     posthog      optional, for teams that already use PostHog: one HogQL SELECT, same rules as sql.
                  Key VALXEL_POSTHOG_KEY_<PRODUCT_ID>; project id in product.yaml.
     manual       typed in by the owner (`valxel outcomes record`, later a decision on the web):
@@ -184,13 +187,11 @@ class PrometheusSource:
         return out
 
     def read(self, cfg: dict, metric: Metric, start: str, end: str, *, product_id: str) -> Reading:
-        url = str(cfg.get("url") or "").rstrip("/")
-        if not url:
-            return _reading(product_id, metric, start, end, "error", note="tools.metrics.prometheus.url isn't set")
         t0, t1 = _ts(start), _ts(end)
         query = metric.query.replace("$window", f"{max(1, int(t1 - t0))}s")
-        headers = {"Authorization": f"Bearer {secret('prometheus', product_id)}"} if secret("prometheus", product_id) else {}
-        body = (self._http or _http_get)(f"{url}/api/v1/query", {"query": query, "time": f"{t1:.0f}"}, headers)
+        body = self._query(cfg, query, t1, product_id)
+        if isinstance(body, str):
+            return _reading(product_id, metric, start, end, "error", note=body)
         data = (body or {}).get("data") or {}
         result = data.get("result")
         if data.get("resultType") == "scalar":
@@ -204,6 +205,24 @@ class PrometheusSource:
         if value != value:  # NaN: nothing happened in the window
             return _reading(product_id, metric, start, end, "no_data", note="nothing in this window")
         return _reading(product_id, metric, start, end, "ok", value=value)
+
+    def _query(self, cfg: dict, query: str, at: float, product_id: str) -> dict | str:
+        """Prometheus' answer, or why there is none."""
+        if cfg.get("store") == "platform":
+            from ..product_metrics import NoStore, store_for
+
+            try:
+                store = store_for(product_id, cfg.get("runtime"), str(cfg.get("plane") or "prod"), own_query=True,
+                                  http=self._http)
+                return store.query(query, at)
+            except NoStore as exc:
+                return str(exc)
+        url = str(cfg.get("url") or "").rstrip("/")
+        if not url:
+            return "tools.metrics.prometheus needs a url, or store: platform"
+        token = secret("prometheus", product_id)
+        headers = {"Authorization": f"Bearer {token}"} if token else {}
+        return (self._http or _http_get)(f"{url}/api/v1/query", {"query": query, "time": f"{at:.0f}"}, headers)
 
 
 def _ts(iso: str) -> float:

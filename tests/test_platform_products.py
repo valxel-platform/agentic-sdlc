@@ -44,8 +44,10 @@ def test_the_platforms_generator_renders_it_with_the_other_products():
              "planes": {"prod": {"account": "333333333333", "region": "us-east-1"}}}
     gh = gh_with({f"{pp.PRODUCTS_DIR}/SHOP.json": json.dumps(other)})
     files = pp.render(gh, INFRA, pp.product_file("FARM", "general", AWS))
-    assert set(files) == {f"{pp.PRODUCTS_DIR}/FARM.json", *pp.OUTPUTS}
-    classes = json.loads(files["gitops/apps/product-telemetry/aws/data-classes.yaml"].split("\n", 3)[3])
+    # Today's generator writes the data classes under mlflow/; one from before wrote them under aws/.
+    assert set(files) == {f"{pp.PRODUCTS_DIR}/FARM.json", "gitops/apps/grafana/products.yaml",
+                          "gitops/apps/product-telemetry/mlflow/data-classes.yaml"}
+    classes = json.loads(files["gitops/apps/product-telemetry/mlflow/data-classes.yaml"].split("\n", 3)[3])
     statements = " ".join(classes[0]["value"]["trace_statements"][0]["statements"])
     assert '"general") where' in statements and '"payments") where' in statements  # both products, one generator
     assert "FARM/Viewer:FARM:Viewer" in files["gitops/apps/grafana/products.yaml"]

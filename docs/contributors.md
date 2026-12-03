@@ -79,7 +79,9 @@ for every class. PHI and payments go above `none` only when `content_store_baa: 
 tool sets each content switch explicitly for every session, so nothing inherited from the container
 turns content on.
 
-**Where traces go.** The tool sends OTLP/HTTP to `VALXEL_OTEL_ENDPOINT`, a collector the platform
+**Where traces go.** The tool sends OTLP/HTTP to `VALXEL_OTEL_ENDPOINT`. On Google Cloud and Azure
+the chart can run that collector itself (`agentTelemetry`): structure only, to Cloud Trace and Cloud
+Logging, or to the plane's agents Application Insights. On AWS it is a collector the platform
 runs, which routes them: structure for every lane to OpenChoreo's observability plane (next to the
 product's own traces, in the portal's Traces tab), and to the platform's self-hosted Langfuse for
 session views, eval datasets and people's labels, with content only for the lanes allowed it (the

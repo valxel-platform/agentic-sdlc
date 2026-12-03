@@ -503,8 +503,14 @@ Configure the provider with:
   `[{"id": "grafana", "secret_sha256": "…", "redirect_uri": "https://grafana.example.com/login/generic_oauth", "kind": "grafana"},
   {"id": "mlflow-acme-prod", "secret_sha256": "…", "redirect_uri": "https://mlflow.acme-prod.example.com/oauth2/callback", "kind": "mlflow", "cluster": "acme-prod"}]`:
   one MLflow client per cluster, named by the cluster (the workspace's shared pair, or a product's own).
+  The Google Cloud and Azure planes the tool builds need no entry: each one's MLflow is the client
+  `mlflow-<plane>`, its secret derived from the signing key and handed to the plane stack when the
+  tool builds it (`dataplanes.mlflow_signin_secret`), its redirect `mlflow.<plane>.<VALXEL_PLANE_DOMAIN>`.
+  A new signing key changes those secrets: delete each plane's build Job so the next product gate
+  applies it again.
 - `VALXEL_GRAFANA_URL` and `VALXEL_MLFLOW_URL` (a template, `https://mlflow.{cluster}.example.com`:
-  the platform puts each cluster's MLflow at `mlflow.<that cluster's domain>`) for the links.
+  the platform puts each cluster's MLflow at `mlflow.<that cluster's domain>`) for the links. A
+  plane the tool built answers at `mlflow.<plane>.<VALXEL_PLANE_DOMAIN>` whatever the template says.
 
 Codes are single use, last 60 seconds and require PKCE (S256); tokens last 5 minutes. Grafana and
 oauth2-proxy keep their own sessions and renew them with refresh tokens, and every renewal asks

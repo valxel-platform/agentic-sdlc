@@ -181,9 +181,15 @@ def build_incident_graph(services, checkpointer=None):
             try:
                 snap = services.snapshot(state["product_id"])
                 rt = snap.product.runtime or {}
+                comp = (rt.get("components") or {}).get(state["component"], state["component"])
                 observed = services.openchoreo.observe(
-                    component=(rt.get("components") or {}).get(state["component"], state["component"]),
-                    env="production", project=rt.get("openchoreo_project"), namespace=rt.get("namespace"))
+                    component=comp, env="production", project=rt.get("openchoreo_project"),
+                    namespace=rt.get("namespace"))
+                if (rt.get("cloud") or {}).get("provider") in ("gcp", "azure"):
+                    # OpenChoreo's metrics modules there have no HTTP view: the templates' own metrics.
+                    from ..product_metrics import fill_http
+
+                    observed = fill_http(observed, state["product_id"], rt, comp)
             except Exception as exc:
                 observed = {"available": False, "error": f"{type(exc).__name__}: {exc}"}
         try:

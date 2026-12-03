@@ -131,8 +131,10 @@ data:
   {{- end }}
   VALXEL_INDEPENDENT_REVIEW: {{ ternary "on" "off" .Values.tool.independentReview | quote }}
   VALXEL_TRACE_ENVIRONMENT: {{ .Values.tool.traceEnvironment | default "production" | quote }}
-  {{- with .Values.tool.otelEndpoint }}
-  VALXEL_OTEL_ENDPOINT: {{ . | quote }}
+  {{- if .Values.tool.otelEndpoint }}
+  VALXEL_OTEL_ENDPOINT: {{ .Values.tool.otelEndpoint | quote }}
+  {{- else if .Values.agentTelemetry.enabled }}
+  VALXEL_OTEL_ENDPOINT: {{ printf "http://%s-otel-collector.%s.svc.cluster.local:4318" (include "valxel.name" .) .Release.Namespace | quote }}
   {{- end }}
   {{- range $k, $v := .Values.tool.extraSettings }}
   {{- if regexMatch "_(SECRET|PASSWORD|API_KEY|TOKEN|PRIVATE_KEY)$" $k }}

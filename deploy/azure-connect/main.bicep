@@ -12,7 +12,8 @@
 //   valxel-deploy  creates and runs your products. lite: virtual machines and their networks.
 //                  full: AKS and the catalog's managed services (Contributor), and may give your
 //                  products' own identities the data roles the catalog names, and no other role.
-//   valxel-agents  reads: resources and their tags, metrics, costs and Defender findings.
+//   valxel-agents  reads: resources and their tags, metrics (and Azure Monitor workspaces' PromQL),
+//                  costs and Defender findings.
 //
 // Full mode also makes what your products' data plane (an AKS cluster Valxel builds in this
 // subscription at the product gate) runs as, each with only its own roles, granted here by you:
@@ -66,6 +67,7 @@ var role = {
   contributor: 'b24988ac-6180-42a0-ab88-20f7382dd24c'
   costManagementReader: '72fafb9e-0641-4937-9268-a91bfd8191a3'
   monitoringReader: '43d0d8ad-25c7-4714-9337-8ba259a9fe05'
+  monitoringDataReader: 'b0d8363b-8ddd-447d-831f-62ca05bff136'
   securityReader: '39bc4728-0917-49c7-9d2c-d95423bc2eb4'
   virtualMachineContributor: '9980e02c-c2be-4d73-94e8-173b1dc7cf3c'
   networkContributor: '4d97b98b-1d4f-4787-a291-c67834d212e7'
@@ -116,7 +118,15 @@ var platformRoles = mode == 'full'
   : []
 var platformNames = mode == 'full' ? ['aks', 'crossplane', 'db-logins', 'cert-manager', 'external-secrets', 'observability', 'telemetry']
   : []
-var agentsRoles = [role.reader, role.costManagementReader, role.monitoringReader, role.securityReader]
+// Monitoring Data Reader: PromQL on the Azure Monitor workspaces' metrics (goals and the incident
+// triage read the products' own request metrics there); Monitoring Reader doesn't include that data.
+var agentsRoles = [
+  role.reader
+  role.costManagementReader
+  role.monitoringReader
+  role.monitoringDataReader
+  role.securityReader
+]
 
 resource group 'Microsoft.Resources/resourceGroups@2024-03-01' = {
   name: 'valxel'
