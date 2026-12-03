@@ -64,21 +64,24 @@ const FIELD_LABEL: Record<string, string> = {
   org: "GitHub org",
   cloud: "Cloud accounts",
 };
-const SIZE: Record<RequestSize, { label: string; what: string; submit: string }> = {
+const SIZE: Record<RequestSize, { label: string; what: string; submit: string; next: string }> = {
   feature: {
     label: "Feature",
     what: "One change. Goes straight to a brief and G1.",
-    submit: "Submit intent",
+    submit: "Start this feature",
+    next: "Agents write a brief, then the product owners decide whether it's worth building (Idea approval, G1). Nothing is built until someone says yes.",
   },
   initiative: {
     label: "Initiative",
     what: "Several features toward one goal you can measure. Researched, then drafted for G0.",
     submit: "Draft the initiative",
+    next: "Agents research it and draft the initiative, then its approvers decide at G0. No feature starts before that.",
   },
   product: {
     label: "New product",
     what: "New users or a new business. Researched, then a brief for the product council.",
     submit: "Start the product",
+    next: "Agents research it and write a brief for the product council, who decide whether to build it.",
   },
 };
 const RESEARCH: Record<string, string> = {
@@ -529,7 +532,7 @@ export function Intake({ me }: { me: Me }) {
           </form>
           <p className="mobile-ready">
             <span className={s.ready || submitted ? "faint" : "need"}>
-              {submitted ? "Submitted" : s.ready ? "Ready to submit" : `${have} of ${needs.length} in place`}
+              {submitted ? "Started" : s.ready ? "Ready to start" : `${have} of ${needs.length} in place`}
             </span>
             <a href="#h-intent">Review the intent</a>
           </p>
@@ -542,10 +545,10 @@ export function Intake({ me }: { me: Me }) {
                 ? "The initiative"
                 : size === "product"
                   ? "The new product"
-                  : "The intent"}
+                  : "Your request"}
             </h2>
             <p className={`readiness ${submitted ? "done" : s.ready ? "ready" : "waiting"}`}>
-              {submitted ? "Submitted" : s.ready ? "Ready to submit" : `${have} of ${needs.length} in place`}
+              {submitted ? "Started" : s.ready ? "Ready to start" : `${have} of ${needs.length} in place`}
             </p>
             <ol className={`needs n${needs.length}`} aria-label="What G1 needs">
               {needs.map((n) => {
@@ -927,6 +930,7 @@ export function Intake({ me }: { me: Me }) {
                   {err}
                 </p>
               )}
+              {s.ready && <p className="small muted next-step">{SIZE[size || "feature"].next}</p>}
               <div className="submit-row">
                 <button
                   className="btn"

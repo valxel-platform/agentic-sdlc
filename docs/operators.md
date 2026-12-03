@@ -42,6 +42,19 @@ of each one (on a phone, the tab bar has Home, Decisions, Projects and More). Pa
 own addresses; `/decisions`, `/projects`, `/operate` and `/settings` open a section's first page.
 One list, `web/src/sections.ts`, feeds the rail, the tabs, the More screen and the ⌘K palette.
 
+**Five stages.** Every stepper, the board's columns and a feature's path name progress the same
+way (`web/src/components/Stepper.tsx`): **Shape** (discovery, spec; G1, G2), **Design** (experience
+and architecture; G3, G4), **Build** (plan, code, code review and security; G5), **Ship** (the
+release; G6) and **Live** (operating it).
+
+**A decision page** opens with the question and, when there is any, a **Worth a look before you
+decide** box: traceability gaps, work-tracker drift (the first three, the rest folded), alarms
+firing, or why the decision is refused. Sections with nothing in them aren't shown. The evidence
+(test and security suites, agent sessions, pull requests, independent reviews) folds into one line
+and opens by itself when something in it failed. Stopping a feature sits behind **More actions**,
+away from Approve, and still asks for a reason. After you decide on a feature's own page, it
+offers the next decision waiting on you.
+
 Three screens, all updated live over server-sent events (`/api/events`):
 
 - **Decisions** lists the gates and escalations waiting on you, or on everyone. Each opens with

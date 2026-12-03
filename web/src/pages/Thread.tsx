@@ -12,6 +12,7 @@ import {
 } from "../api";
 import { useLive } from "../live";
 import { DecisionPanel } from "../components/Decision";
+import { NextDecision } from "../components/NextDecision";
 import { Resize } from "../components/Resize";
 import { Stopped } from "../components/Stopped";
 import { RecordPrs, StartFeatures } from "../components/NextSteps";
@@ -39,14 +40,23 @@ export function Pending({
   title: string;
   onDone: () => void;
 }) {
+  const [decided, setDecided] = useState(false);
   const mine = items.find((p) => p.can_decide);
   const people = items.filter((p) => p.type !== "external");
   if (mine)
     return (
       <div style={{ marginBottom: 20 }}>
-        <DecisionPanel item={{ ...mine, feature_id: id, title }} featureId={id} onDone={onDone} />
+        <DecisionPanel
+          item={{ ...mine, feature_id: id, title }}
+          featureId={id}
+          onDone={() => {
+            setDecided(true);
+            onDone();
+          }}
+        />
       </div>
     );
+  if (decided) return <NextDecision after={id} />;
   if (people.length)
     return (
       <p className="note" style={{ marginBottom: 20 }}>

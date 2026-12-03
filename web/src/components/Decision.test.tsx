@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, configure, render, screen } from "@testing-library/react";
+import { cleanup, configure, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import type { IncidentAction, PendingItem, ReleaseReadiness } from "../api";
@@ -52,14 +52,51 @@ beforeEach(() => {
 });
 
 describe("DecisionPanel headings and approve flow", () => {
-  it("renders all four panel headings for a simple gate", async () => {
+  it("renders only the sections a simple gate has something for", async () => {
     renderPanel(gateItem());
     expect(await screen.findByRole("heading", { name: "Is this worth building?" })).toBeInTheDocument();
     expect(screen.getByText("What you’re approving")).toBeInTheDocument();
-    expect(screen.getByText("Worth knowing")).toBeInTheDocument();
-    // Renders even when the gate has no check sections beneath it.
-    expect(screen.getByText("Checks that passed")).toBeInTheDocument();
     expect(screen.getByText("What happens next")).toBeInTheDocument();
+    // Nothing to know, nothing to look at, no evidence: no empty headings.
+    expect(screen.queryByText("Worth knowing")).not.toBeInTheDocument();
+    expect(screen.queryByText("Worth a look before you decide")).not.toBeInTheDocument();
+    expect(screen.queryByText("Checks that passed")).not.toBeInTheDocument();
+  });
+
+  it("puts Stop behind More actions, away from Approve", async () => {
+    renderPanel(gateItem());
+    const stop = await screen.findByRole("button", { name: "Stop feature" });
+    const more = stop.closest("details.more-actions");
+    expect(more).not.toBeNull();
+    expect(more).not.toHaveAttribute("open");
+    expect(within(more as HTMLElement).getByText("More actions")).toBeInTheDocument();
+    expect(more).not.toContainElement(screen.getByRole("button", { name: "Approve the idea" }));
+  });
+
+  it("folds clean evidence into one line and opens it when a suite fails", async () => {
+    const suite = (state: string) => ({ suite: "unit", kind: "test" as const, repo: "acme/api", state });
+    const { unmount } = render(
+      <MemoryRouter>
+        <DecisionPanel
+          item={gateItem({
+            gate: "g6",
+            quality: { suites: [suite("passed"), suite("passed")], waivers: [] },
+          })}
+          featureId="CLN-1"
+          onDone={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
+    const fold = (await screen.findByText("Checks that passed")).closest("details");
+    expect(fold).not.toHaveAttribute("open");
+    expect(screen.getByText("2 test and security suites passed")).toBeInTheDocument();
+    unmount();
+    renderPanel(
+      gateItem({ gate: "g6", quality: { suites: [suite("passed"), suite("failed")], waivers: [] } }),
+    );
+    const open = (await screen.findByText("Checks to look at")).closest("details");
+    expect(open).toHaveAttribute("open");
+    expect(screen.getByText("1 of 2 test and security suites need a look")).toBeInTheDocument();
   });
 
   it("shows the gate's approvers and the cost facts", async () => {
@@ -391,7 +428,13 @@ describe("G6 traceability", () => {
       }),
     );
     expect(await screen.findByText(/Gaps \(a hotfix isn't held for them\):/)).toBeInTheDocument();
-    expect(screen.getByText(/The work tracker differs from the matrix \(a warning\):/)).toBeInTheDocument();
+    // Drift is a warning, under "Worth a look", not among the checks that passed.
+    const look = screen.getByRole("region", { name: "Worth a look before you decide" });
+    expect(
+      within(look).getByText(
+        /The work tracker differs from the matrix in \d+ places?\. It doesn't hold the release\./,
+      ),
+    ).toBeInTheDocument();
     expect(screen.getByText(/The work tracker couldn't be checked: tracker unreachable/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Release to everyone" })).toBeEnabled();
   });
@@ -402,9 +445,24 @@ describe("G6 traceability", () => {
     );
     expect(
       await screen.findByText(
-        /The work tracker differs from the matrix \(this product holds releases for it\):/,
+        /The work tracker differs from the matrix in \d+ places? \(this product holds releases for it\):/,
       ),
     ).toBeInTheDocument();
+  });
+
+  it("lists the first three tracker differences and folds the rest", async () => {
+    const drift = ["D1", "D2", "D3", "D4", "D5"].map((d) => `${d} is missing from the tracker`);
+    renderPanel(
+      gateItem({
+        gate: "g6",
+        traceability: { ...traceability, complete: true, gaps: [], deferred: [], blocks: false, drift },
+      }),
+    );
+    expect(await screen.findByText(/differs from the matrix in 5 places/)).toBeInTheDocument();
+    expect(screen.getByText("D3 is missing from the tracker").closest("details")).toBeNull();
+    const rest = screen.getByText("D4 is missing from the tracker").closest("details");
+    expect(rest).not.toBeNull();
+    expect(within(rest as HTMLElement).getByText("2 more")).toBeInTheDocument();
   });
 
   it("reports a complete matrix", async () => {

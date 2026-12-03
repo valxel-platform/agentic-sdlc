@@ -160,15 +160,20 @@ function AgentNotes({ notes, onComment }: { notes: AgentNote[]; onComment?: (tex
   );
 }
 
-/** G6: whether every requirement is traced to passing tests, what the plan defers, and how the
- * work tracker differs from the tool's matrix. */
+/** Whether a release's traceability has anything for the approver to look at. */
+function traceIssues(t: ReleaseTraceability): boolean {
+  return !t.complete || t.deferred.length > 0 || t.drift.length > 0 || !!t.drift_error;
+}
+
+/** G6: what isn't traced to passing tests, what the plan defers, and how the work tracker differs
+ * from the tool's matrix. Shown under "Worth a look"; a clean trace is one line in the evidence. */
 function ReleaseTrace({ t }: { t: ReleaseTraceability }) {
+  const shown = t.drift.slice(0, 3);
+  const more = t.drift.slice(3);
   return (
     <div role={t.blocks ? "alert" : "status"}>
-      <h3>Traceability</h3>
-      {t.complete ? (
-        <p className="small">Every requirement is traced to passing tests.</p>
-      ) : (
+      <h4>Traceability</h4>
+      {!t.complete && (
         <>
           <p className="small">
             {t.blocks
@@ -191,18 +196,39 @@ function ReleaseTrace({ t }: { t: ReleaseTraceability }) {
         <>
           <p className="small">
             {t.drift_blocks
-              ? "The work tracker differs from the matrix (this product holds releases for it):"
-              : "The work tracker differs from the matrix (a warning):"}
+              ? `The work tracker differs from the matrix in ${t.drift.length} place${t.drift.length === 1 ? "" : "s"} (this product holds releases for it):`
+              : `The work tracker differs from the matrix in ${t.drift.length} place${t.drift.length === 1 ? "" : "s"}. It doesn't hold the release.`}
           </p>
           <ul className="plain-list small">
-            {t.drift.map((d) => (
+            {shown.map((d) => (
               <li key={d}>{d}</li>
             ))}
           </ul>
+          {more.length > 0 && (
+            <details>
+              <summary className="small">{more.length} more</summary>
+              <ul className="plain-list small">
+                {more.map((d) => (
+                  <li key={d}>{d}</li>
+                ))}
+              </ul>
+            </details>
+          )}
         </>
       )}
       {t.drift_error && <p className="small muted">The work tracker couldn't be checked: {t.drift_error}</p>}
     </div>
+  );
+}
+
+/** Stop, drop or cancel: out of the row of everyday answers, behind "More actions", so it isn't
+ * clicked by mistake next to Approve. */
+function MoreActions({ children }: { children: React.ReactNode }) {
+  return (
+    <details className="more-actions">
+      <summary>More actions</summary>
+      <div className="more-actions-body">{children}</div>
+    </details>
   );
 }
 
@@ -454,6 +480,41 @@ export function DecisionPanel({
       production: "Ask for G6 again",
     }[item.wait ?? ""] ?? "Try again";
 
+  const attention =
+    !!item.refused ||
+    (!!item.traceability && traceIssues(item.traceability)) ||
+    (item.alarms_firing?.length ?? 0) > 0;
+  const knowing =
+    !!item.roadmap_fit ||
+    (item.related_features?.length ?? 0) > 0 ||
+    !!item.design_review ||
+    !!item.separation;
+  const suites = item.quality?.suites ?? [];
+  const failing = suites.filter((q) => q.state !== "passed").length;
+  // What the folded evidence holds, for its one-line summary.
+  const evidence = [
+    suites.length > 0 &&
+      (failing
+        ? `${failing} of ${suites.length} test and security suites need a look`
+        : `${suites.length} test and security suite${suites.length === 1 ? "" : "s"} passed`),
+    item.traceability && !traceIssues(item.traceability) && "every requirement traced",
+    (item.packages?.length ?? 0) > 0 &&
+      `${item.packages!.length} package${item.packages!.length === 1 ? "" : "s"}`,
+    (item.agent_evals?.length ?? 0) > 0 && "agent evals",
+    (item.agent_sessions?.length ?? 0) > 0 &&
+      `${item.agent_sessions!.length} agent session${item.agent_sessions!.length === 1 ? "" : "s"}`,
+    (item.performance?.length ?? 0) > 0 && "performance tests",
+    (item.instrumentation?.events.length ?? 0) > 0 && "goal measurement",
+    (item.pull_requests?.length ?? 0) > 0 &&
+      `${item.pull_requests!.length} pull request${item.pull_requests!.length === 1 ? "" : "s"}`,
+    item.type === "gate" && (item.independent_reviews?.length ?? 0) > 0 && "independent reviews",
+  ].filter((x): x is string => typeof x === "string");
+  // Opened by default when something in it isn't clean.
+  const evidenceOpen =
+    failing > 0 ||
+    (item.instrumentation?.missing.length ?? 0) > 0 ||
+    (item.type === "gate" && (item.independent_reviews ?? []).some((r) => r.state === "failure"));
+
   return (
     <section className="panel decision" aria-labelledby="decision-q">
       <div>
@@ -520,6 +581,29 @@ export function DecisionPanel({
           </span>{" "}
           {item.confidence.says}
         </p>
+      )}
+
+      {attention && (
+        <section className="attention" aria-labelledby="attention-h">
+          <h3 id="attention-h" className="decision-sec">
+            Worth a look before you decide
+          </h3>
+          {item.refused && (
+            <p role="alert" className="small">
+              {item.refused}
+            </p>
+          )}
+          {item.traceability && traceIssues(item.traceability) && <ReleaseTrace t={item.traceability} />}
+          {item.alarms_firing && item.alarms_firing.length > 0 && (
+            <div role="status">
+              <h4>Alarms firing before production</h4>
+              <p className="small">
+                On AWS services this feature created or its components use. Approving ships with them firing.
+              </p>
+              <AlarmsFiring alarms={item.alarms_firing} />
+            </div>
+          )}
+        </section>
       )}
 
       <h3 className="decision-sec">What you&rsquo;re approving</h3>
@@ -982,7 +1066,7 @@ export function DecisionPanel({
         </div>
       )}
 
-      <h3 className="decision-sec">Worth knowing</h3>
+      {knowing && <h3 className="decision-sec">Worth knowing</h3>}
       {item.roadmap_fit && (
         <div>
           <h3>Roadmap</h3>
@@ -1019,12 +1103,6 @@ export function DecisionPanel({
 
       {item.design_review && <DesignReviewPanel review={item.design_review} />}
 
-      {item.refused && (
-        <p role="alert" className="small">
-          {item.refused}
-        </p>
-      )}
-
       {item.separation && <p className="small">{item.separation}</p>}
       {item.separation && item.waiver_allowed && (
         <label className="field" style={{ width: "100%" }}>
@@ -1032,33 +1110,6 @@ export function DecisionPanel({
           listed for review)
           <textarea id="waiver-reason" value={waiver} onChange={(e) => setWaiver(e.target.value)} />
         </label>
-      )}
-
-      <h3 className="decision-sec">Checks that passed</h3>
-      {item.traceability && <ReleaseTrace t={item.traceability} />}
-
-      {item.packages && item.packages.length > 0 && <ReleaseCandidates items={item.packages} />}
-
-      {item.agent_evals && item.agent_evals.length > 0 && <AgentEvalsPanel rows={item.agent_evals} />}
-
-      {item.agent_sessions && item.agent_sessions.length > 0 && (
-        <details>
-          <summary className="small">How the agents built it ({item.agent_sessions.length} sessions)</summary>
-          <AgentSessions
-            sessions={item.agent_sessions}
-            caption="Coder and reviewer sessions, with their traces"
-          />
-        </details>
-      )}
-
-      {item.alarms_firing && item.alarms_firing.length > 0 && (
-        <div role="status">
-          <h3>Alarms firing before production</h3>
-          <p className="small">
-            On AWS services this feature created or its components use. Approving ships with them firing.
-          </p>
-          <AlarmsFiring alarms={item.alarms_firing} />
-        </div>
       )}
 
       {item.aws_resources && item.aws_resources.resources.length > 0 && (
@@ -1079,82 +1130,110 @@ export function DecisionPanel({
         </div>
       )}
 
-      {item.quality && item.quality.suites.length > 0 && (
-        <div>
-          <h3>Test and security evidence</h3>
-          <QualityTable suites={item.quality.suites} waivers={item.quality.waivers} />
-        </div>
-      )}
-
-      {item.performance && item.performance.length > 0 && (
-        <div>
-          <h3>Performance tests</h3>
-          <ul className="plain-list small">
-            {item.performance.map((d) => (
-              <li key={d.repo}>
-                <strong>{d.repo.split("/").pop()}</strong>{" "}
-                {d.level === "none"
-                  ? "none needed"
-                  : d.level === "smoke"
-                    ? "smoke test on the pull request"
-                    : "load test in staging"}
-                {d.reasons.length > 0 && <span className="muted">: {d.reasons.join("; ")}</span>}
-                {d.soak && <span className="muted"> (data grows: watch the nightly soak test)</span>}
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-
-      {item.instrumentation && item.instrumentation.events.length > 0 && (
-        <div>
-          <h3>Goal measurement</h3>
-          {!item.instrumentation.checked ? (
-            <p className="muted small">Not checked: {item.instrumentation.why}</p>
-          ) : (
-            <>
-              {item.instrumentation.missing.length > 0 && (
-                <p className="small">
-                  Some events never fired in {item.instrumentation.environment}. The goals they feed can't be
-                  measured after release until they do.
-                </p>
-              )}
-              <ul className="plain-list small">
-                {item.instrumentation.events.map((e) => {
-                  const n = item.instrumentation!.fired[e.event] ?? 0;
-                  return (
-                    <li key={e.event}>
-                      <span className={`chip ${n > 0 ? "go" : "stop"}`}>
-                        {n > 0 ? `Fired ${n} time${n === 1 ? "" : "s"}` : "Never fired"}
-                      </span>{" "}
-                      <strong>{e.event}</strong>
-                      <span className="muted">
-                        {" "}
-                        · feeds {e.goals.join(", ") || "no goal"}
-                        {e.repo ? ` · ${e.repo.split("/").pop()}` : ""}
-                      </span>
-                    </li>
-                  );
-                })}
-              </ul>
-            </>
+      {evidence.length > 0 && (
+        <details className="evidence-fold" open={evidenceOpen}>
+          <summary>
+            <span className="decision-sec">{evidenceOpen ? "Checks to look at" : "Checks that passed"}</span>{" "}
+            <span className="small muted">{evidence.join(" · ")}</span>
+          </summary>
+          {item.traceability && !traceIssues(item.traceability) && (
+            <p className="small">Every requirement is traced to passing tests.</p>
           )}
-        </div>
-      )}
 
-      {item.pull_requests && item.pull_requests.length > 0 && (
-        <div>
-          <h3>Pull requests in this decision</h3>
-          <ul>
-            {item.pull_requests.map((p) => (
-              <li key={p}>{p}</li>
-            ))}
-          </ul>
-        </div>
-      )}
+          {item.packages && item.packages.length > 0 && <ReleaseCandidates items={item.packages} />}
 
-      {item.type === "gate" && item.independent_reviews && item.independent_reviews.length > 0 && (
-        <IndependentReviews reviews={item.independent_reviews} />
+          {item.agent_evals && item.agent_evals.length > 0 && <AgentEvalsPanel rows={item.agent_evals} />}
+
+          {item.agent_sessions && item.agent_sessions.length > 0 && (
+            <details>
+              <summary className="small">
+                How the agents built it ({item.agent_sessions.length} sessions)
+              </summary>
+              <AgentSessions
+                sessions={item.agent_sessions}
+                caption="Coder and reviewer sessions, with their traces"
+              />
+            </details>
+          )}
+
+          {item.quality && item.quality.suites.length > 0 && (
+            <div>
+              <h3>Test and security evidence</h3>
+              <QualityTable suites={item.quality.suites} waivers={item.quality.waivers} />
+            </div>
+          )}
+
+          {item.performance && item.performance.length > 0 && (
+            <div>
+              <h3>Performance tests</h3>
+              <ul className="plain-list small">
+                {item.performance.map((d) => (
+                  <li key={d.repo}>
+                    <strong>{d.repo.split("/").pop()}</strong>{" "}
+                    {d.level === "none"
+                      ? "none needed"
+                      : d.level === "smoke"
+                        ? "smoke test on the pull request"
+                        : "load test in staging"}
+                    {d.reasons.length > 0 && <span className="muted">: {d.reasons.join("; ")}</span>}
+                    {d.soak && <span className="muted"> (data grows: watch the nightly soak test)</span>}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {item.instrumentation && item.instrumentation.events.length > 0 && (
+            <div>
+              <h3>Goal measurement</h3>
+              {!item.instrumentation.checked ? (
+                <p className="muted small">Not checked: {item.instrumentation.why}</p>
+              ) : (
+                <>
+                  {item.instrumentation.missing.length > 0 && (
+                    <p className="small">
+                      Some events never fired in {item.instrumentation.environment}. The goals they feed can't
+                      be measured after release until they do.
+                    </p>
+                  )}
+                  <ul className="plain-list small">
+                    {item.instrumentation.events.map((e) => {
+                      const n = item.instrumentation!.fired[e.event] ?? 0;
+                      return (
+                        <li key={e.event}>
+                          <span className={`chip ${n > 0 ? "go" : "stop"}`}>
+                            {n > 0 ? `Fired ${n} time${n === 1 ? "" : "s"}` : "Never fired"}
+                          </span>{" "}
+                          <strong>{e.event}</strong>
+                          <span className="muted">
+                            {" "}
+                            · feeds {e.goals.join(", ") || "no goal"}
+                            {e.repo ? ` · ${e.repo.split("/").pop()}` : ""}
+                          </span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </>
+              )}
+            </div>
+          )}
+
+          {item.pull_requests && item.pull_requests.length > 0 && (
+            <div>
+              <h3>Pull requests in this decision</h3>
+              <ul>
+                {item.pull_requests.map((p) => (
+                  <li key={p}>{p}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {item.type === "gate" && item.independent_reviews && item.independent_reviews.length > 0 && (
+            <IndependentReviews reviews={item.independent_reviews} />
+          )}
+        </details>
       )}
 
       {item.type === "gate" && item.try_it && (
@@ -1510,10 +1589,11 @@ export function DecisionPanel({
                 <button className="btn secondary" disabled={busy} onClick={() => setMode("change")}>
                   Change course
                 </button>
-                <span className="spacer" />
-                <button className="btn danger" disabled={busy} onClick={() => setMode("stop")}>
-                  Stop the initiative
-                </button>
+                <MoreActions>
+                  <button className="btn danger" disabled={busy} onClick={() => setMode("stop")}>
+                    Stop the initiative
+                  </button>
+                </MoreActions>
               </>
             )}
             {reviewGate && mode === "continue" && (
@@ -1637,16 +1717,17 @@ export function DecisionPanel({
                     Take over
                   </button>
                 )}
-                <span className="spacer" />
                 {item.gate === "incident" && (
                   <button className="btn secondary" disabled={busy} onClick={() => setMode("abort")}>
                     No action needed
                   </button>
                 )}
                 {!incidentGate && (
-                  <button className="btn danger" disabled={busy} onClick={() => setMode("abort")}>
-                    {stopLabel}
-                  </button>
+                  <MoreActions>
+                    <button className="btn danger" disabled={busy} onClick={() => setMode("abort")}>
+                      {stopLabel}
+                    </button>
+                  </MoreActions>
                 )}
               </>
             )}
@@ -1659,10 +1740,11 @@ export function DecisionPanel({
                 >
                   {edited ? "Hand back with my version" : "Hand back to agents"}
                 </button>
-                <span className="spacer" />
-                <button className="btn danger" disabled={busy} onClick={() => setMode("abort")}>
-                  Stop feature
-                </button>
+                <MoreActions>
+                  <button className="btn danger" disabled={busy} onClick={() => setMode("abort")}>
+                    Stop feature
+                  </button>
+                </MoreActions>
               </>
             )}
             {item.type === "escalation" && security && mode === null && (
@@ -1673,10 +1755,11 @@ export function DecisionPanel({
                 <button className="btn secondary" disabled={busy} onClick={() => setMode("accept")}>
                   Accept the risk
                 </button>
-                <span className="spacer" />
-                <button className="btn danger" disabled={busy} onClick={() => setMode("abort")}>
-                  Stop feature
-                </button>
+                <MoreActions>
+                  <button className="btn danger" disabled={busy} onClick={() => setMode("abort")}>
+                    Stop feature
+                  </button>
+                </MoreActions>
               </>
             )}
             {mode === "accept" && (
@@ -1696,10 +1779,11 @@ export function DecisionPanel({
                 <button className="btn secondary" disabled={busy} onClick={() => send("retry")}>
                   {retryLabel}
                 </button>
-                <span className="spacer" />
-                <button className="btn danger" disabled={busy} onClick={() => setMode("abort")}>
-                  Stop feature
-                </button>
+                <MoreActions>
+                  <button className="btn danger" disabled={busy} onClick={() => setMode("abort")}>
+                    Stop feature
+                  </button>
+                </MoreActions>
               </>
             )}
             {fitCheck && mode === null && (
@@ -1713,10 +1797,11 @@ export function DecisionPanel({
                 <button className="btn secondary" disabled={busy} onClick={() => setMode("resolve")}>
                   Carry on anyway
                 </button>
-                <span className="spacer" />
-                <button className="btn danger" disabled={busy} onClick={() => setMode("abort")}>
-                  Stop feature
-                </button>
+                <MoreActions>
+                  <button className="btn danger" disabled={busy} onClick={() => setMode("abort")}>
+                    Stop feature
+                  </button>
+                </MoreActions>
               </>
             )}
             {item.type === "escalation" && !delivery && !security && !fitCheck && mode === null && (
@@ -1736,10 +1821,11 @@ export function DecisionPanel({
                 <button className="btn secondary" disabled={busy} onClick={() => setMode("retry")}>
                   Let agents retry
                 </button>
-                <span className="spacer" />
-                <button className="btn danger" disabled={busy} onClick={() => setMode("abort")}>
-                  Stop feature
-                </button>
+                <MoreActions>
+                  <button className="btn danger" disabled={busy} onClick={() => setMode("abort")}>
+                    Stop feature
+                  </button>
+                </MoreActions>
               </>
             )}
             {mode === "revise" && (

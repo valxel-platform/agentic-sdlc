@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import type { Station } from "../api";
-import { STAGE_LABELS, Stepper, currentStage, stageStates } from "./Stepper";
+import { STAGE_LABELS, Stepper, currentStage, stageOfStation, stageStates } from "./Stepper";
 
 // RTL does not auto-cleanup under vitest with globals: false.
 afterEach(cleanup);
@@ -27,11 +27,11 @@ function stageItem(label: string): HTMLElement {
 }
 
 describe("Stepper rendering", () => {
-  it("renders all seven stages in order", () => {
+  it("renders the five stages in order", () => {
     renderStepper([]);
     const items = screen.getAllByRole("listitem");
-    expect(items).toHaveLength(7);
-    expect(items.map((li) => li.textContent)).toEqual([...STAGE_LABELS]);
+    expect(items).toHaveLength(5);
+    expect(items.map((li) => li.textContent)).toEqual(["Shape", "Design", "Build", "Ship", "Live"]);
     expect(screen.getByRole("list")).toHaveAttribute("aria-label", "Where this is, from idea to live");
   });
 
@@ -44,21 +44,27 @@ describe("Stepper rendering", () => {
   });
 
   it("marks done and current stages and flags the current step", () => {
-    renderStepper([station("discovery", "done"), station("spec", "current")]);
-    expect(stageItem("Idea")).toHaveClass("done");
-    expect(stageItem("Plan")).toHaveClass("current");
-    expect(stageItem("Plan")).toHaveAttribute("aria-current", "step");
-    expect(stageItem("Idea")).not.toHaveAttribute("aria-current");
+    renderStepper([
+      station("discovery", "done"),
+      station("g1", "done", "gate"),
+      station("spec", "done"),
+      station("g2", "done", "gate"),
+      station("design", "current"),
+    ]);
+    expect(stageItem("Shape")).toHaveClass("done");
+    expect(stageItem("Design")).toHaveClass("current");
+    expect(stageItem("Design")).toHaveAttribute("aria-current", "step");
+    expect(stageItem("Shape")).not.toHaveAttribute("aria-current");
   });
 
   it("marks a waiting stage and flags it as the current step", () => {
-    renderStepper([station("g5", "waiting", "gate")]);
-    expect(stageItem("Check")).toHaveClass("waiting");
-    expect(stageItem("Check")).toHaveAttribute("aria-current", "step");
+    renderStepper([station("g6", "waiting", "gate")]);
+    expect(stageItem("Ship")).toHaveClass("waiting");
+    expect(stageItem("Ship")).toHaveAttribute("aria-current", "step");
   });
 
   it("marks a stopped stage", () => {
-    renderStepper([station("build", "stopped"), station("architecture", "done", "gate")]);
+    renderStepper([station("build", "stopped"), station("plan", "done")]);
     expect(stageItem("Build")).toHaveClass("stopped");
     expect(stageItem("Build")).not.toHaveAttribute("aria-current");
   });
@@ -79,8 +85,12 @@ describe("Stepper rendering", () => {
   });
 
   it("treats skipped stations as done (express profile)", () => {
-    renderStepper([station("discovery", "skipped"), station("g1", "skipped", "gate")]);
-    expect(stageItem("Idea")).toHaveClass("done");
+    renderStepper([
+      station("discovery", "skipped"),
+      station("g1", "skipped", "gate"),
+      station("spec", "done"),
+    ]);
+    expect(stageItem("Shape")).toHaveClass("done");
   });
 
   it("adds the mini class when asked", () => {
@@ -102,54 +112,60 @@ describe("stageStates combinations", () => {
         station("g5", "waiting", "gate"),
         station("g5", "current", "gate"),
         station("security", "stopped"),
-      ])[4],
+      ])[2],
     ).toBe("stopped");
   });
 
   it("waiting beats current in the same stage", () => {
-    expect(stageStates([station("g5", "waiting", "gate"), station("security", "current")])[4]).toBe(
+    expect(stageStates([station("g5", "waiting", "gate"), station("security", "current")])[2]).toBe(
       "waiting",
     );
   });
 
   it("a stage with some stations done and one todo is todo, not done", () => {
-    const states = stageStates([station("architecture", "done", "gate"), station("build", "todo")]);
-    expect(states[3]).toBe("todo");
+    const states = stageStates([station("plan", "done"), station("build", "todo")]);
+    expect(states[2]).toBe("todo");
   });
 
   it("ignores stations with keys that belong to no stage", () => {
-    expect(stageStates([station("bogus", "current")])).toEqual([
-      "todo",
-      "todo",
-      "todo",
-      "todo",
-      "todo",
-      "todo",
-      "todo",
-    ]);
+    expect(stageStates([station("bogus", "current")])).toEqual(["todo", "todo", "todo", "todo", "todo"]);
   });
 
-  it("folds the security station into Check and delivery into Live", () => {
+  it("folds code review and security into Build, and delivery into Live", () => {
     const states = stageStates([station("security", "waiting"), station("delivery", "current")]);
-    expect(states[4]).toBe("waiting");
-    expect(states[6]).toBe("current");
+    expect(states[2]).toBe("waiting");
+    expect(states[4]).toBe("current");
   });
 
-  it("folds architecture and G4 into Build", () => {
+  it("folds architecture and G4 into Design", () => {
     const states = stageStates([station("architecture", "done", "gate"), station("g4", "current", "gate")]);
-    expect(states[3]).toBe("current");
+    expect(states[1]).toBe("current");
+  });
+
+  it("names each station's stage", () => {
+    expect(STAGE_LABELS[stageOfStation("g2")]).toBe("Shape");
+    expect(STAGE_LABELS[stageOfStation("g4")]).toBe("Design");
+    expect(STAGE_LABELS[stageOfStation("g5")]).toBe("Build");
+    expect(STAGE_LABELS[stageOfStation("g6")]).toBe("Ship");
+    expect(STAGE_LABELS[stageOfStation("operate")]).toBe("Live");
+    expect(stageOfStation("bogus")).toBe(-1);
   });
 });
 
 describe("currentStage combinations", () => {
   it("is the waiting stage when nothing is current", () => {
-    expect(currentStage([station("release", "waiting")])).toBe(5);
+    expect(currentStage([station("release", "waiting")])).toBe(3);
   });
 
   it("is the stage after the last done stage", () => {
     expect(
-      currentStage([station("discovery", "done"), station("spec", "done"), station("design", "done")]),
-    ).toBe(3);
+      currentStage([
+        station("discovery", "done"),
+        station("spec", "done"),
+        station("design", "done"),
+        station("g4", "done", "gate"),
+      ]),
+    ).toBe(2);
   });
 
   it("never goes past Live", () => {
@@ -163,7 +179,7 @@ describe("currentStage combinations", () => {
         station("release", "done"),
         station("operate", "done"),
       ]),
-    ).toBe(6);
+    ).toBe(4);
   });
 
   it("is 0 when the rail has only unknown stations", () => {

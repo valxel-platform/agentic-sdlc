@@ -23,6 +23,7 @@ import { Stepper } from "../components/Stepper";
 import { Rail } from "../components/Rail";
 import { ArtifactBody } from "../components/Artifact";
 import { DecisionPanel } from "../components/Decision";
+import { NextDecision } from "../components/NextDecision";
 import { Delivery, Diagrams, NewRepos, WorkItems } from "../components/External";
 import { QualityTable } from "../components/Quality";
 import { ReadoutTable } from "../components/Outcome";
@@ -306,6 +307,8 @@ export function FeaturePage({ canSync }: { canSync: (productId: string) => boole
   const [f, setF] = useState<Feature | null>(null);
   const [err, setErr] = useState("");
   const [tab, setTab] = useState<string>("");
+  // The feature you just decided on, to offer the next decision once its panel is gone.
+  const [decided, setDecided] = useState<string | null>(null);
 
   const load = useCallback(() => {
     api
@@ -436,13 +439,17 @@ export function FeaturePage({ canSync }: { canSync: (productId: string) => boole
         />
       )}
 
+      {decided === f.feature_id && !mine && <NextDecision after={f.feature_id} />}
       {people.length > 0 && (
         <div style={{ marginBottom: 20 }}>
           {mine ? (
             <DecisionPanel
               item={{ ...mine, feature_id: f.feature_id, title: f.title }}
               featureId={f.feature_id}
-              onDone={load}
+              onDone={() => {
+                setDecided(f.feature_id);
+                load();
+              }}
             />
           ) : (
             <p className="note">

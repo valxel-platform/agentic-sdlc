@@ -24,7 +24,7 @@ function apiOf(page: Page) {
 
 test("intake a feature for an existing product", async ({ page }) => {
   const api = apiOf(page);
-  const intent = page.getByRole("region", { name: "The intent" });
+  const intent = page.getByRole("region", { name: "Your request" });
   await page.goto("/intake");
 
   // Starting an intake redirects to its session id.
@@ -33,7 +33,7 @@ test("intake a feature for an existing product", async ({ page }) => {
 
   // Step 1: the existing-product entry.
   await page.getByRole("button", { name: /Existing product — add a feature/ }).click();
-  await expect(page.getByRole("heading", { name: "The intent" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Your request" })).toBeVisible();
   await expect(page.locator("p.readiness")).toHaveText("0 of 4 in place");
 
   // The conversation: describe it, the agent replies.
@@ -54,11 +54,11 @@ test("intake a feature for an existing product", async ({ page }) => {
   await intent.getByLabel("Success measure", { exact: true }).click();
   await page.keyboard.type("Exports downloaded 20 times a month");
   await page.keyboard.press("Tab");
-  await expect(intent.locator("p.readiness")).toHaveText("Ready to submit");
+  await expect(intent.locator("p.readiness")).toHaveText("Ready to start");
 
-  await intent.getByRole("button", { name: "Submit intent" }).click();
+  await intent.getByRole("button", { name: "Start this feature" }).click();
 
-  await expect(intent.locator("p.readiness")).toHaveText("Submitted");
+  await expect(intent.locator("p.readiness")).toHaveText("Started");
   expect(api.intakeSubmitPosts).toEqual([{ id: "intake-1", feature_id: "VX-FEAT-201" }]);
   const started = page.getByRole("link", { name: "VX-FEAT-201" });
   await expect(started).toBeVisible();
@@ -67,15 +67,15 @@ test("intake a feature for an existing product", async ({ page }) => {
 });
 
 test("the submit stays disabled until the intent is complete", async ({ page }) => {
-  const intent = page.getByRole("region", { name: "The intent" });
+  const intent = page.getByRole("region", { name: "Your request" });
   await page.goto("/intake");
   await expect(page).toHaveURL(/\/intake\/intake-1$/);
 
   await page.getByRole("button", { name: /Existing product — add a feature/ }).click();
-  await expect(intent.getByRole("button", { name: "Submit intent" })).toBeDisabled();
+  await expect(intent.getByRole("button", { name: "Start this feature" })).toBeDisabled();
   await expect(intent.getByText(/Still needed: Product, Problem, Users, Success measure/)).toBeVisible();
 
   await intent.getByLabel("Product").selectOption("CLN");
   await expect(intent.getByText(/Still needed: Problem, Users, Success measure/)).toBeVisible();
-  await expect(intent.getByRole("button", { name: "Submit intent" })).toBeDisabled();
+  await expect(intent.getByRole("button", { name: "Start this feature" })).toBeDisabled();
 });

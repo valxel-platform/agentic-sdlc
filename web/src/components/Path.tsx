@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, type FeaturePath, type NotifyPrefs } from "../api";
 import { GATES, PHASES } from "../vocab";
+import { STAGE_LABELS, stageOfStation } from "./Stepper";
 
 export function aboutTime(minutes: number): string {
   if (minutes < 90) return `about ${Math.max(5, Math.round(minutes / 5) * 5)} min`;
@@ -57,8 +58,13 @@ export function PathPanel({ path }: { path: FeaturePath }) {
       <ol className="path-steps">
         {path.stations
           .filter((s) => s.state !== "skipped")
-          .map((s) => (
+          .map((s, i, shown) => (
             <li key={s.key} className={`${s.state}${s.mine ? " mine" : ""}${s === next ? " now" : ""}`}>
+              {/* The stage name (as on the board and every stepper) above its first step. */}
+              {stageOfStation(s.key) >= 0 &&
+                (i === 0 || stageOfStation(shown[i - 1].key) !== stageOfStation(s.key)) && (
+                  <span className="path-stage">{STAGE_LABELS[stageOfStation(s.key)]}</span>
+                )}
               <span className="path-name">
                 {s.kind === "gate" ? (GATES[s.key]?.name ?? s.key.toUpperCase()) : (PHASES[s.key] ?? s.key)}
               </span>

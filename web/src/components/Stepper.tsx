@@ -1,23 +1,27 @@
 import type { Station, StationState } from "../api";
 
 /**
- * The seven-stage stepper (Idea → Plan → Design → Build → Check → Ship → Live),
- * derived from the backend Station[] — never hard-coded from a fixed list.
- * Architecture (G4) lives in Build, G5/code review in Check, G6/release in Ship.
- * Product-brief / product gates and express (skipped) stations fold into their
- * nearest stage; a stage with no stations at all renders as "todo".
+ * The five stages every screen names a feature's progress by (Shape → Design → Build → Ship →
+ * Live), derived from the backend Station[] — never hard-coded from a fixed list.
+ * Shape is the brief and spec (G1, G2), Design the experience and architecture (G3, G4), Build
+ * the plan, code, code review and security (G5), Ship the release (G6), Live operating it.
+ * Product-brief / product gates and express (skipped) stations fold into their nearest stage;
+ * a stage with no stations at all renders as "todo".
  */
-export const STAGE_LABELS = ["Idea", "Plan", "Design", "Build", "Check", "Ship", "Live"] as const;
+export const STAGE_LABELS = ["Shape", "Design", "Build", "Ship", "Live"] as const;
 
 const STAGE_KEYS: string[][] = [
-  ["discovery", "g1"],
-  ["spec", "g2"],
-  ["design", "g3"],
-  ["architecture", "plan", "build", "g4"],
-  ["g5", "security"],
+  ["discovery", "g1", "spec", "g2"],
+  ["design", "g3", "architecture", "g4"],
+  ["plan", "build", "g5", "security"],
   ["release", "g6"],
   ["operate", "delivery"],
 ];
+
+/** The stage (an index into STAGE_LABELS) a station belongs to, or -1 for one outside them. */
+export function stageOfStation(key: string): number {
+  return STAGE_KEYS.findIndex((keys) => keys.includes(key));
+}
 
 function stageState(stations: Station[], keys: string[]): StationState {
   const mine = stations.filter((s) => keys.includes(s.key));
@@ -39,7 +43,7 @@ export function currentStage(stations: Station[]): number {
   const cur = states.findIndex((s) => s === "current" || s === "waiting");
   if (cur >= 0) return cur;
   const done = states.map((s, i) => (s === "done" ? i : -1)).filter((i) => i >= 0);
-  return done.length ? Math.min(6, Math.max(...done) + 1) : 0;
+  return done.length ? Math.min(STAGE_LABELS.length - 1, Math.max(...done) + 1) : 0;
 }
 
 export function Stepper({ stations, mini = false }: { stations: Station[]; mini?: boolean }) {

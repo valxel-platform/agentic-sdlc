@@ -79,11 +79,11 @@ test("approve a decision: the project advances and the waiting count drops", asy
   await page.reload();
   await expect(page.locator("aside nav").getByLabel("1 waiting on you")).toBeVisible();
 
-  // The feature itself advanced: on Today its Plan stage is done and
+  // The feature itself advanced: on Today its Shape stage is done and
   // Design is the current stage.
   await page.goto("/today");
   const stepper = page.getByRole("list", { name: "Where this is, from idea to live" }).first();
-  await expect(stepper.locator("li", { hasText: "Plan" })).toHaveClass(/done/);
+  await expect(stepper.locator("li", { hasText: "Shape" })).toHaveClass(/done/);
   await expect(stepper.locator("li", { hasText: "Design" })).toHaveClass(/current/);
   await expect(stepper.locator("li", { hasText: "Design" })).toHaveAttribute("aria-current", "step");
 });
