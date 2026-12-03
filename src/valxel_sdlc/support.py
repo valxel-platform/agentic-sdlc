@@ -75,14 +75,22 @@ def mlflow_scope(product_id: str, workspace: str, runtime: dict | None) -> str:
     return workspace if shares(runtime) and workspace else product_id
 
 
-def mlflow_url(cluster: str) -> str:
-    """A cluster's MLflow, from VALXEL_MLFLOW_URL ("https://mlflow.{cluster}.example.com"; the
-    platform puts it at mlflow.<the cluster's domain>)."""
+def mlflow_url(cluster: str, runtime: dict | None = None) -> str:
+    """A cluster's MLflow: the platform puts it at mlflow.<the cluster's domain>. A plane this tool
+    built (Google Cloud, Azure) answers at <plane>.<VALXEL_PLANE_DOMAIN>; any other cluster by
+    VALXEL_MLFLOW_URL ("https://mlflow.{cluster}.example.com")."""
+    from .dataplanes import CLOUDS
+
+    provider = ((runtime or {}).get("cloud") or {}).get("provider", "")
+    plane_domain = os.environ.get("VALXEL_PLANE_DOMAIN", "").strip(".")
+    if provider in CLOUDS and plane_domain:
+        return f"https://mlflow.{cluster}.{plane_domain}"
     template = os.environ.get("VALXEL_MLFLOW_URL", "")
     return template.format(cluster=cluster).rstrip("/") if template else ""
 
 
-def links(product_id: str, granted: Access, planes: dict[str, str], shared: bool = False) -> list[dict]:
+def links(product_id: str, granted: Access, planes: dict[str, str], shared: bool = False,
+          runtime: dict | None = None) -> list[dict]:
     """The Support page's links for the product, only those the person may open. Each goes through
     the tool (/api/support/open), which signs them in. `planes` is the product's cluster per plane."""
     out = []
@@ -93,7 +101,7 @@ def links(product_id: str, granted: Access, planes: dict[str, str], shared: bool
                     "href": f"{base}&to=grafana"})
     if granted.mlflow:
         for plane in PLANES:
-            if planes.get(plane) and mlflow_url(planes[plane]):
+            if planes.get(plane) and mlflow_url(planes[plane], runtime):
                 out.append({"to": "mlflow", "plane": plane, "cluster": planes[plane],
                             "label": f"Agent traces ({plane})",
                             "detail": ("MLflow: what agents did, step by step. Shared by the workspace's products: "

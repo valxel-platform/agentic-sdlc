@@ -19,6 +19,11 @@ account in product.yaml's runtime.cloud (cloud/onboarding.py):
                      scripts/register-plane.sh does)
                   -> environments.environments() creates the project and environments once it's ready
 
+Each plane's MLflow (platform-foundation gitops/apps/mlflow) signs people in through this tool's OpenID
+Connect provider as the client mlflow-<plane>. Its secret is derived from the provider's signing key
+(mlflow_signin_secret), so the tool knows it without storing it; the build hands it to the plane stack
+through a Kubernetes Secret, never a file (TF_VAR_mlflow_signin_client_secret).
+
 Every step is safe to repeat: a plane's Job has a fixed name, so asking again reports its progress
 instead of starting another. Nothing here holds a credential: the Job's pod gets the tool's own
 workload identity, and the tool asks the cloud for a short-lived token when it reads the agent CA.
@@ -28,6 +33,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import hmac
 import json
 import os
 from pathlib import Path
@@ -74,6 +80,22 @@ def settings(env: Any = None) -> dict:
         # reader-client): the build passes it to the plane's secret store, never through a file.
         "observer_secret": _secret_ref(env.get("VALXEL_PLANE_OBSERVER_SECRET", "")),
     }
+
+
+def mlflow_signin_secret(plane: str, signing_key: str | None = None) -> str:
+    """The client secret of a plane's MLflow sign-in (client mlflow-<plane>): derived from the OpenID
+    Connect provider's signing key (VALXEL_OIDC_SIGNING_KEY), so the provider and the build agree on it
+    without storing it. '' when this installation has no provider. A new signing key changes every
+    plane's secret: apply the planes again."""
+    key = os.environ.get("VALXEL_OIDC_SIGNING_KEY", "") if signing_key is None else signing_key
+    if not key:
+        return ""
+    root = hashlib.sha256(b"valxel plane sign-in v1\0" + key.encode()).digest()
+    return hmac.new(root, f"mlflow:{plane}".encode(), hashlib.sha256).hexdigest()
+
+
+def signin_secret_name(plane: str) -> str:
+    return f"plane-signin-{plane}"[:63].rstrip("-")
 
 
 def _secret_ref(value: str) -> tuple[str, str] | None:
@@ -130,6 +152,8 @@ class Runner(Protocol):
     # secrets: environment variables read from Secrets in the Job's namespace, {var: (secret, key)}.
     def start(self, name: str, *, args: list[str], env: dict[str, str], files: dict[str, str],
               secrets: dict[str, tuple[str, str]] | None = None) -> None: ...
+    # A Secret in the Job's namespace, replaced if it exists: what the Job reads through `secrets`.
+    def put_secret(self, name: str, data: dict[str, str]) -> None: ...
 
 
 def job_name(plane: str, action: str = "apply") -> str:
@@ -174,6 +198,12 @@ class KubernetesJobs:
             log = self._call("GET", path, raw=True) if pod else ""
             out.update(parse_log(log or ""))
         return out
+
+    def put_secret(self, name: str, data: dict[str, str]) -> None:
+        labels = {"app.kubernetes.io/name": "plane-builder", "app.kubernetes.io/part-of": "valxel"}
+        self._call("DELETE", f"/api/v1/namespaces/{self.ns}/secrets/{name}")
+        self._call("POST", f"/api/v1/namespaces/{self.ns}/secrets",
+                   {"metadata": {"name": name, "labels": labels}, "type": "Opaque", "stringData": data})
 
     def start(self, name: str, *, args: list[str], env: dict[str, str], files: dict[str, str],
               secrets: dict[str, tuple[str, str]] | None = None) -> None:
@@ -313,7 +343,7 @@ def build(services, *, product_id: str, cloud: dict | None, approver: str, zones
             vars_ = plane_vars(product_id, kind, cloud or {}, s, zones=zones)
             runner.start(job, args=[provider, "apply"], env=_job_env(provider, account, name, rec),
                          files={"terraform.tfvars.json": json.dumps(vars_, indent=2)},
-                         secrets={"TF_VAR_observer_client_secret": s["observer_secret"]})
+                         secrets=_job_secrets(runner, name, s))
             planes[name] = {"state": "building", "account": account, "job": job}
             waiting.append(f"{name} is being built (about 30 minutes)")
             continue
@@ -333,6 +363,18 @@ def build(services, *, product_id: str, cloud: dict | None, approver: str, zones
         if planes[name]["state"] != "registered":
             waiting.append(planes[name].get("why", f"registering {name}"))
     return {"planes": planes, "waiting": waiting}
+
+
+def _job_secrets(runner: Runner, plane: str, s: dict) -> dict[str, tuple[str, str]]:
+    """What the plane's Job reads from Secrets: the observer's client secret, and its MLflow sign-in's
+    (put in its own Secret here; without a provider MLflow's sign-in refuses everyone until an apply
+    with one)."""
+    secrets = {"TF_VAR_observer_client_secret": s["observer_secret"]}
+    signin = mlflow_signin_secret(plane)
+    if signin:
+        runner.put_secret(signin_secret_name(plane), {"mlflow": signin})
+        secrets["TF_VAR_mlflow_signin_client_secret"] = (signin_secret_name(plane), "mlflow")
+    return secrets
 
 
 def _connection(conns, provider: str, account: str) -> dict | None:

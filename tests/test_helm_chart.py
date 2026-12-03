@@ -293,10 +293,55 @@ def test_building_data_planes_lets_the_tool_make_jobs_and_nothing_more():
     docs = _render(*sets)
     role = next(d for d in docs if d["kind"] == "Role" and d["metadata"]["name"].endswith("-build-planes"))
     assert {r["resources"][0]: tuple(r["verbs"]) for r in role["rules"]} == {
-        "jobs": ("create", "get", "delete"), "configmaps": ("create", "delete"), "pods": ("list",),
-        "pods/log": ("get",)}
+        "jobs": ("create", "get", "delete"), "configmaps": ("create", "delete"), "secrets": ("create", "delete"),
+        "pods": ("list",), "pods/log": ("get",)}
     settings = next(d for d in docs if d["kind"] == "ConfigMap" and d["metadata"]["name"].endswith("-settings"))
     assert settings["data"]["VALXEL_PLANE_ADMIN_CIDRS"] == "203.0.113.10/32"
     assert settings["data"]["VALXEL_PLANE_OBSERVER_SECRET"] == "plane-observer-client/observer"
     assert "planes.observerSecret.name" in _render(*sets[:-1], ok=False)
     assert "planes.builderImage" in _render("planes.enabled=true", ok=False)
+
+
+COLLECTOR = ("agentTelemetry.enabled=true",
+             "agentTelemetry.image.digest=sha256:" + "c" * 64)
+
+
+def test_on_google_cloud_the_agent_collector_sends_structure_to_cloud_trace():
+    """T-174: the tool and its sessions send to the chart's collector, which strips content."""
+    docs = _render(*GCP, *COLLECTOR, "agentTelemetry.project=acme-valxel",
+                   "agentTelemetry.serviceAccountAnnotations.iam\\.gke\\.io/gcp-service-account="
+                   "valxel-tools-collector@acme-valxel.iam.gserviceaccount.com")
+    data = next(d for d in docs if d["kind"] == "ConfigMap" and d["metadata"]["name"] == "valxel-settings")["data"]
+    assert data["VALXEL_OTEL_ENDPOINT"] == "http://valxel-otel-collector.valxel.svc.cluster.local:4318"
+    conf = yaml.safe_load(next(d for d in docs if d["kind"] == "ConfigMap"
+                               and d["metadata"]["name"] == "valxel-otel-collector")["data"]["config.yaml"])
+    assert conf["exporters"]["googlecloud"]["project"] == "acme-valxel"
+    assert "transform/structure_only" in conf["service"]["pipelines"]["traces"]["processors"]
+    assert conf["service"]["pipelines"]["logs"]["exporters"] == ["googlecloud"]
+    sa = next(d for d in docs if d["kind"] == "ServiceAccount" and d["metadata"]["name"] == "valxel-otel-collector")
+    assert sa["metadata"]["annotations"]["iam.gke.io/gcp-service-account"].startswith("valxel-tools-collector@")
+    pod = next(spec for name, spec in _pods(docs) if name == "valxel-otel-collector")
+    assert "@sha256:" in pod["containers"][0]["image"]
+    assert pod["containers"][0]["securityContext"]["readOnlyRootFilesystem"] is True
+    # A tool.otelEndpoint of the operator's own still wins.
+    own = _render(*GCP, *COLLECTOR, "agentTelemetry.project=acme-valxel", "tool.otelEndpoint=http://otel.example:4318")
+    data = next(d for d in own if d["kind"] == "ConfigMap" and d["metadata"]["name"] == "valxel-settings")["data"]
+    assert data["VALXEL_OTEL_ENDPOINT"] == "http://otel.example:4318"
+
+
+def test_on_azure_the_agent_collector_sends_to_application_insights():
+    cs = "InstrumentationKey=00000000-0000-4000-8000-000000000000;IngestionEndpoint=https://eastus-8.in.applicationinsights.azure.com/"
+    docs = _render(*AZURE, *COLLECTOR, f"agentTelemetry.connectionString={cs}")
+    conf = yaml.safe_load(next(d for d in docs if d["kind"] == "ConfigMap"
+                               and d["metadata"]["name"] == "valxel-otel-collector")["data"]["config.yaml"])
+    assert conf["exporters"]["azuremonitor"]["connection_string"] == cs
+    assert conf["service"]["pipelines"]["traces"]["exporters"] == ["azuremonitor"]
+
+
+@pytest.mark.parametrize("sets,says", [
+    ((), "on AWS the platform's agent-observability collector"),
+    (GCP, "agentTelemetry.project"),
+    (AZURE, "agentTelemetry.connectionString"),
+])
+def test_the_agent_collector_says_what_it_is_missing(sets, says):
+    assert says in _render(*sets, *COLLECTOR, ok=False)

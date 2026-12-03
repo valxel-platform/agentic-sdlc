@@ -160,6 +160,9 @@ class FakeRunner:
                               "vars": json.loads(files["terraform.tfvars.json"])}
         self.states[name] = {"state": "running"}
 
+    def put_secret(self, name, data):
+        self.secrets = {**getattr(self, "secrets", {}), name: data}
+
 
 class FakeStore:
     def __init__(self, rows):
@@ -296,3 +299,25 @@ def test_the_product_gate_builds_planes_on_gcp_and_proposes_cluster_files_on_aws
     monkeypatch.setenv("VALXEL_CLOUD", "aws")
     steps = environments.setup(svc, product_id="CLN", tier=2, approver="maria", infra_repo="acme/infra")
     assert [s["step"] for s in steps] == ["clusters_pr", "telemetry_pr", "environments"] and len(calls) == 1
+
+
+def test_each_planes_mlflow_sign_in_secret_reaches_it_through_a_secret(monkeypatch):
+    monkeypatch.setenv("VALXEL_OIDC_SIGNING_KEY", "-----BEGIN PRIVATE KEY-----\nk1\n-----END PRIVATE KEY-----")
+    runner = FakeRunner()
+    svc = _services([_conn("gcp", "acme-cln-nonprod"), _conn("gcp", "acme-cln-prod")])
+    dataplanes.build(svc, product_id="CLN", cloud=GCP, approver="maria", runner=runner, s=SETTINGS,
+                     infra_repo="acme/infra")
+    job = runner.started["plane-apply-cln-prod"]
+    assert job["secrets"]["TF_VAR_mlflow_signin_client_secret"] == ("plane-signin-cln-prod", "mlflow")
+    secret = runner.secrets["plane-signin-cln-prod"]["mlflow"]
+    assert secret == dataplanes.mlflow_signin_secret("cln-prod") and len(secret) == 64
+    # Each plane its own, and none in the variables file.
+    assert runner.secrets["plane-signin-cln-nonprod"]["mlflow"] != secret
+    assert secret not in json.dumps(job["vars"]) and secret not in json.dumps(job["env"])
+
+
+def test_the_sign_in_secret_follows_the_signing_key():
+    a = dataplanes.mlflow_signin_secret("cln-prod", "key-1")
+    assert a == dataplanes.mlflow_signin_secret("cln-prod", "key-1")
+    assert a != dataplanes.mlflow_signin_secret("cln-prod", "key-2")
+    assert dataplanes.mlflow_signin_secret("cln-prod", "") == ""

@@ -196,6 +196,16 @@ def test_product_metric_sources_are_checked(services):
         assert "windows" in manifest(services, {"sql": {}, "windows": bad}, pid="FARM")[1]
 
 
+def test_prometheus_may_be_the_platforms_own_store(services):
+    got, err = manifest(services, {"prometheus": {"store": "platform"}})
+    assert not err and got["sources"] == {"prometheus": {"store": "platform"}}
+    got, err = manifest(services, {"prometheus": {"store": "platform", "plane": "nonprod"}})
+    assert not err
+    assert "prod or nonprod" in manifest(services, {"prometheus": {"store": "platform", "plane": "dev"}})[1]
+    assert "drop url" in manifest(services, {"prometheus": {"store": "platform", "url": "https://p.example"}})[1]
+    assert "store: platform" in manifest(services, {"prometheus": {}})[1]
+
+
 # ------------------------------------------------------------------------- reading goals
 
 def test_the_sample_goals_check_clean(services):

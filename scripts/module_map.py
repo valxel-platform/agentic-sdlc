@@ -361,6 +361,7 @@ CAPS = [
             "artifacts",
             "telemetry",
             "trace_links",
+            "product_metrics",
             "metrics",
             "safe_mode",
             "seams",

@@ -23,11 +23,16 @@ def product_metrics(services, product_id: str) -> tuple[dict, str]:
     """The product's tools.metrics ({sources, min_cell}) and its data class."""
     entry = services.settings.entry(product_id)
     try:
-        tools = services.snapshot(product_id).product.tools or {}
+        product = services.snapshot(product_id).product
+        tools, runtime = product.tools or {}, dict(getattr(product, "runtime", None) or {})
     except Exception:
-        tools = {}
+        tools, runtime = {}, {}
     cfg = tools.get("metrics") or {}
-    return {"sources": dict(cfg.get("sources") or {}),
+    srcs = dict(cfg.get("sources") or {})
+    if (srcs.get("prometheus") or {}).get("store") == "platform":
+        # Where the product runs decides which store and how to sign in (product_metrics.py).
+        srcs["prometheus"] = {**srcs["prometheus"], "runtime": runtime}
+    return {"sources": srcs,
             "min_cell": int(cfg.get("min_cell") or min_cell_for(entry.data_class)),
             "windows": tuple(cfg.get("windows") or DEFAULT_WINDOWS)}, entry.data_class
 

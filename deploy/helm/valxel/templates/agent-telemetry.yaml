@@ -1,0 +1,139 @@
+{{- if .Values.agentTelemetry.enabled }}
+{{- $name := printf "%s-otel-collector" (include "valxel.name" .) -}}
+{{- $cloud := include "valxel.cloud" . -}}
+{{- $t := .Values.agentTelemetry -}}
+{{- if eq $cloud "gcp" }}
+{{- if not $t.project }}{{ fail "agentTelemetry.project: the plane stack's helm_values.agentTelemetry.project" }}{{ end }}
+{{- else if eq $cloud "azure" }}
+{{- if not $t.connectionString }}{{ fail "agentTelemetry.connectionString: the plane stack's helm_values.agentTelemetry.connectionString" }}{{ end }}
+{{- else }}
+{{- fail "agentTelemetry: on AWS the platform's agent-observability collector does this (platform-foundation gitops/apps/agent-observability); set tool.otelEndpoint to it" }}
+{{- end }}
+# The collector for the tool's and its agent sessions' traces and events (tracker T-174): they send
+# OTLP/HTTP here (VALXEL_OTEL_ENDPOINT), and it sends structure only to the cloud's own stores:
+#   Google Cloud  traces to Cloud Trace, events to Cloud Logging (log valxel-agent-events), as the
+#                 plane's collector service account (Workload Identity: agentTelemetry.serviceAccountAnnotations)
+#   Azure         traces and events to the plane's agents Application Insights (its connection string)
+# Content (prompts, completions, tool arguments and output) is removed here whatever the data class,
+# as on AWS's cloud stores; the tool already removes it at the source for anything not general.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  labels: {{- include "valxel.labels" . | nindent 4 }}
+  {{- with $t.serviceAccountAnnotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}
+  labels: {{- include "valxel.labels" . | nindent 4 }}
+data:
+  config.yaml: |
+    extensions:
+      health_check:
+        endpoint: 0.0.0.0:13133
+    receivers:
+      otlp:
+        protocols:
+          http:
+            endpoint: 0.0.0.0:4318
+    processors:
+      memory_limiter:
+        check_interval: 1s
+        limit_percentage: 80
+        spike_limit_percentage: 25
+      batch: {}
+      transform/structure_only:
+        error_mode: ignore
+        trace_statements:
+          - context: span
+            statements:
+              - delete_matching_keys(attributes, "^(gen_ai\\.(prompt|completion|input\\.messages|output\\.messages|system_instructions|tool\\.call\\.(arguments|result))|prompt|user_prompt|tool_input|tool_parameters|tool\\.(input|output|parameters|arguments|result|content).*|input\\.value|output\\.value)$")
+        log_statements:
+          - context: log
+            statements:
+              - delete_matching_keys(attributes, "^(gen_ai\\..*|prompt|user_prompt|tool_input|tool_parameters|tool_output|tool\\.(input|output|parameters|arguments|result|content).*|body|response|request)$")
+      filter/content_events:
+        error_mode: ignore
+        traces:
+          spanevent:
+            - 'name == "tool.output" or name == "gen_ai.content"'
+    exporters:
+      {{- if eq $cloud "gcp" }}
+      googlecloud:
+        project: {{ $t.project | quote }}
+        log:
+          default_log_name: valxel-agent-events
+      {{- else }}
+      azuremonitor:
+        connection_string: {{ $t.connectionString | quote }}
+      {{- end }}
+      nop: {}
+    service:
+      extensions: [health_check]
+      pipelines:
+        traces:
+          receivers: [otlp]
+          processors: [memory_limiter, transform/structure_only, filter/content_events, batch]
+          exporters: [{{ ternary "googlecloud" "azuremonitor" (eq $cloud "gcp") }}]
+        logs:
+          receivers: [otlp]
+          processors: [memory_limiter, transform/structure_only, batch]
+          exporters: [{{ ternary "googlecloud" "azuremonitor" (eq $cloud "gcp") }}]
+        # The tool's usage ledger already counts tokens and cost: metrics are accepted and dropped.
+        metrics:
+          receivers: [otlp]
+          exporters: [nop]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels: {{- include "valxel.labels" . | nindent 4 }}
+spec:
+  replicas: {{ $t.replicas }}
+  selector:
+    matchLabels: {app: {{ $name }}}
+  template:
+    metadata:
+      labels:
+        {{- include "valxel.labels" . | nindent 8 }}
+        app: {{ $name }}
+      annotations:
+        checksum/config: {{ $t | toJson | sha256sum }}
+    spec:
+      serviceAccountName: {{ $name }}
+      securityContext: {{- include "valxel.podSecurity" . | nindent 8 }}
+      containers:
+        - name: collector
+          image: {{ include "valxel.digest" (dict "what" "agentTelemetry.image" "image" $t.image) }}
+          args: [--config=/conf/config.yaml]
+          ports:
+            - {name: otlp-http, containerPort: 4318}
+          readinessProbe:
+            httpGet: {path: /, port: 13133}
+          livenessProbe:
+            httpGet: {path: /, port: 13133}
+            initialDelaySeconds: 15
+          resources: {{- toYaml $t.resources | nindent 12 }}
+          securityContext: {{- include "valxel.containerSecurity" . | nindent 12 }}
+          volumeMounts:
+            - {name: conf, mountPath: /conf, readOnly: true}
+      volumes:
+        - name: conf
+          configMap: {name: {{ $name }}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels: {{- include "valxel.labels" . | nindent 4 }}
+spec:
+  selector: {app: {{ $name }}}
+  ports:
+    - {name: otlp-http, port: 4318, targetPort: 4318}
+{{- end }}

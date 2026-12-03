@@ -28,7 +28,10 @@ from pathlib import Path
 
 PRODUCTS_DIR = "gitops/apps/grafana/products"
 GENERATOR = "scripts/grafana-products.py"
-OUTPUTS = ("gitops/apps/grafana/products.yaml", "gitops/apps/product-telemetry/aws/data-classes.yaml")
+# What the generator writes. The data classes moved to product-telemetry/mlflow/ when every cloud got
+# MLflow; an infrastructure repo from before writes them under aws/, and whichever it writes is kept.
+OUTPUTS = ("gitops/apps/grafana/products.yaml", "gitops/apps/product-telemetry/mlflow/data-classes.yaml",
+           "gitops/apps/product-telemetry/aws/data-classes.yaml")
 PLANES = {"nonprod": "non_production", "prod": "production"}
 
 

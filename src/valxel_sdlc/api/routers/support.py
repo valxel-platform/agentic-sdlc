@@ -95,7 +95,7 @@ def build(ctx: SimpleNamespace) -> APIRouter:
             a = granted(user, pid, rt)
             if a.grafana or a.mlflow:
                 out.append({"product": pid, "name": getattr(reg[pid], "name", "") or pid,
-                            "links": support.links(pid, a, support.clusters(pid, rt), support.shares(rt))})
+                            "links": support.links(pid, a, support.clusters(pid, rt), support.shares(rt), rt)})
         return {"products": out, "configured": bool(provider)}
 
     # Before /support/{product_id}, which would otherwise take "open" as a product.
@@ -112,8 +112,8 @@ def build(ctx: SimpleNamespace) -> APIRouter:
         if to == "grafana":
             target = f"{support.grafana_url()}/login/generic_oauth"
         else:
-            cluster = support.clusters(product, runtime_of(product))[plane]
-            target = f"{support.mlflow_url(cluster)}/oauth2/start?rd=%2F"
+            rt = runtime_of(product)
+            target = f"{support.mlflow_url(support.clusters(product, rt)[plane], rt)}/oauth2/start?rd=%2F"
         if not target.startswith("http"):
             raise HTTPException(503, f"{to} isn't configured for this installation")
         note = signer.dumps({"to": to, "product": product, "plane": plane if to == "mlflow" else "",
@@ -133,7 +133,7 @@ def build(ctx: SimpleNamespace) -> APIRouter:
         sc = support.scope(product_id, rt)
         data_class = str(getattr(eng().services.settings.registry.get(product_id), "data_class", "") or "")
         out: dict = {"product": product_id, "grafana_role": a.grafana, "mlflow": a.mlflow,
-                     "links": support.links(product_id, a, support.clusters(product_id, rt), support.shares(rt)),
+                     "links": support.links(product_id, a, support.clusters(product_id, rt), support.shares(rt), rt),
                      "observe": {"components": list(sc.components), "environments": list(sc.environments),
                                  "logs": support.may_read(a, "logs", data_class),
                                  "traces": support.may_read(a, "traces", data_class)}}

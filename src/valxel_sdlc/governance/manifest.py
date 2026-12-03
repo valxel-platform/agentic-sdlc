@@ -367,8 +367,17 @@ def _metrics(spec, entry: RegistryEntry, tools: ToolsConfig, problems: list[str]
             problems.append(f"tools.metrics.{name} names {', '.join(secretish)}: credentials are platform secrets, "
                             "not product.yaml")
             continue
-        if name in ("prometheus", "posthog") and not re.match(r"^https?://[^\s/]+", str(cfg.get("url") or "")):
-            problems.append(f"tools.metrics.{name}.url must be the server's address")
+        platform_store = name == "prometheus" and cfg.get("store") == "platform"
+        if platform_store and str(cfg.get("plane") or "prod") not in ("prod", "nonprod"):
+            problems.append("tools.metrics.prometheus.plane is prod or nonprod")
+            continue
+        if platform_store and "url" in cfg:
+            problems.append("tools.metrics.prometheus: store: platform reads the platform's own store; drop url")
+            continue
+        if name in ("prometheus", "posthog") and not platform_store and \
+                not re.match(r"^https?://[^\s/]+", str(cfg.get("url") or "")):
+            problems.append(f"tools.metrics.{name}.url must be the server's address, or for prometheus "
+                            "store: platform")
             continue
         if name == "posthog" and not re.fullmatch(r"\d+", str(cfg.get("project") or "")):
             problems.append("tools.metrics.posthog.project must be the PostHog project's numeric id")

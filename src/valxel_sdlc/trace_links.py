@@ -77,7 +77,7 @@ def values(trace_id: str, product_id: str, env: str, runtime: dict | None) -> di
     glitchtip = str(errors.get("url") or "").rstrip("/") if errors.get("provider") == "glitchtip" else ""
     out = {"trace_id": trace_id, "xray_id": to_xray(trace_id), "region": str(cloud.get("region") or ""),
            "account": account, "project": account if cloud.get("provider") == "gcp" else "",
-           "mlflow": support.mlflow_url(support.clusters(product_id, rt)[plane]),
+           "mlflow": support.mlflow_url(support.clusters(product_id, rt)[plane], rt),
            "glitchtip": glitchtip, "org": str(errors.get("organization") or product_id.lower()) if glitchtip else "",
            "env": env, "product": product_id}
     return {k: v for k, v in out.items() if v}

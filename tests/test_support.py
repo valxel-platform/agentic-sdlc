@@ -380,3 +380,31 @@ def test_a_logs_window_ends_now_unless_a_past_time_is_given():
     assert support.window_end("yesterday") is None
     assert support.window_end("2026-11-30T10:00:00Z").isoformat() == "2026-11-30T10:00:00+00:00"
     assert support.window_end("2026-11-30T10:00:00").tzinfo is not None
+
+
+def test_each_built_planes_mlflow_is_a_client_without_registering_it(monkeypatch):
+    from valxel_sdlc import dataplanes
+    from valxel_sdlc.web.oidc_provider import Clients
+
+    key = pem()
+    clients = Clients(clients_from_env(json.dumps(CLIENTS)), plane_domain="planes.acme.example", signing_key=key)
+    c = clients.get("mlflow-cln-prod")
+    assert c.kind == "mlflow" and c.cluster == "cln-prod"
+    assert c.redirect_uri == "https://mlflow.cln-prod.planes.acme.example/oauth2/callback"
+    assert c.check_secret(dataplanes.mlflow_signin_secret("cln-prod", key))
+    assert not c.check_secret(dataplanes.mlflow_signin_secret("cln-nonprod", key))
+    # Registered clients still come first; anything that isn't a plane's MLflow is unknown.
+    assert clients.get(CLIENTS[0]["id"]).kind == CLIENTS[0]["kind"]
+    for unknown in ("mlflow-", "grafana-cln-prod", "mlflow-cln-staging", "mlflow-a/b-prod", "cln-prod"):
+        assert clients.get(unknown) is None
+    # Without the plane domain, no plane clients.
+    assert Clients({}, plane_domain="", signing_key=key).get("mlflow-cln-prod") is None
+
+
+def test_a_built_planes_mlflow_answers_under_the_plane_domain(monkeypatch):
+    monkeypatch.setenv("VALXEL_MLFLOW_URL", "https://mlflow.{cluster}.aws.example.com")
+    monkeypatch.setenv("VALXEL_PLANE_DOMAIN", "planes.acme.example")
+    gcp = {"cloud": {"provider": "gcp"}}
+    assert support.mlflow_url("cln-prod", gcp) == "https://mlflow.cln-prod.planes.acme.example"
+    assert support.mlflow_url("shop-prod", {"cloud": {"provider": "aws"}}) == "https://mlflow.shop-prod.aws.example.com"
+    assert support.mlflow_url("shop-prod") == "https://mlflow.shop-prod.aws.example.com"
