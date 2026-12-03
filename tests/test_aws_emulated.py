@@ -94,7 +94,7 @@ def test_the_connect_stack_deploys_and_its_roles_assume(aws):
     """deploy/customer-stack.yaml as `valxel dev aws connect` deploys it, then the tool's check.
     Moto doesn't evaluate the roles' sts:ExternalId condition, so a wrong external ID isn't refused
     here (conformance.cloud_accounts checks that in the sandbox)."""
-    from valxel_sdlc.cloud.aws.local import ACCOUNT, deploy_stack
+    from valxel_sdlc.cloud.aws.local import ACCOUNT, PRINCIPAL, deploy_stack
     from valxel_sdlc.connections import AwsConnect
 
     ws = f"ws{uuid.uuid4().hex[:6]}"
@@ -105,7 +105,8 @@ def test_the_connect_stack_deploys_and_its_roles_assume(aws):
     assert stack["StackStatus"] in ("CREATE_COMPLETE", "UPDATE_COMPLETE")
     roles = {r["RoleName"] for r in aws("iam").list_roles(PathPrefix="/valxel/")["Roles"]}
     assert {f"valxel-{ws}-deploy", f"valxel-{ws}-agents"} <= roles
-    got = AwsConnect(valxel_account=ACCOUNT, template_url="https://x").check(ws, account=ACCOUNT, external_id="ext-1")
+    got = AwsConnect(valxel_account=ACCOUNT, template_url="https://x", principal_arn=PRINCIPAL).check(
+        ws, account=ACCOUNT, external_id="ext-1")
     assert got["account_id"] == ACCOUNT and got["deploy_role"].endswith(f"valxel-{ws}-deploy")
 
 

@@ -50,6 +50,9 @@ def stand_ins(services, *, auth_mode: str, env=None) -> list[str]:
     from .cloud import strict_problems as cloud_problems
 
     out += cloud_problems(env)
+    from .api.mcp import strict_problems as token_problems
+
+    out += token_problems(env, auth_mode)
     if s.mode == "live" and executor not in ("kubernetes", "docker"):
         out.append("VALXEL_SESSION_EXECUTOR is local: agent sessions run in the tool's own container, beside its "
                    "keys and every workspace's work; use kubernetes (cluster) or docker (laptop, VM) "

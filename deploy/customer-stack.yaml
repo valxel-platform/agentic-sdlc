@@ -1,7 +1,7 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Description: >-
-  Connects your AWS account to Valxel (the sign-in design, A7). Creates roles Valxel assumes with
-  your workspace's external ID, one per job, each limited to resources tagged with your workspace:
+  Connects your AWS account to Valxel (the sign-in design, A7). Creates roles only Valxel's tool
+  role can assume, with your workspace's external ID, one per job, each limited to resources tagged with your workspace:
   a deploy role for the mode you chose (lite: your VMs; full: your EKS clusters, with Crossplane's
   role for the catalog services they use) and a read-only role for agents. Delete this stack to
   take Valxel's access away; nothing else in your account depends on it.
@@ -11,6 +11,12 @@ Parameters:
     Type: String
     Description: Valxel's AWS account, the only one these roles trust
     AllowedPattern: "^[0-9]{12}$"
+  ValxelPrincipalArn:
+    Type: String
+    Description: >-
+      The one role in Valxel's account allowed to assume these roles (the tool's own role, from
+      Valxel's connections page). Nothing else in Valxel's account can, even with your external ID.
+    AllowedPattern: "^arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+$"
   ExternalId:
     Type: String
     Description: Your workspace's external ID, from Valxel's connections page; Valxel sends it with every request
@@ -44,7 +50,8 @@ Resources:
           - Effect: Allow
             Principal: { AWS: !Sub "arn:${AWS::Partition}:iam::${ValxelAccountId}:root" }
             Action: sts:AssumeRole
-            Condition: { StringEquals: { "sts:ExternalId": !Ref ExternalId } }
+            Condition:
+              StringEquals: { "sts:ExternalId": !Ref ExternalId, "aws:PrincipalArn": !Ref ValxelPrincipalArn }
       ManagedPolicyArns:
         - !Sub "arn:${AWS::Partition}:iam::aws:policy/job-function/ViewOnlyAccess"
       Policies:
@@ -55,8 +62,13 @@ Resources:
               - Effect: Allow
                 Action: [tag:GetResources, ce:GetCostAndUsage, ce:GetCostForecast]
                 Resource: "*"
+              # Valxel's hourly check reads this stack's version from its roles' tags.
+              - Effect: Allow
+                Action: iam:ListRoleTags
+                Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/valxel/valxel-${WorkspaceId}-*"
       Tags:
         - { Key: "valxel:workspace", Value: !Ref WorkspaceId }
+        - { Key: "valxel:stack-version", Value: "2" }  # connections.py STACK_VERSION
 
   # Lite: the VMs the products run on, created and managed only with the workspace's tag, reached
   # over SSH with a key EC2 Instance Connect accepts for 60 seconds (no key is stored anywhere).
@@ -74,7 +86,8 @@ Resources:
           - Effect: Allow
             Principal: { AWS: !Sub "arn:${AWS::Partition}:iam::${ValxelAccountId}:root" }
             Action: sts:AssumeRole
-            Condition: { StringEquals: { "sts:ExternalId": !Ref ExternalId } }
+            Condition:
+              StringEquals: { "sts:ExternalId": !Ref ExternalId, "aws:PrincipalArn": !Ref ValxelPrincipalArn }
       Policies:
         - PolicyName: lite-vms
           PolicyDocument:
@@ -133,6 +146,7 @@ Resources:
                     "ec2:osuser": valxel
       Tags:
         - { Key: "valxel:workspace", Value: !Ref WorkspaceId }
+        - { Key: "valxel:stack-version", Value: "2" }  # connections.py STACK_VERSION
 
   # Full: EKS clusters with the workspace's tag, and only the roles this stack makes for them.
   DeployRoleFull:
@@ -149,7 +163,8 @@ Resources:
           - Effect: Allow
             Principal: { AWS: !Sub "arn:${AWS::Partition}:iam::${ValxelAccountId}:root" }
             Action: sts:AssumeRole
-            Condition: { StringEquals: { "sts:ExternalId": !Ref ExternalId } }
+            Condition:
+              StringEquals: { "sts:ExternalId": !Ref ExternalId, "aws:PrincipalArn": !Ref ValxelPrincipalArn }
       Policies:
         - PolicyName: full-clusters
           PolicyDocument:
@@ -189,6 +204,7 @@ Resources:
                   - !GetAtt CrossplaneRole.Arn
       Tags:
         - { Key: "valxel:workspace", Value: !Ref WorkspaceId }
+        - { Key: "valxel:stack-version", Value: "2" }  # connections.py STACK_VERSION
 
   ClusterRole:
     Type: AWS::IAM::Role

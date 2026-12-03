@@ -151,7 +151,9 @@ def test_aws_connect_conforms_too():
             raise RuntimeError("AccessDenied")
         return {"Account": arn.split(":")[4]}
 
-    aws = AwsConnect(valxel_account="9" * 12, template_url="https://x/t.yaml", assume=assume)
+    aws = AwsConnect(valxel_account="9" * 12, template_url="https://x/t.yaml",
+                     principal_arn="arn:aws:iam::999999999999:role/tool", assume=assume,
+                     stack_version=lambda *a, **kw: 2)
     assert conformance.cloud_accounts(aws, workspace=WS, account="123456789012", external_id="ext") == []
 
 
