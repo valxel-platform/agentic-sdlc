@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
-import { configure, fireEvent, screen, within } from "@testing-library/react";
+import { configure, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ApiError, type Me } from "./api";
 
@@ -168,45 +168,75 @@ describe("root redirect", () => {
 });
 
 describe("rail navigation", () => {
-  it("renders the grouped rail links", async () => {
+  it("renders five sections, with the current section's pages under it", async () => {
     await renderApp("/today");
     await screen.findByText(/Here.s what needs you/);
     const nav = screen.getAllByLabelText("Main")[0];
-    for (const group of ["Work", "Decisions", "Operate", "Workspace"]) {
-      expect(within(nav).getByText(group)).toBeInTheDocument();
+    const sections = ["Home", "Decisions", "Projects", "Operate", "Settings"];
+    for (const name of sections) {
+      expect(within(nav).getByRole("link", { name: new RegExp(`^${name}`) })).toBeInTheDocument();
     }
-    for (const link of [
-      "Today",
-      "Features",
-      "Products",
-      "Roadmap",
-      "New request",
-      "Approvals",
-      "Changes",
+    // On Home, no section is open, so the five are the only links.
+    expect(within(nav).getAllByRole("link")).toHaveLength(5);
+    expect(within(nav).getByRole("link", { name: "Home" })).toHaveClass("active");
+  });
+
+  it("opens Operate's pages in the rail and as tabs on an Operate page", async () => {
+    await renderApp("/costs");
+    await screen.findByRole("heading", { name: "Costs" });
+    const nav = screen.getAllByLabelText("Main")[0];
+    expect(within(nav).getByRole("link", { name: "Operate" })).toHaveClass("active");
+    const sub = within(nav).getByRole("group", { name: "Operate pages" });
+    const pages = [
       "Incidents",
-      "Pilot",
+      "Changes",
       "Costs",
       "Agent health",
-      "Support",
       "Inventory",
       "Lessons",
-      "Connected apps",
-      "Activity",
-      "Workspace admin",
-      "Start page",
-    ]) {
-      expect(within(nav).getByRole("link", { name: new RegExp(link) })).toBeInTheDocument();
-    }
-    expect(within(nav).getAllByRole("link")).toHaveLength(18);
+      "Pilot",
+      "Support",
+    ];
+    expect(
+      within(sub)
+        .getAllByRole("link")
+        .map((l) => l.textContent),
+    ).toEqual(pages);
+    expect(within(sub).getByRole("link", { name: "Costs" })).toHaveAttribute("aria-current", "page");
+    const tabs = screen.getByRole("navigation", { name: "Operate pages" });
+    expect(
+      within(tabs)
+        .getAllByRole("link")
+        .map((l) => l.textContent),
+    ).toEqual(pages);
+  });
+
+  it("keeps the section open on a detail page but leaves the tabs off", async () => {
+    await renderApp("/incidents/FARM-INC-1");
+    const nav = (await screen.findAllByLabelText("Main"))[0];
+    expect(within(nav).getByRole("link", { name: "Operate" })).toHaveClass("active");
+    expect(screen.queryByRole("navigation", { name: "Operate pages" })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["/decisions", "/inbox"],
+    ["/projects", "/board"],
+    ["/operate", "/incidents"],
+    ["/settings", "/workspaces"],
+  ])("sends the section address %s to its first page %s", async (from, to) => {
+    await renderApp(from);
+    await waitFor(() => expect(window.location.pathname).toBe(to));
   });
 
   it("renders the mobile tab bar with four tabs", async () => {
     await renderApp("/today");
     await screen.findByText(/Here.s what needs you/);
     const tabbar = screen.getAllByLabelText("Main")[1];
-    expect(within(tabbar).getAllByRole("link")).toHaveLength(4);
-    expect(within(tabbar).getByRole("link", { name: /Today/ })).toBeInTheDocument();
-    expect(within(tabbar).getByRole("link", { name: /More/ })).toBeInTheDocument();
+    expect(
+      within(tabbar)
+        .getAllByRole("link")
+        .map((l) => l.textContent),
+    ).toEqual(["Home", "Decisions ", "Projects", "More"]);
   });
 
   it("shows the Decisions badge when items wait, and hides it at zero", async () => {
@@ -443,18 +473,22 @@ describe("routes", () => {
     expect(await screen.findByRole("heading", { name: "More" })).toBeInTheDocument();
     const list = screen.getByLabelText("More sections");
     for (const link of [
+      "New request",
+      "Features",
       "Products",
       "Roadmap",
-      "Changes",
       "Incidents",
-      "Pilot",
+      "Changes",
       "Costs",
+      "Agent health",
       "Inventory",
       "Lessons",
+      "Pilot",
+      "Support",
+      "Workspace",
       "Connected apps",
       "Activity",
-      "Workspace admin",
-      "Start page",
+      "New workspace",
     ]) {
       expect(within(list).getByRole("link", { name: link })).toBeInTheDocument();
     }

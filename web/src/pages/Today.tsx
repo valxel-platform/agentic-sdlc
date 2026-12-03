@@ -4,7 +4,6 @@ import { api, type FeatureSummary, type Me, type PendingItem, type ToolRow } fro
 import { useLive } from "../live";
 import { ago, threadPath, waitingLabel } from "../vocab";
 import { Stepper } from "../components/Stepper";
-import banner from "../brand/valxel-banner.jpg";
 
 const greeting = () => {
   const h = new Date().getHours();
@@ -53,15 +52,16 @@ export function TodayPage({ me }: { me: Me }) {
   return (
     <>
       <div className="today-hero">
-        <img src={banner} alt="" />
-        <div className="hero-text">
-          <h1>{greeting()}. Here&rsquo;s what needs you.</h1>
-          <p>
-            {waiting.length
-              ? `${waiting.length} decision${waiting.length === 1 ? "" : "s"} waiting`
-              : "Nothing is waiting on you right now."}
-          </p>
-        </div>
+        <h1>{greeting()}. Here&rsquo;s what needs you.</h1>
+        <p>
+          {waiting.length ? (
+            <Link className="waiting" to="/inbox">
+              {`${waiting.length} decision${waiting.length === 1 ? "" : "s"} waiting`}
+            </Link>
+          ) : (
+            "Nothing is waiting on you right now."
+          )}
+        </p>
       </div>
       {err && (
         <p className="error-note" role="alert">

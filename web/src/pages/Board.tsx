@@ -22,16 +22,18 @@ function Status({ f }: { f: FeatureSummary }) {
 const CLASS_NAME: Record<string, string> = { phi: "Health data (PHI)", payments: "Payments data" };
 
 /** Kanban columns, derived from each feature's current stage (see Stepper).
- * A card only moves right when its checkpoint is approved. */
+ * A card only moves right when its checkpoint is approved, and it reaches Live only once it is
+ * released: a feature waiting for its release approval is in Ship. */
 const COLUMNS: { label: string; stages: number[] }[] = [
   { label: "Plan & Design", stages: [0, 1, 2] },
   { label: "Build", stages: [3] },
   { label: "Check", stages: [4] },
-  { label: "Live", stages: [5, 6] },
+  { label: "Ship", stages: [5] },
+  { label: "Live", stages: [6] },
 ];
 
-function columnOf(f: FeatureSummary): number {
-  if (f.status === "done") return 3;
+export function columnOf(f: FeatureSummary): number {
+  if (f.status === "done") return COLUMNS.length - 1;
   const stage = currentStage(f.rail);
   return COLUMNS.findIndex((c) => c.stages.includes(stage));
 }
@@ -173,15 +175,7 @@ export function Board({ me }: { me: Me }) {
                   <div style={{ marginTop: 8 }}>
                     <Stepper stations={f.rail} mini />
                   </div>
-                  <div
-                    style={{
-                      marginTop: 10,
-                      display: "flex",
-                      justifyContent: "space-between",
-                      alignItems: "center",
-                      gap: 8,
-                    }}
-                  >
+                  <div className="card-foot">
                     <Status f={f} />
                     <span className="small faint">
                       {f.risk_tier ? `${RISK[f.risk_tier]}. ` : ""}
