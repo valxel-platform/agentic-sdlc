@@ -46,7 +46,7 @@ export const ME: Me = {
   products: { [WS]: [] },
 };
 
-/** The seven-stage rail every feature summary carries (Idea → Live). */
+/** The rail every feature summary carries, discovery to live (five stages on screen). */
 export function rail(state: { g2?: string; design?: string } = {}): FeatureSummary["rail"] {
   const g2 = state.g2 ?? "waiting";
   const design = state.design ?? "todo";

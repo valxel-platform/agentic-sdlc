@@ -2958,6 +2958,13 @@ table.quality tfoot td {
   flex-direction: column;
   gap: 4px;
 }
+.path-steps .path-stage {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
 .path-steps li.done {
   background: var(--panel);
   color: var(--ink-3);
@@ -3465,10 +3472,10 @@ table.quality tfoot td {
   font-size: var(--fs-0);
 }
 
-/* Seven-stage stepper, derived from the backend Station[] (see Stepper.tsx). */
+/* Five-stage stepper, derived from the backend Station[] (see Stepper.tsx). */
 .stepper {
   display: grid;
-  grid-template-columns: repeat(7, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   gap: 0;
   list-style: none;
   margin: 0;
@@ -3543,7 +3550,7 @@ table.quality tfoot td {
   border-color: var(--stop);
 }
 .stepper {
-  grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
 }
 .stepper.mini li {
   padding: 18px 0 0;
@@ -3985,4 +3992,68 @@ table.quality tfoot td {
   margin: 0;
   padding: 0;
   font-size: 0.875rem;
+}
+
+/* Decision panel: what needs a look comes first, the clean evidence folds away, and Stop sits
+   behind "More actions" at the end of the row. */
+.decision .attention {
+  margin-top: 16px;
+  padding: 4px 16px 12px;
+  border: 1px solid var(--wait-line, var(--line));
+  border-radius: var(--r-m, 10px);
+  background: var(--wait-bg);
+}
+.decision .attention .decision-sec {
+  border-top: 0;
+  color: var(--wait-ink);
+}
+.decision .attention h4,
+.decision .evidence-fold h4 {
+  margin: 10px 0 4px;
+  font-size: var(--fs-1, 14px);
+}
+.decision .evidence-fold {
+  margin-top: 4px;
+}
+.decision .evidence-fold > summary {
+  cursor: pointer;
+  list-style-position: outside;
+}
+.decision .evidence-fold > summary .decision-sec {
+  display: inline-block;
+  margin: 20px 0 8px;
+}
+.decision .next-step,
+.intent .next-step {
+  margin: 0 0 8px;
+}
+.more-actions {
+  margin-left: auto;
+  position: relative;
+}
+.more-actions > summary {
+  cursor: pointer;
+  list-style: none;
+  padding: 8px 10px;
+  border-radius: var(--r-s);
+  color: var(--ink-2);
+  font-size: var(--fs-0);
+}
+.more-actions > summary::-webkit-details-marker {
+  display: none;
+}
+.more-actions > summary:hover {
+  color: var(--ink);
+  background: var(--line-soft);
+}
+.more-actions[open] > .more-actions-body {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 4px);
+  padding: 8px;
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: var(--r-s);
+  box-shadow: 0 6px 20px rgba(11, 26, 46, 0.14);
+  z-index: 3;
 }

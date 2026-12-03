@@ -122,8 +122,12 @@ describe("kanban columns", () => {
     }),
     feature({
       feature_id: "CLN-3",
-      title: "Check feature",
-      rail: [{ key: "g5", kind: "gate", state: "waiting" }],
+      title: "Design feature",
+      rail: [
+        { key: "discovery", kind: "phase", state: "done" },
+        { key: "spec", kind: "phase", state: "done" },
+        { key: "g4", kind: "gate", state: "waiting" },
+      ],
     }),
     feature({
       feature_id: "CLN-4",
@@ -144,13 +148,15 @@ describe("kanban columns", () => {
     apiMock.features.mockResolvedValue(rows);
     renderBoard();
     await screen.findByText("Plan feature");
-    expect(within(column("Plan & Design")).getByText("Plan feature")).toBeInTheDocument();
+    // One column per stage, named as every stepper names them.
+    expect(within(column("Shape")).getByText("Plan feature")).toBeInTheDocument();
+    expect(within(column("Design")).getByText("Design feature")).toBeInTheDocument();
     expect(within(column("Build")).getByText("Build feature")).toBeInTheDocument();
-    expect(within(column("Check")).getByText("Check feature")).toBeInTheDocument();
     expect(within(column("Live")).getByText("Live feature")).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Plan & Design · 1" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Shape · 1" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Design · 1" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Build · 1" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Check · 1" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Ship · 0" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Live · 1" })).toBeInTheDocument();
   });
 

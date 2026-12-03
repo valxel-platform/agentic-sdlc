@@ -12,14 +12,12 @@ function station(key: string, state: Station["state"], kind: Station["kind"] = "
 
 describe("stageStates", () => {
   it("reports every stage todo for an empty rail", () => {
-    expect(stageStates([])).toEqual(["todo", "todo", "todo", "todo", "todo", "todo", "todo"]);
+    expect(stageStates([])).toEqual(["todo", "todo", "todo", "todo", "todo"]);
   });
 
-  it("derives Idea done and Plan current from the rail", () => {
+  it("derives Shape current while its spec is being written", () => {
     expect(stageStates([station("discovery", "done"), station("spec", "current")])).toEqual([
-      "done",
       "current",
-      "todo",
       "todo",
       "todo",
       "todo",
@@ -28,33 +26,28 @@ describe("stageStates", () => {
   });
 
   it("reports a stage stopped when any of its stations stopped", () => {
-    expect(stageStates([station("build", "stopped"), station("architecture", "done", "gate")])).toEqual([
-      "todo",
+    expect(stageStates([station("build", "stopped"), station("plan", "done")])).toEqual([
       "todo",
       "todo",
       "stopped",
-      "todo",
       "todo",
       "todo",
     ]);
   });
 
   it("treats done-or-skipped stations as a done stage (express profile)", () => {
-    expect(stageStates([station("discovery", "skipped"), station("g1", "skipped", "gate")])).toEqual([
-      "done",
-      "todo",
-      "todo",
-      "todo",
-      "todo",
-      "todo",
-      "todo",
-    ]);
+    expect(
+      stageStates([
+        station("discovery", "skipped"),
+        station("g1", "skipped", "gate"),
+        station("spec", "done"),
+        station("g2", "done", "gate"),
+      ]),
+    ).toEqual(["done", "todo", "todo", "todo", "todo"]);
   });
 
   it("reports waiting when a gate is waiting", () => {
     expect(stageStates([station("g5", "waiting", "gate")])).toEqual([
-      "todo",
-      "todo",
       "todo",
       "todo",
       "waiting",
@@ -70,11 +63,11 @@ describe("currentStage", () => {
   });
 
   it("is the index of the current stage", () => {
-    expect(currentStage([station("discovery", "done"), station("spec", "current")])).toBe(1);
+    expect(currentStage([station("discovery", "done"), station("design", "current")])).toBe(1);
   });
 
   it("is the index of the waiting stage", () => {
-    expect(currentStage([station("g5", "waiting", "gate")])).toBe(4);
+    expect(currentStage([station("g5", "waiting", "gate")])).toBe(2);
   });
 
   it("is Live once every stage is done", () => {
@@ -88,7 +81,7 @@ describe("currentStage", () => {
         station("release", "done"),
         station("operate", "done"),
       ]),
-    ).toBe(6);
+    ).toBe(4);
   });
 });
 

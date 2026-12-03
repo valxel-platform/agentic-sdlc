@@ -58,7 +58,9 @@ describe("PathPanel", () => {
     expect(screen.getByText("Idea approval")).toBeInTheDocument();
     expect(screen.getByText("Needs you now")).toBeInTheDocument();
     expect(screen.getByText("Waiting")).toBeInTheDocument();
-    expect(screen.getByText("Build")).toBeInTheDocument();
+    // "Build" is both the step and, above it, its stage's name.
+    expect(screen.getAllByText("Build")).toHaveLength(2);
+    expect(screen.getByText("Shape")).toHaveClass("path-stage");
     expect(screen.getByText(/people usually take about 30 min/)).toBeInTheDocument();
     expect(screen.getByText(/usually about 8 h/)).toBeInTheDocument();
     // Skipped stations are filtered out.

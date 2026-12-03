@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, type FeatureSummary, type Me } from "../api";
 import { useLive } from "../live";
-import { Stepper, currentStage } from "../components/Stepper";
+import { STAGE_LABELS, Stepper, currentStage } from "../components/Stepper";
 import { RISK, ago, money, waitingLabel } from "../vocab";
 
 function Status({ f }: { f: FeatureSummary }) {
@@ -21,16 +21,13 @@ function Status({ f }: { f: FeatureSummary }) {
 
 const CLASS_NAME: Record<string, string> = { phi: "Health data (PHI)", payments: "Payments data" };
 
-/** Kanban columns, derived from each feature's current stage (see Stepper).
- * A card only moves right when its checkpoint is approved, and it reaches Live only once it is
- * released: a feature waiting for its release approval is in Ship. */
-const COLUMNS: { label: string; stages: number[] }[] = [
-  { label: "Plan & Design", stages: [0, 1, 2] },
-  { label: "Build", stages: [3] },
-  { label: "Check", stages: [4] },
-  { label: "Ship", stages: [5] },
-  { label: "Live", stages: [6] },
-];
+/** Kanban columns: one per stage (see Stepper), so the board and every stepper use the same five
+ * names. A card only moves right when its checkpoint is approved, and it reaches Live only once
+ * it is released: a feature waiting for its release approval is in Ship. */
+const COLUMNS: { label: string; stages: number[] }[] = STAGE_LABELS.map((label, i) => ({
+  label,
+  stages: [i],
+}));
 
 export function columnOf(f: FeatureSummary): number {
   if (f.status === "done") return COLUMNS.length - 1;
