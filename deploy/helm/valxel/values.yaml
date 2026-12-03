@@ -95,7 +95,7 @@ tool:
   openchoreo:
     tokenUrl: ""                    # their Thunder/IdP token endpoint
     consoleUrl: ""
-  otelEndpoint: ""                  # traces of agent sessions (optional)
+  otelEndpoint: ""                  # traces of agent sessions (optional; agentTelemetry below sets it)
   traceEnvironment: production      # "test" for a staging or trial install: its traces go to the test project (ADR 0011)
   # The independent review of every pull request in product repos, started by the GitHub App's
   # webhook (an agent with none of the author's context, through the gateway). Off until switched on.
@@ -244,6 +244,22 @@ auditSink:
   # WRITER_PASSWORD (audit_writer, which may only add rows).
   existingSecret: valxel-audit-database
   serviceAccountAnnotations: {}     # the role that writes the archive bucket
+  resources: {requests: {cpu: 100m, memory: 256Mi}, limits: {memory: 512Mi}}
+
+# --- Optional, on Google Cloud and Azure: a collector for the tool's and its agent sessions' traces
+# and events, structure only, to the cloud's own stores (Cloud Trace and Cloud Logging; Application
+# Insights). On AWS the platform's agent-observability collector does this. Its settings are the plane
+# stack's helm_values.agentTelemetry (platform-foundation tofu/modules/gcp, azure); when on, the tool
+# sends there (VALXEL_OTEL_ENDPOINT) unless tool.otelEndpoint says otherwise.
+agentTelemetry:
+  enabled: false
+  image:
+    repository: otel/opentelemetry-collector-contrib
+    digest: ""                      # required when enabled
+  project: ""                       # Google Cloud: the plane's project
+  connectionString: ""              # Azure: the agents Application Insights' (not a secret: it only lets a sender write)
+  serviceAccountAnnotations: {}     # Google Cloud: helm_values.serviceAccountAnnotations.collector
+  replicas: 2
   resources: {requests: {cpu: 100m, memory: 256Mi}, limits: {memory: 512Mi}}
 
 # --- Optional: make the Secrets above from the customer's secret store with External Secrets.

@@ -153,8 +153,8 @@ customer's own project or subscription (docs/product-teams.md, "Its cloud accoun
 `planes.enabled=true` and give it platform-foundation's `plane-builder` image and platform-resources'
 `db-logins` image (both by digest), the domain planes answer under, OpenChoreo's control plane
 domain, a Let's Encrypt contact and the tool's egress addresses (the only addresses besides the
-customer's that may reach a plane's API). The chart then lets the tool's service account make Jobs
-and ConfigMaps in its namespace and read their pods' logs, and nothing else; each Job runs as that
+customer's that may reach a plane's API). The chart then lets the tool's service account make Jobs,
+their ConfigMaps and Secrets in its namespace and read their pods' logs, and nothing else; each Job runs as that
 service account, whose cloud identity the customers' connect templates trust. Set
 `VALXEL_INFRA_REPO` so the tool can propose each plane's registration with the control plane.
 
@@ -165,6 +165,27 @@ default `observer`); each build hands it to the plane's own secret store as an e
 never through a file. The tool refuses to build a plane without it. Triage then reads each
 environment from its own plane's observer, found from OpenChoreo's records; `VALXEL_OPENCHOREO_OBSERVER_MCP_URL`
 stays the observer for environments whose data plane names none.
+
+Each plane also runs MLflow for its products' agent traces, behind a sign-in through the tool
+(`mlflow-<plane>`). With the tool's OpenID Connect provider set up (`VALXEL_OIDC_ISSUER` and
+`VALXEL_OIDC_SIGNING_KEY`, docs/operators.md), each build derives that client's secret and hands it
+to the plane through a Secret, `plane-signin-<plane>`, in the tool's namespace; nothing to register.
+
+The incident triage and goals with `prometheus: { store: platform }` read a product's request
+metrics from its plane's store as the account's `valxel-agents` identity. On Azure that identity
+needs Monitoring Data Reader, which the connect template grants from this release: run it again in
+subscriptions connected before.
+
+### Agent traces on Google Cloud and Azure (optional)
+
+On AWS the platform's collector takes the tool's and its sessions' traces. On the other clouds the
+chart can run one: `agentTelemetry.enabled=true`, the OpenTelemetry Collector contrib image by
+digest, and what the tools plane stack's `helm_values.agentTelemetry` says (platform-foundation
+`tofu/modules/gcp`, `azure`): on Google Cloud `agentTelemetry.project` and, for its service
+account, `helm_values.serviceAccountAnnotations.collector`; on Azure the agents Application
+Insights' `agentTelemetry.connectionString`. The tool then sends there unless `tool.otelEndpoint`
+says otherwise. Only structure reaches the cloud's store: prompts, completions and tool input and
+output are removed for every data class.
 
 ## 2. Install
 

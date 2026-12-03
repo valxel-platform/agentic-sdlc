@@ -22,7 +22,7 @@ Outputs:
   "<PRODUCT>/<Viewer|Editor>" to the product's own organization); the products, for the sync job;
   and on AWS, where products can share a cluster's account, one metrics reader per account that
   answers a product's queries only with that product's series (prom-label-proxy pinning `project`).
-- gitops/apps/product-telemetry/aws/data-classes.yaml: each product's reviewed data class, set on
+- gitops/apps/product-telemetry/mlflow/data-classes.yaml: each product's reviewed data class, set on
   its agent traces by the project the platform labelled them with, so its cluster's MLflow keeps
   prompts only for general products. (MLflow itself is one per cluster: gitops/apps/mlflow.)
 
@@ -40,7 +40,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 APP = ROOT / "gitops" / "apps" / "grafana"
 OUT = APP / "products.yaml"
-CLASSES = ROOT / "gitops" / "apps" / "product-telemetry" / "aws" / "data-classes.yaml"
+CLASSES = ROOT / "gitops" / "apps" / "product-telemetry" / "mlflow" / "data-classes.yaml"
 PLANES = ("nonprod", "prod")
 GRAFANA_ROLES = ("Viewer", "Editor")
 ID = re.compile(r"^[A-Z][A-Z0-9]{1,11}$")
