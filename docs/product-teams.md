@@ -22,6 +22,7 @@ Back to the [README](../README.md).
 - [One incident per failure](#one-incident-per-failure)
 - [Error tracking: Sentry or self-hosted GlitchTip](#error-tracking-sentry-or-self-hosted-glitchtip)
 - [Component alert rules: logs and exceptions](#component-alert-rules-logs-and-exceptions)
+- [Targets, alerts and dashboards: decided at G4](#targets-alerts-and-dashboards-decided-at-g4)
 - [AWS services: alarms](#aws-services-alarms)
 - [Gradual releases](#gradual-releases)
 - [Change management: every production change, and looking back](#change-management-every-production-change-and-looking-back)
@@ -1514,6 +1515,56 @@ environment:
 | --- | --- |
 | Production | the alert opens or joins an incident for the component |
 | Any other | kept on the alarm board for an hour (OpenChoreo never says an alert cleared); G6 shows it if it is on a component the feature changes |
+
+## Targets, alerts and dashboards: decided at G4
+
+Every component a design touches that runs code gets an observability plan at G4
+([ADR 0013](adr/0013-observability-plan-at-g4.md)): an availability target, a latency budget, the
+alerts those mean, and a dashboard template. Libraries, mobile apps and the acceptance suite don't.
+The tool proposes one of three for each component, and says why:
+
+| Proposal | When |
+| --- | --- |
+| **Keep** | The component is already in the product's `runtime/observability.yaml`: its template and targets carry over |
+| **Reuse** | A template in the platform's catalog (`platform/observability.yaml` in sdlc-governance) fits its repo role |
+| **New template** | None fits: a draft from the HTTP service template, used for that component until the platform adds it to the catalog |
+
+Targets start from the product's availability tier (tier 1: 99.95%, tier 2: 99.9%, tier 3: 99.5%)
+and the component's kind (500 ms for an API, 5 s for a worker's attempt, 60 s for an agent's run).
+The architect can pick another template that fits the role, and change the targets (availability
+90% to 99.99%, latency 10 ms to 10 minutes); the API refuses anything else. The page shows the
+alerts a target means as it is edited.
+
+Alerts are on how fast the month's error budget is spent, each over a long and a short window so
+they stop soon after the problem does:
+
+| Alert | Fires when | Severity |
+| --- | --- | --- |
+| Fast burn | errors at 14.4 times the budget's rate over 1 h and 5 min | critical: the tool acts, and pages on-call if it can't |
+| Medium burn | 6 times over 6 h and 30 min | high: an incident |
+| Slow burn | 1 time over 3 days and 6 h | warning: a ticket |
+| At capacity | replicas at the approved maximum for 15 min | warning |
+
+At 99.9%, fast burn means more than 1.44% of requests failing. A scheduled job has no request
+ratio: the platform's job rules above watch it.
+
+Approving G4 opens one pull request to the product's governance repo, labelled `observability`:
+`runtime/observability.yaml` (each component's template, version and targets),
+`runtime/observability/dashboard.json` (a Grafana dashboard, a row per component) and
+`runtime/observability/alerts.yaml` (Prometheus rules labelled `valxel_product` and `component`,
+for Alertmanager to send to `/api/signals/alertmanager`). The product owners and architects review
+it like capacity; the platform's sync loads the dashboard and rules once it merges. If the pull
+request can't be opened, the feature goes on and an event says why. A feature stopped after G4
+leaves its pull request open: close it.
+
+The queries follow OpenTelemetry's semantic conventions as Prometheus names them
+(`http_server_request_duration_seconds`, `messaging_process_duration_seconds`, with `job` the
+component). A platform whose metrics are named otherwise sets `queries` on its templates.
+
+At G6, the evidence lists each changed component's plan, and whether the OpenChoreo observer saw
+HTTP traffic for it in staging over the last day. A component with none goes under "Worth a look":
+nothing exercised it, or its metrics aren't named as its template expects, so its dashboard would be
+empty. It doesn't hold the release.
 
 ## AWS services: alarms
 

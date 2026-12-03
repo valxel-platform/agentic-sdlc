@@ -27,6 +27,22 @@ from ..models import FeatureIn, ProblemIn, BatchIn, DecisionIn, ReadTimeIn
 log = logging.getLogger(__name__)
 
 
+def _check_observability(item: dict, body: DecisionIn) -> None:
+    """G4's observability choices (ADR 0013): only where the gate proposes a plan, and checked
+    against that proposal, so a bad choice is a 422 here rather than a surprise in the pipeline."""
+    if body.observability is None:
+        return
+    from ...ops import observability as obs
+
+    recs = item.get("observability") or []
+    if item.get("gate") != "g4" or not recs:
+        raise HTTPException(422, "Only G4 takes observability choices, where it proposes a plan")
+    try:
+        obs.choose(recs, [c.model_dump(exclude_none=True) for c in body.observability])
+    except obs.ObservabilityError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
 def build(ctx: SimpleNamespace) -> APIRouter:
     api = APIRouter()
     eng = ctx.eng
@@ -326,6 +342,7 @@ def build(ctx: SimpleNamespace) -> APIRouter:
                 raise HTTPException(403, f"Only {', '.join(who) or 'the traceability approvers'} can release "
                                     "with traceability gaps")
             confirm_decider(user, who)
+        _check_observability(item, body)
         decision = body.model_dump(exclude_none=True) | {"approver": user.login,
                                                           "viewed_s": read_s(interrupt_id, user.login)}
         if item.get("type") == "gate" and decision.get("decision") == "approve":

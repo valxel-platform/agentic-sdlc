@@ -1,0 +1,298 @@
+"""Observability plans at G4 (ADR 0013): templates, targets, burn-rate alerts, dashboards."""
+
+import json
+import shutil
+from pathlib import Path
+
+import pytest
+import yaml
+from fastapi.testclient import TestClient
+from langgraph.checkpoint.memory import InMemorySaver
+
+from valxel_sdlc.api.app import create_app
+from valxel_sdlc.config import load_settings
+from valxel_sdlc.engine import FeatureEngine
+from valxel_sdlc.ops import observability as obs
+from valxel_sdlc.services import build_services
+from valxel_sdlc.web.auth import AuthConfig
+
+CAT = obs.load_catalog("")
+CAPACITY = {"tier": 2, "components": {"acme-farm/farm-field-api": {"production": {"growth": {"max": 6}}}}}
+COMPONENTS = [
+    {"name": "acme-farm/farm-field-api", "role": "provider"},
+    {"name": "acme-farm/farm-sync-worker", "role": "event-worker"},
+    {"name": "acme-farm/farm-sandbox", "role": "code-sandbox"},
+    {"name": "acme-farm/farm-mobile", "role": "mobile"},
+    {"name": "acme-farm/farm-common", "role": "library"},
+]
+
+
+def recs(product=None, components=COMPONENTS, capacity=CAPACITY, data_class="general"):
+    return obs.recommend(CAT, product or {"components": {}}, components, capacity=capacity, data_class=data_class)
+
+
+def by_repo(rs):
+    return {r["repo"]: r for r in rs}
+
+
+def test_only_components_that_run_code_get_a_plan():
+    rs = by_repo(recs())
+    assert set(rs) == {"acme-farm/farm-field-api", "acme-farm/farm-sync-worker", "acme-farm/farm-sandbox"}
+
+
+def test_a_fitting_template_is_reused_with_the_tiers_availability_and_the_kinds_latency():
+    api = by_repo(recs())["acme-farm/farm-field-api"]
+    assert (api["choice"], api["template"], api["version"]) == ("reuse", "http-service", 1)
+    assert api["availability_pct"] == 99.9 and api["latency_ms"] == 500
+    worker = by_repo(recs())["acme-farm/farm-sync-worker"]
+    assert worker["template"] == "event-worker" and worker["latency_ms"] == 5000
+
+
+def test_a_role_no_template_fits_gets_a_new_draft():
+    sandbox = by_repo(recs())["acme-farm/farm-sandbox"]
+    assert sandbox["choice"] == "new" and sandbox["template"] == "code-sandbox-draft"
+    assert sandbox["draft_template"]["draft"] is True and sandbox["options"] == []
+    assert "No template in the catalog fits" in sandbox["why"]
+
+
+def test_an_approved_component_keeps_its_plan():
+    product = {"components": {"acme-farm/farm-field-api": {"template": "http-service", "version": 1,
+                                                           "availability_pct": 99.95, "latency_ms": 300}}}
+    api = by_repo(recs(product))["acme-farm/farm-field-api"]
+    assert api["choice"] == "keep" and api["availability_pct"] == 99.95 and api["latency_ms"] == 300
+
+
+def test_without_a_capacity_plan_phi_starts_at_tier_two():
+    api = by_repo(recs(capacity=None, data_class="phi"))["acme-farm/farm-field-api"]
+    assert api["availability_pct"] == 99.9
+    assert by_repo(recs(capacity=None))["acme-farm/farm-field-api"]["availability_pct"] == 99.5
+
+
+def test_burn_rate_alerts_scale_with_the_target_and_capacity_comes_from_the_plan():
+    api = by_repo(recs())["acme-farm/farm-field-api"]
+    names = [a["name"] for a in api["alerts"]]
+    assert names == ["fast-burn", "medium-burn", "slow-burn", "at-capacity"]
+    fast = api["alerts"][0]
+    # 99.9% leaves 0.1% of requests to fail; 14.4 times that is 1.44%.
+    assert fast["error_share_over"] == pytest.approx(0.0144) and fast["severity"] == "critical"
+    assert api["alerts"][-1]["replicas_at"] == 6
+    # A scheduled job has no request ratio: no burn-rate alerts.
+    assert obs.alerts(99.5, "", 0) == []
+
+
+def test_the_architect_can_change_targets_and_pick_another_fitting_template():
+    rs = recs()
+    plan = obs.choose(rs, [{"repo": "acme-farm/farm-field-api", "availability_pct": 99.95, "latency_ms": 300}],
+                      approver="sunil")
+    api = plan["components"]["acme-farm/farm-field-api"]
+    assert api == {"role": "provider", "template": "http-service", "version": 1, "availability_pct": 99.95,
+                   "latency_ms": 300, "choice": "changed", "approved_by": "sunil"}
+    # Components left alone are approved as proposed.
+    assert plan["components"]["acme-farm/farm-sync-worker"]["choice"] == "reuse"
+    assert plan["components"]["acme-farm/farm-sandbox"]["draft_template"]["draft"] is True
+
+
+@pytest.mark.parametrize("choice, says", [
+    ({"repo": "acme-farm/other"}, "isn't in this design"),
+    ({"repo": "acme-farm/farm-field-api", "template": "scheduled-job"}, "doesn't fit a provider"),
+    ({"repo": "acme-farm/farm-field-api", "availability_pct": 100}, "availability must be between"),
+    ({"repo": "acme-farm/farm-field-api", "availability_pct": 50}, "availability must be between"),
+    ({"repo": "acme-farm/farm-field-api", "latency_ms": 1}, "latency budget must be between"),
+])
+def test_choices_are_checked(choice, says):
+    with pytest.raises(obs.ObservabilityError, match=says):
+        obs.choose(recs(), [choice])
+
+
+def test_a_component_chosen_twice_is_refused():
+    with pytest.raises(obs.ObservabilityError, match="chosen twice"):
+        obs.choose(recs(), [{"repo": "acme-farm/farm-field-api"}, {"repo": "acme-farm/farm-field-api"}])
+
+
+def test_the_files_hold_the_plan_the_dashboard_and_the_rules():
+    plan = obs.choose(recs(), [])
+    out = obs.files("FARM", {"components": {"acme-farm/old-api": {"template": "http-service", "version": 1,
+                                                                    "availability_pct": 99.5, "latency_ms": 500}}},
+                    plan, CAT, CAPACITY)
+    assert list(out) == list(obs.FILES)
+    stored = obs.load_product(out["runtime/observability.yaml"])["components"]
+    # The feature's components are added; earlier ones stay.
+    assert set(stored) == {"acme-farm/old-api", "acme-farm/farm-field-api", "acme-farm/farm-sync-worker",
+                           "acme-farm/farm-sandbox"}
+    assert "choice" not in stored["acme-farm/farm-field-api"]
+
+    dash = json.loads(out["runtime/observability/dashboard.json"])
+    rows = [p["title"] for p in dash["panels"] if p["type"] == "row"]
+    assert "farm-field-api (http-service v1)" in rows
+    exprs = [t["expr"] for p in dash["panels"] for t in p.get("targets", [])]
+    assert any('le="0.5"' in e and 'job="farm-field-api"' in e for e in exprs)
+
+    rules = yaml.safe_load(out["runtime/observability/alerts.yaml"])["groups"][0]["rules"]
+    fast = next(r for r in rules if r["alert"] == "farm-field-api-fast-burn")
+    assert fast["labels"] == {"valxel_product": "FARM", "component": "farm-field-api", "severity": "critical"}
+    assert "[1h]" in fast["expr"] and "[5m]" in fast["expr"] and "> 0.0144" in fast["expr"]
+    assert any(r["alert"] == "farm-field-api-at-capacity" for r in rules)
+
+
+@pytest.mark.parametrize("text, says", [
+    ("templates: {}", "needs templates"),
+    ("templates: {Bad: {version: 1, roles: [provider]}}", "lower case"),
+    ("templates: {api: {version: 0, roles: [provider]}}", "version"),
+    ("templates: {api: {version: 1}}", "roles"),
+    ("templates: {api: {version: 1, roles: [provider], sli: grpc}}", "sli must be"),
+    ("templates: {api: {version: 1, roles: [provider], panels: [nope]}}", "unknown panels"),
+])
+def test_the_platforms_catalog_is_checked(text, says):
+    with pytest.raises(obs.ObservabilityError, match=says):
+        obs.load_catalog(text)
+
+
+def test_a_platform_catalog_replaces_the_defaults():
+    cat = obs.load_catalog("version: 2\ntemplates:\n  grpc-api: {version: 3, roles: [provider], sli: http,"
+                           " latency_ms: 200, panels: [requests]}\n")
+    r = obs.recommend(cat, {"components": {}}, [{"name": "o/api", "role": "provider"}], capacity=CAPACITY)[0]
+    assert (r["template"], r["version"], r["latency_ms"]) == ("grpc-api", 3, 200)
+
+
+# -- through the pipeline: G4 proposes, the architect chooses, a pull request records it, G6 shows it
+
+
+EXAMPLES = Path(__file__).resolve().parents[1] / "examples" / "governance"
+
+
+@pytest.fixture
+def engine(tmp_path):
+    root = tmp_path / "governance"
+    shutil.copytree(EXAMPLES, root)
+    s = load_settings(mode="stub", database_url="", artifact_dir=tmp_path / "artifacts",
+                      governance_source="local", governance_root=root)
+    return FeatureEngine(build_services(s), InMemorySaver())
+
+
+def _drive(engine, decisions=None):
+    seen = {}
+    real = engine.decide
+
+    def capture(fid, iid, decision):
+        for p in engine.pending(fid):
+            if p.get("interrupt_id") == iid and p.get("gate") in ("g4", "g6"):
+                seen[p["gate"]] = p
+        return real(fid, iid, decision)
+
+    engine.decide = capture
+    fid = engine.start(product_id="FARM", title="Field log", description="Keep each field's latest state")["feature_id"]
+    v = engine.auto_drive(fid, decisions=decisions)
+    return fid, v, seen
+
+
+def test_g4_proposes_a_plan_and_approving_records_it_in_a_pull_request(engine):
+    fid, v, seen = _drive(engine)
+    assert v["status"] == "done"
+    recs_ = seen["g4"]["observability"]
+    assert recs_ and all(r["choice"] in ("keep", "reuse", "new") for r in recs_)
+    api = next(r for r in recs_ if r["role"] == "provider")
+    assert api["template"] == "http-service" and api["alerts"][0]["name"] == "fast-burn"
+
+    state = engine._state(fid)
+    plan = state["observability_plan"]["components"]
+    assert set(plan) == {r["repo"] for r in recs_}
+    pr = state["observability_pr"]
+    gh = engine.services.github
+    opened = next(p for p in gh.prs.values() if p["url"] == pr)
+    assert opened["title"] == f"{fid}: observability" and set(opened["files"]) == set(obs.FILES)
+    stored = next(c for (repo, branch, path), c in gh.files.items() if path == "runtime/observability.yaml")
+    assert api["repo"] in obs.load_product(stored)["components"]
+
+    # G6 shows the plan beside the evidence.
+    ev = seen["g6"]["observability_evidence"]
+    assert ev["pr"] == pr and {c["repo"] for c in ev["components"]} == set(plan)
+
+
+def test_the_architects_change_is_what_gets_approved(engine):
+    real = engine.decide
+    chosen = {}
+
+    def architect(fid, iid, decision):
+        for p in engine.pending(fid):
+            if p.get("interrupt_id") == iid and p.get("gate") == "g4":
+                api = next(r for r in p["observability"] if r["role"] == "provider")
+                chosen["repo"] = api["repo"]
+                decision = {**decision, "observability": [{"repo": api["repo"], "availability_pct": 99.95,
+                                                           "latency_ms": 250}]}
+        return real(fid, iid, decision)
+
+    engine.decide = architect
+    fid = engine.start(product_id="FARM", title="Field log", description="Keep each field's latest state")["feature_id"]
+    assert engine.auto_drive(fid)["status"] == "done"
+    state = engine._state(fid)
+    p = state["observability_plan"]["components"][chosen["repo"]]
+    assert (p["availability_pct"], p["latency_ms"], p["choice"]) == (99.95, 250, "changed")
+    said = next(e for e in state["events"] if e.get("node") == "g4" and e.get("kind") == "observability_plan")
+    assert "(changed), 99.95%, 250 ms" in said["detail"]
+
+
+# -- the decision API checks the architect's choice before the pipeline sees it
+
+
+FARM_TEAMS = ["acme-farm/product-owners", "acme-farm/design", "acme-farm/architects", "acme-farm/tech-leads",
+              "acme-farm/release-managers"]
+
+
+def _at_g4(engine):
+    fid = engine.start(product_id="FARM", title="Field log", description="Keep each field's latest state")["feature_id"]
+    for _ in range(20):
+        pending = [p for p in engine.pending(fid) if p["type"] != "external"]
+        g4 = next((p for p in pending if p.get("gate") == "g4"), None)
+        if g4:
+            return fid, g4
+        p = pending[0]
+        engine.decide(fid, p["interrupt_id"], {"decision": "approve" if p["type"] == "gate" else "resolved",
+                                              "approver": "someone"})
+    raise AssertionError("never reached G4")
+
+
+def test_the_api_takes_only_valid_choices_and_only_at_g4(engine):
+    fid, g4 = _at_g4(engine)
+    api_repo = next(r["repo"] for r in g4["observability"] if r["role"] == "provider")
+    app = create_app(engine, auth=AuthConfig(mode="dev", secret="x" * 40), web_dist=None)
+    with TestClient(app) as client:
+        assert client.post("/api/auth/dev-login", json={"login": "ana", "teams": FARM_TEAMS,
+                                                        "orgs": ["acme-farm"]}).status_code == 200
+        url = f"/api/features/{fid}/decisions/{g4['interrupt_id']}"
+        bad = client.post(url, json={"decision": "approve",
+                                     "observability": [{"repo": api_repo, "template": "scheduled-job"}]})
+        assert bad.status_code == 422 and "doesn't fit a provider" in bad.json()["detail"]
+        unknown = client.post(url, json={"decision": "approve", "observability": [{"repo": "acme-farm/nope"}]})
+        assert unknown.status_code == 422
+        out_of_range = client.post(url, json={"decision": "approve",
+                                              "observability": [{"repo": api_repo, "availability_pct": 100}]})
+        assert out_of_range.status_code == 422  # the model's own bounds
+        ok = client.post(url, json={"decision": "approve",
+                                    "observability": [{"repo": api_repo, "latency_ms": 300}]})
+        assert ok.status_code == 202, ok.text
+
+
+def test_other_gates_refuse_observability_choices(engine):
+    fid = engine.start(product_id="FARM", title="Field log", description="Keep each field's latest state")["feature_id"]
+    [g1] = [p for p in engine.pending(fid) if p.get("gate") == "g1"]
+    app = create_app(engine, auth=AuthConfig(mode="dev", secret="x" * 40), web_dist=None)
+    with TestClient(app) as client:
+        client.post("/api/auth/dev-login", json={"login": "ana", "teams": FARM_TEAMS, "orgs": ["acme-farm"]})
+        r = client.post(f"/api/features/{fid}/decisions/{g1['interrupt_id']}",
+                        json={"decision": "approve", "observability": [{"repo": "acme-farm/farm-field-api"}]})
+        assert r.status_code == 422 and "Only G4" in r.json()["detail"]
+
+
+def test_g6_says_which_components_staging_saw_no_traffic_for(engine):
+    oc = engine.services.openchoreo
+    oc.observations = {("farm-field-api", "staging"): {"available": True, "logs": [],
+                                                       "metrics": {"http": {"requests": []}}}}
+    _, _, seen = _drive(engine)
+    ev = seen["g6"]["observability_evidence"]
+    api = next(c for c in ev["components"] if c["repo"].endswith("/farm-field-api"))
+    assert api["staging"] == "none" and api["repo"] in ev["missing_data"]
+
+
+def test_the_example_catalog_is_the_built_in_default():
+    text = (EXAMPLES / "valxel-platform/sdlc-governance/platform/observability.yaml").read_text()
+    assert obs.load_catalog(text)["templates"] == obs.DEFAULT_CATALOG["templates"]

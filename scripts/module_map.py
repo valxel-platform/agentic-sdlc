@@ -311,8 +311,8 @@ CAPS = [
         "core",
         "prodrules",
         "Production rules",
-        "Gradual rollout, remediation limits, alert rules, the change log, undo, cost plans and records, "
-        "outcomes, upkeep policy.",
+        "Gradual rollout, remediation limits, alert rules, observability plans, the change log, undo, cost plans "
+        "and records, outcomes, upkeep policy.",
         [
             "ops.*",
             "undo",

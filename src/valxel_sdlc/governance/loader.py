@@ -39,6 +39,9 @@ class GovernanceSnapshot:
     remediation: dict = field(default_factory=dict)  # what the tool may do in production by itself (ops/remediation.py)
     lessons: tuple = ()  # approved lessons from people's corrections (valxel_sdlc.lessons), pinned like the rest
     capacity: dict = field(default_factory=dict)  # runtime/capacity.yaml: the approved capacity plan (valxel_sdlc.capacity)
+    # The platform's observability templates and the product's approved plan (ops/observability.py, ADR 0013).
+    observability_catalog: dict = field(default_factory=dict)
+    observability: dict = field(default_factory=dict)
 
     @property
     def version(self) -> str:
@@ -122,6 +125,19 @@ class GovernanceLoader:
                                             optional=True) or "")
         except ValueError as exc:
             raise GovernanceError(f"{entry.governance.full_name}/runtime/capacity.yaml: {exc}") from exc
+        from ..ops import observability as obs
+
+        try:
+            observability = obs.load_product(s.read(prod["org"], prod["repo"], "runtime/observability.yaml",
+                                                    prod["sha"], optional=True) or "")
+        except (obs.ObservabilityError, ValueError) as exc:
+            raise GovernanceError(f"{entry.governance.full_name}/runtime/observability.yaml: {exc}") from exc
+        try:
+            observability_catalog = obs.load_catalog(s.read(plat["org"], plat["repo"],
+                                                            self.settings.platform_observability_path,
+                                                            plat["sha"], optional=True) or "")
+        except (obs.ObservabilityError, ValueError) as exc:
+            raise GovernanceError(f"{plat['org']}/{plat['repo']}: {exc}") from exc
         from ..lessons import LessonError, load_dir
 
         try:
@@ -181,6 +197,7 @@ class GovernanceLoader:
                   "dependencies": {d: dict(p) for d, p in deps_pins.items()} if not _as_dependency else {}},
             constitution_text=own_text, dependencies=dependencies, aws_catalog=catalog, alert_rules=alert_rules,
             lessons=lessons, capacity=capacity,
+            observability_catalog=observability_catalog, observability=observability,
             remediation=remediation_mod.for_product(remediation, runtime, product.data_class,
                                                     self.settings.data_classes),
         )

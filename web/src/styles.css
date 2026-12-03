@@ -4057,3 +4057,28 @@ table.quality tfoot td {
   box-shadow: 0 6px 20px rgba(11, 26, 46, 0.14);
   z-index: 3;
 }
+
+/* G4: each component's targets, alerts and dashboard template (ADR 0013). */
+.observability {
+  margin-top: 12px;
+}
+.observability .obs-row {
+  padding: 12px 0;
+  border-top: 1px solid var(--line-soft);
+}
+.observability .obs-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.observability .obs-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 8px 16px;
+  align-items: end;
+}
+.observability .obs-alerts {
+  margin-top: 6px;
+  color: var(--ink-2);
+}

@@ -270,6 +270,8 @@ class Settings:
     platform_error_tracking_path: str = ""
     # What the tool may do in production by itself; unset, remediation.yaml next to the AWS catalog.
     platform_remediation_path: str = ""
+    # Observability templates for G4 (ADR 0013); unset, observability.yaml next to the AWS catalog.
+    platform_observability_path: str = ""
 
     def __post_init__(self) -> None:
         folder = self.platform_resources_path.rsplit("/", 1)[0] if "/" in self.platform_resources_path else ""
@@ -279,6 +281,8 @@ class Settings:
             self.platform_capacity_path = f"{folder}/capacity.yaml" if folder else "capacity.yaml"
         if not self.platform_error_tracking_path:
             self.platform_error_tracking_path = f"{folder}/error-tracking.yaml" if folder else "error-tracking.yaml"
+        if not self.platform_observability_path:
+            self.platform_observability_path = f"{folder}/observability.yaml" if folder else "observability.yaml"
         if not self.platform_remediation_path:
             self.platform_remediation_path = f"{folder}/remediation.yaml" if folder else "remediation.yaml"
 
@@ -369,6 +373,7 @@ def load_settings(
         platform_capacity_path=plat.get("capacity_path", ""),
         platform_error_tracking_path=plat.get("error_tracking_path", ""),
         platform_remediation_path=plat.get("remediation_path", ""),
+        platform_observability_path=plat.get("observability_path", ""),
         limits=Limits(
             min_critic_threshold=float(lim.get("min_critic_threshold", 0.75)),
             max_loops=int(lim.get("max_loops", 5)),
