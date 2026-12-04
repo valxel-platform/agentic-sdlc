@@ -29,13 +29,21 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version }}
 {{- end -}}
 
-{{/* An image by digest: required, and never a tag. */}}
+{{/* An image by digest: required, and never a tag. Either repository and digest, or ref: a whole
+reference as a release file pins it (repo[:tag]@sha256:...), which must still end in a digest. */}}
 {{- define "valxel.digest" -}}
+{{- if .image.ref -}}
+{{- if not (regexMatch "^[a-z0-9][a-z0-9._/-]*(:[A-Za-z0-9._-]+)?@sha256:[a-f0-9]{64}$" .image.ref) -}}
+{{- fail (printf "%s.ref must be a whole reference ending in @sha256: and 64 hex characters, not %q" .what .image.ref) -}}
+{{- end -}}
+{{ .image.ref }}
+{{- else -}}
 {{- $d := required (printf "%s: set its digest (sha256:...); images are deployed by digest, never by tag" .what) .image.digest -}}
 {{- if not (regexMatch "^sha256:[a-f0-9]{64}$" $d) -}}
 {{- fail (printf "%s: digest must be sha256: and 64 hex characters, not %q" .what $d) -}}
 {{- end -}}
 {{ .image.repository }}@{{ $d }}
+{{- end -}}
 {{- end -}}
 {{- define "valxel.image" -}}{{ include "valxel.digest" (dict "what" "image" "image" .Values.image) }}{{- end -}}
 

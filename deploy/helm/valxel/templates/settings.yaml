@@ -14,6 +14,8 @@ data:
   VALXEL_DELIVERY: live
   VALXEL_GOVERNANCE_SOURCE: github
   VALXEL_PUBLIC_URL: {{ .Values.publicUrl | trimSuffix "/" | quote }}
+  # The image every replica runs: /healthz says it, and the post-deploy check expects it.
+  VALXEL_IMAGE: {{ include "valxel.image" . | quote }}
   HOME: /tmp
   VALXEL_CLOUD: {{ include "valxel.cloud" . | quote }}
   {{- if eq (include "valxel.cloud" .) "aws" }}

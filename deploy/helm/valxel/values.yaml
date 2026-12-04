@@ -9,6 +9,7 @@
 image:
   repository: ghcr.io/valxel-platform/agentic-sdlc
   digest: ""          # required: sha256:...
+  ref: ""             # or the whole reference, repo[:tag]@sha256:..., as a release file pins it (wins over the two above)
   pullPolicy: IfNotPresent
 imagePullSecrets: []
 
@@ -203,7 +204,8 @@ mesh:
 gateway:
   image:
     repository: ghcr.io/valxel-shared-services/ss-llm-gateway
-    digest: ""                      # required
+    digest: ""                      # required (or ref, as for image)
+    ref: ""
   replicas: 2
   # Secret with ANTHROPIC_API_KEY (the customer's own key; for PHI, under their own BAA),
   # optionally OPENAI_API_KEY, and GATEWAY_DATABASE_URL (spend, reservations, session tokens).
@@ -239,7 +241,8 @@ kafka:
 auditSink:
   image:
     repository: ghcr.io/valxel-shared-services/ss-audit-sink
-    digest: ""                      # required
+    digest: ""                      # required (or ref, as for image)
+    ref: ""
   # Secret with OWNER_URL (the database's owner, used only to set up), WRITER_URL and
   # WRITER_PASSWORD (audit_writer, which may only add rows).
   existingSecret: valxel-audit-database
