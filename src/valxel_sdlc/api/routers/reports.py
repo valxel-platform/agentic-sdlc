@@ -261,4 +261,40 @@ def build(ctx: SimpleNamespace) -> APIRouter:
         eng().record_outcomes(retaken)  # the product's outcome.md, now the number is in
         return {"reading": r.as_dict(), "readouts": retaken}
 
+    # -- the tuning review of a product's targets and alerts (ADR 0013)
+    def _tuners(product_id: str) -> list[str]:
+        """Who may ask for a review now: the product's owners and its architects."""
+        product = eng().services.snapshot(product_id).product
+        return [*(product.approvers.get("g0") or []), *(product.approvers.get("g1") or []),
+                *(product.approvers.get("g4") or [])]
+
+    @api.get("/products/{product_id}/observability")
+    def observability_status(product_id: str, user: User = Depends(current_user)) -> dict:
+        """The product's approved targets in brief, and its last tuning review."""
+        member_of(user, product_id)
+        return eng().observability_status(product_id) | {
+            "can_review": any(user.matches(a) for a in _tuners(product_id))}
+
+    @api.post("/products/{product_id}/observability/review")
+    def review_observability_now(product_id: str, user: User = Depends(current_user)) -> dict:
+        """Run the product's tuning review now. It proposes; nothing changes until its pull request
+        merges. The product's owners and architects only, once in ten minutes."""
+        from ...ops import tuning_review
+
+        member_of(user, product_id)
+        if not any(user.matches(a) for a in _tuners(product_id)):
+            raise HTTPException(403, f"Only {product_id}'s product owners and architects review its targets")
+        status = eng().observability_status(product_id)
+        if not status["components"]:
+            raise HTTPException(409, f"{product_id} has no approved observability plan yet: G4 makes one")
+        if status["wait_minutes"]:
+            raise HTTPException(429, f"Reviewed a moment ago: try again in {status['wait_minutes']} min")
+        made = eng().review_observability(product_id, force=True, by=user.login)
+        if not made:
+            err = eng().errors.get(f"observability:{product_id}", "")
+            raise HTTPException(502, f"The review didn't run: {err or 'see the tool health page'}")
+        rv = made[0]
+        return {"changes": rv["changes"], "pr": rv.get("pr", ""), "measured": rv["measured"],
+                "last_review": tuning_review.last(eng().cluster, product_id)}
+
     return api

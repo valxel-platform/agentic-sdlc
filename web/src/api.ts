@@ -1745,6 +1745,36 @@ export interface SupportLink {
   plane?: "prod" | "nonprod";
   cluster?: string;
 }
+/** A product's approved targets in brief, and its last tuning review (ADR 0013). */
+export interface ObservabilityStatus {
+  product_id: string;
+  components: {
+    repo: string;
+    template: string;
+    version: number;
+    availability_pct: number;
+    latency_ms: number;
+  }[];
+  last_review: { month?: string; at?: string; pr?: string; changes?: number; by?: string };
+  wait_minutes: number;
+  can_review: boolean;
+}
+
+export interface TuningChange {
+  repo: string;
+  field: string;
+  from: number | string;
+  to: number | string;
+  why: string;
+  evidence: string[];
+}
+
+export interface TuningReview {
+  changes: TuningChange[];
+  pr: string;
+  last_review: ObservabilityStatus["last_review"];
+}
+
 export interface SupportProduct {
   product: string;
   name: string;
@@ -2123,6 +2153,10 @@ export const api = {
       `/workspaces/${encodeURIComponent(ws)}/connections/${encodeURIComponent(tool)}/${encodeURIComponent(account)}`,
     ),
   workspaceAudit: (ws: string) => request<AuditEntry[]>("GET", `/workspaces/${encodeURIComponent(ws)}/audit`),
+  observabilityStatus: (productId: string) =>
+    request<ObservabilityStatus>("GET", `/products/${encodeURIComponent(productId)}/observability`),
+  reviewObservability: (productId: string) =>
+    request<TuningReview>("POST", `/products/${encodeURIComponent(productId)}/observability/review`, {}),
   lessons: (productId: string) =>
     request<LessonsOverview>("GET", `/products/${encodeURIComponent(productId)}/lessons`),
   pilotReport: (productId: string) =>

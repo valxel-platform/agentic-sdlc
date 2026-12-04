@@ -15,6 +15,8 @@ spec.loader.exec_module(tmc)
 def test_routes_and_credentials_count_and_comments_and_tests_dont():
     added = {
         "src/valxel_sdlc/api/routers/things.py": ['@router.post("/things")', "    return 1"],
+        # The routers' own name for their APIRouter: every route in api/routers is written this way.
+        "src/valxel_sdlc/api/routers/stuff.py": ['    @api.post("/products/{product_id}/stuff")'],
         "src/valxel_sdlc/minting.py": ["    tok = secrets.token_urlsafe(32)", "    # jwt.encode( in a comment"],
         "src/valxel_sdlc/web/app.py": ['    routes = [Route("/x", x)]'],
         "tests/test_x.py": ['@router.get("/t")'],
@@ -22,7 +24,7 @@ def test_routes_and_credentials_count_and_comments_and_tests_dont():
     }
     hits = tmc.triggers(added, ["config/egress.yaml"])
     assert hits[0] == "config/egress.yaml: where agents may connect changed"
-    assert sum("a new route" in h for h in hits) == 2 and sum("a credential" in h for h in hits) == 1
+    assert sum("a new route" in h for h in hits) == 3 and sum("a credential" in h for h in hits) == 1
     assert not any(h.startswith(("tests/", "docs/")) for h in hits)
     assert tmc.triggers({"src/valxel_sdlc/x.py": ["def tokens_left():"]}, []) == []
 

@@ -283,3 +283,65 @@ def test_the_api_refuses_verdicts_the_postmortem_didnt_ask_for():
         with pytest.raises(HTTPException) as exc:
             _check_observability(bad_item, DecisionIn(decision="approve", alert_verdicts=[body]))
         assert exc.value.status_code == 422 and says in exc.value.detail
+
+
+# -- "Review now": the product's owners and architects, once in ten minutes
+
+def _client(eng):
+    from fastapi.testclient import TestClient
+
+    from valxel_sdlc.api.app import create_app
+    from valxel_sdlc.web.auth import AuthConfig
+
+    return TestClient(create_app(eng, auth=AuthConfig(mode="dev", secret="x" * 40), web_dist=None))
+
+
+def _login(client, login, teams, orgs=("acme-clinic",)):
+    assert client.post("/api/auth/dev-login", json={"login": login, "teams": list(teams),
+                                                    "orgs": list(orgs)}).status_code == 200
+
+
+def test_review_now_runs_the_review_for_an_architect_and_opens_its_pull_request(tmp_path, gov_root):
+    _with_plan(gov_root, {"acme-clinic/cln-intake-api": {"role": "provider", "template": "http-service",
+                                                         "version": 1, "availability_pct": 99.5, "latency_ms": 500}})
+    eng, svc = make(tmp_path, gov_root)
+    svc.openchoreo.http_histories[("cln-intake-api", "production")] = {"available": True, "series": hourly(p95=300)}
+    with _client(eng) as client:
+        _login(client, "ana", ["acme-clinic/architects"])
+        st = client.get("/api/products/CLN/observability").json()
+        assert st["can_review"] is True and st["last_review"] == {} and st["wait_minutes"] == 0
+        r = client.post("/api/products/CLN/observability/review", json={})
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert [c["to"] for c in body["changes"]] == [99.9] and body["pr"]
+        assert body["last_review"]["by"] == "ana"
+        pr = next(p for p in svc.github.prs.values() if p["url"] == body["pr"])
+        assert pr["body"].startswith("A tuning review ana asked for for CLN")
+        # A double click: refused, not a second pull request.
+        again = client.post("/api/products/CLN/observability/review", json={})
+        assert again.status_code == 429 and "try again in" in again.json()["detail"]
+        assert client.get("/api/products/CLN/observability").json()["wait_minutes"] > 0
+
+
+def test_review_now_is_only_for_the_products_owners_and_architects(tmp_path, gov_root):
+    _with_plan(gov_root, {"acme-clinic/cln-intake-api": {"role": "provider", "template": "http-service",
+                                                         "version": 1, "availability_pct": 99.5, "latency_ms": 500}})
+    eng, _ = make(tmp_path, gov_root)
+    with _client(eng) as client:
+        _login(client, "dev", ["acme-clinic/tech-leads"])  # a member, not an owner or architect
+        assert client.get("/api/products/CLN/observability").json()["can_review"] is False
+        r = client.post("/api/products/CLN/observability/review", json={})
+        assert r.status_code == 403 and "product owners and architects" in r.json()["detail"]
+    with _client(eng) as client:
+        _login(client, "outsider", ["acme-farm/architects"], orgs=("acme-farm",))  # another product's org
+        assert client.post("/api/products/CLN/observability/review", json={}).status_code == 403
+        assert client.get("/api/products/CLN/observability").status_code == 403
+        assert client.post("/api/products/NOPE/observability/review", json={}).status_code == 404
+
+
+def test_review_now_needs_a_plan_first(tmp_path, gov_root):
+    eng, _ = make(tmp_path, gov_root)
+    with _client(eng) as client:
+        _login(client, "po", ["acme-clinic/product-owners"])
+        r = client.post("/api/products/CLN/observability/review", json={})
+        assert r.status_code == 409 and "G4 makes one" in r.json()["detail"]
