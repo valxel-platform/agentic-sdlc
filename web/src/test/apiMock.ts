@@ -137,6 +137,8 @@ function applyDefaults() {
   apiMock.disconnect.mockResolvedValue({ revoke: "" });
   apiMock.workspaceAudit.mockResolvedValue([]);
   apiMock.lessons.mockResolvedValue(undefined);
+  apiMock.observabilityStatus.mockResolvedValue(undefined);
+  apiMock.reviewObservability.mockResolvedValue(undefined);
   apiMock.pilotReport.mockResolvedValue(undefined);
 }
 
@@ -224,6 +226,8 @@ export const apiMock = {
   disconnect: vi.fn(),
   workspaceAudit: vi.fn(),
   lessons: vi.fn(),
+  observabilityStatus: vi.fn(),
+  reviewObservability: vi.fn(),
   pilotReport: vi.fn(),
 };
 

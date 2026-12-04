@@ -31,7 +31,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 ADR = "docs/adr/0008-threat-model-agent-plane.md"
-ROUTE = re.compile(r"@(?:\w+\.)?(?:router|app)\.(?:get|post|put|patch|delete|api_route|websocket)\("
+# The routers name their APIRouter `api` (api/routers/*.py); the apps, `app` or `router`.
+ROUTE = re.compile(r"@(?:\w+\.)?(?:router|app|api)\.(?:get|post|put|patch|delete|api_route|websocket)\("
                    r"|\b(?:Route|Mount|WebSocketRoute)\(")
 CREDENTIAL = re.compile(
     r"secrets\.token_\w+\(|jwt\.encode\(|\bseal\(|\bmint\w*\(|vault\.put\(|create_secret\(|"

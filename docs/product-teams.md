@@ -1578,6 +1578,12 @@ latency budget out of line with what it does), and opens one pull request to the
 Template defaults that products keep moving the same way, and drafts running in production, go to
 the platform team as a pull request to sdlc-governance's catalog.
 
+**Review now.** Operate › Support shows each product's monitoring targets and its last tuning
+review. The product's owners and architects (its G0, G1 and G4 approvers) can run the review there
+at any time with **Review now** (`POST /api/products/{id}/observability/review`): it reads the same
+28 days and opens the same kind of pull request, noting who asked. It runs at most once in ten
+minutes per product.
+
 At G6, the evidence lists each changed component's plan, and whether the OpenChoreo observer saw
 HTTP traffic for it in staging over the last day. A component with none goes under "Worth a look":
 nothing exercised it, or its metrics aren't named as its template expects, so its dashboard would be

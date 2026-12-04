@@ -4082,3 +4082,16 @@ table.quality tfoot td {
   margin-top: 6px;
   color: var(--ink-2);
 }
+
+/* Support: a product's monitoring targets and "Review now" (ADR 0013). */
+.monitoring {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line-soft);
+}
+.monitoring .row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}

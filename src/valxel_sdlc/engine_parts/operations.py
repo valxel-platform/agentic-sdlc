@@ -492,9 +492,24 @@ class OperationsMixin:
                 continue
         return sorted(out, key=lambda v: v.get("at", ""))
 
-    def review_observability(self, product_id: str | None = None, at=None, force: bool = False) -> list[dict]:
-        """The monthly tuning review of targets and alerts (ops/tuning_review.py, ADR 0013)."""
+    def review_observability(self, product_id: str | None = None, at=None, force: bool = False,
+                             by: str = "") -> list[dict]:
+        """The monthly tuning review of targets and alerts (ops/tuning_review.py, ADR 0013); `force`
+        and `by` for a person's "Review now"."""
         from ..ops import tuning_review
 
         return tuning_review.run(self.services, self.cluster, self.alert_verdicts, self.errors,  # type: ignore[attr-defined]
-                                 product_id=product_id, at=at, force=force)
+                                 product_id=product_id, at=at, force=force, by=by)
+
+    def observability_status(self, product_id: str) -> dict:
+        """A product's observability plan in brief, and its last tuning review."""
+        from ..ops import tuning_review
+
+        snap = self.services.snapshot(product_id)  # type: ignore[attr-defined]
+        comps = (getattr(snap, "observability", None) or {}).get("components") or {}
+        return {"product_id": product_id,
+                "components": [{"repo": r, "template": p.get("template", ""), "version": p.get("version", 1),
+                                "availability_pct": p.get("availability_pct"), "latency_ms": p.get("latency_ms", 0)}
+                               for r, p in sorted(comps.items())],
+                "last_review": tuning_review.last(self.cluster, product_id),  # type: ignore[attr-defined]
+                "wait_minutes": tuning_review.too_soon(self.cluster, product_id)}  # type: ignore[attr-defined]

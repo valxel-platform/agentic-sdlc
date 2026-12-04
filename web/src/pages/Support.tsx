@@ -1,3 +1,4 @@
+import { MonitoringPanel } from "../components/Observability";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
@@ -145,6 +146,7 @@ function ProductSupport({ product, focus }: { product: SupportProduct; focus?: S
         {detail?.observe && detail.observe.traces && (
           <Observe productId={product.product} observe={detail.observe} focus={focus} />
         )}
+        <MonitoringPanel productId={product.product} />
         {detail?.settings && <TraceAccess productId={product.product} detail={detail} onSaved={load} />}
       </div>
     </section>

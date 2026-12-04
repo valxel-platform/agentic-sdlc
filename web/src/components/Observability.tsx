@@ -1,5 +1,9 @@
+import { useCallback, useEffect, useState } from "react";
+import { api } from "../api";
 import type {
   AlertReview,
+  ObservabilityStatus,
+  TuningReview,
   AlertVerdict,
   ObservabilityChoice,
   ObservabilityEvidence,
@@ -252,6 +256,132 @@ export function AlertReviewPanel({
           </span>
         </label>
       ))}
+    </section>
+  );
+}
+
+function when(iso?: string): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime())
+    ? iso
+    : d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+}
+
+/** A product's monitoring targets and its tuning review, with "Review now" for its owners and
+ * architects. The review only proposes: its changes are a pull request someone merges. */
+export function MonitoringPanel({ productId }: { productId: string }) {
+  const [status, setStatus] = useState<ObservabilityStatus | null>(null);
+  const [result, setResult] = useState<TuningReview | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const load = useCallback(() => {
+    Promise.resolve()
+      .then(() => api.observabilityStatus(productId))
+      .then((s) => setStatus(s ?? null))
+      .catch(() => setStatus(null));
+  }, [productId]);
+  useEffect(load, [load]);
+  if (!status || status.components.length === 0) return null;
+
+  async function review() {
+    setBusy(true);
+    setError("");
+    try {
+      setResult(await api.reviewObservability(productId));
+      load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const last = status.last_review;
+  return (
+    <section className="monitoring" aria-labelledby={`monitoring-${productId}`}>
+      <h3 id={`monitoring-${productId}`}>Monitoring targets</h3>
+      <ul className="plain-list small">
+        {status.components.map((c) => (
+          <li key={c.repo}>
+            <strong>{c.repo.split("/").pop()}</strong>{" "}
+            <span className="muted">
+              {c.availability_pct}% available{c.latency_ms ? `, ${c.latency_ms} ms budget` : ""} ({c.template}{" "}
+              v{c.version})
+            </span>
+          </li>
+        ))}
+      </ul>
+      <p className="small muted">
+        {last.at ? (
+          <>
+            Last tuning review {when(last.at)}
+            {last.by ? ` (asked for by ${last.by})` : " (monthly)"}:{" "}
+            {last.changes
+              ? `${last.changes} change${last.changes === 1 ? "" : "s"} proposed`
+              : "nothing to change"}
+            {last.pr && (
+              <>
+                {" "}
+                ·{" "}
+                <a href={last.pr} target="_blank" rel="noopener noreferrer">
+                  its pull request
+                </a>
+              </>
+            )}
+            .
+          </>
+        ) : (
+          "Not reviewed yet: the tool reviews each product monthly, and after a postmortem calls an alert noise or missed."
+        )}
+      </p>
+      {status.can_review && (
+        <div className="row">
+          <button
+            type="button"
+            className="btn secondary"
+            disabled={busy || status.wait_minutes > 0}
+            onClick={review}
+          >
+            {busy ? "Reviewing…" : "Review now"}
+          </button>
+          <span className="small muted">
+            {status.wait_minutes > 0
+              ? `Reviewed a moment ago: again in ${status.wait_minutes} min.`
+              : "Reads the last 28 days in production. It proposes; nothing changes until its pull request merges."}
+          </span>
+        </div>
+      )}
+      {error && (
+        <p role="alert" className="small">
+          {error}
+        </p>
+      )}
+      {result && (
+        <div role="status" className="small">
+          {result.changes.length === 0 ? (
+            <p>Nothing to change: the targets fit what production did.</p>
+          ) : (
+            <>
+              <p>
+                {result.changes.length} change{result.changes.length === 1 ? "" : "s"} proposed in{" "}
+                <a href={result.pr} target="_blank" rel="noopener noreferrer">
+                  a pull request
+                </a>
+                :
+              </p>
+              <ul className="plain-list">
+                {result.changes.map((c) => (
+                  <li key={`${c.repo}-${c.field}`}>
+                    <strong>{c.repo.split("/").pop()}</strong> {c.field}: {String(c.from)} → {String(c.to)}.{" "}
+                    <span className="muted">{c.why}</span>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </div>
+      )}
     </section>
   );
 }
