@@ -32,6 +32,7 @@ import json
 import logging
 import os
 import time
+import urllib.request
 from collections import OrderedDict
 from pathlib import Path
 
@@ -171,10 +172,65 @@ async def _reply(writer: asyncio.StreamWriter, status: bytes, extra: bytes = b""
     writer.close()
 
 
+class Ended:
+    """Sessions that ended before their passes expired, as the tool reports them (git_broker,
+    fix 6). With no tool to ask (`url` empty: a laptop or VM without the poll), nothing is denied."""
+
+    def __init__(self, url: str = "", token: str = "", clock=time.monotonic) -> None:
+        self.url, self.token, self.clock = url.rstrip("/"), token, clock
+        self.sessions: dict[str, int] = {}  # session -> until (epoch seconds)
+        self.cursor = 0
+        self.heard = clock()  # the last time the tool answered
+
+    def refuses(self, session: str) -> str:
+        """Why a pass for `session` is refused now, or ''."""
+        from .git_broker import STALE_S
+
+        if not self.url:
+            return ""
+        if self.clock() - self.heard > STALE_S:
+            return "the tool hasn't reported ended sessions for over two minutes"
+        return "pass for an ended session" if session in self.sessions else ""
+
+    def take(self, rows: list[dict], cursor: int) -> None:
+        now = time.time()
+        for r in rows:
+            self.sessions[str(r.get("session", ""))] = int(r.get("until", 0))
+        self.sessions = {k: v for k, v in self.sessions.items() if k and v > now}
+        self.cursor, self.heard = max(self.cursor, int(cursor)), self.clock()
+
+    def poll_once(self, get=None) -> bool:
+        """One ask of the tool; True when it answered."""
+        from .git_broker import ENDED_PATH
+
+        if not self.url:
+            return False
+        try:
+            if get is None:
+                req = urllib.request.Request(f"{self.url}{ENDED_PATH}?since={self.cursor}",  # noqa: S310 - http to the tool
+                                             headers={"Authorization": f"Bearer {self.token}"})
+                with urllib.request.urlopen(req, timeout=5) as resp:  # noqa: S310 - the tool, in-cluster
+                    body = json.loads(resp.read())
+            else:
+                body = get(self.cursor)
+            self.take(list(body.get("ended") or []), int(body.get("cursor") or self.cursor))
+            return True
+        except Exception:  # noqa: BLE001 - logged; after STALE_S every pass is refused
+            log.warning("ended sessions: the tool didn't answer")
+            return False
+
+    async def run(self) -> None:
+        from .git_broker import POLL_S
+
+        while self.url:
+            await asyncio.to_thread(self.poll_once)
+            await asyncio.sleep(POLL_S)
+
+
 async def broker(reader, writer, method: str, target: str, head: bytes, key: bytes, refusals: Refusals,
-                 upstream=_github) -> None:
-    """One git request through the broker (valxel_sdlc.git_broker): the pass checked, the token
-    put on, the request sent to GitHub and its answer streamed back."""
+                 upstream=_github, ended: Ended | None = None) -> None:
+    """One git request through the broker (valxel_sdlc.git_broker): the pass checked (and refused
+    once its session ended), the token put on, the request sent to GitHub and its answer streamed back."""
     from .git_broker import open_pass, parse_target
 
     parsed = parse_target(target)
@@ -185,6 +241,13 @@ async def broker(reader, writer, method: str, target: str, head: bytes, key: byt
     grant = open_pass(_basic_password(head), key)
     if grant is None:  # no pass yet: git asks its askpass for one, then retries
         await _reply(writer, b"401 Unauthorized", b'WWW-Authenticate: Basic realm="valxel git"\r\n')
+        return
+    why = ended.refuses(grant.session) if ended is not None else ""
+    if why:
+        log.info("git refused: %s (session %s)", why, grant.session or "unnamed")
+        if grant.session:
+            refusals.add(grant.session, f"github.com/{repo} ({why})", 443)
+        await _reply(writer, b"403 Forbidden")
         return
     if not (grant.may_write(repo) if op == "write" else grant.may_read(repo)):
         log.info("git refused: %s %s (session %s)", op, repo, grant.session or "unnamed")
@@ -210,7 +273,8 @@ def admin_token(env=None) -> str:
 
 
 def make_handler(allow: tuple[str, ...], *, port_ok=None, connect=asyncio.open_connection,
-                 refusals: Refusals | None = None, token: str = "", broker_key: bytes = b"", upstream=_github):
+                 refusals: Refusals | None = None, token: str = "", broker_key: bytes = b"", upstream=_github,
+                 ended: Ended | None = None):
     """port_ok: for tests, a port other than 443 that counts as allowed. token: the launcher's, for
     GET /refusals/<session> (no token: refusals are only logged). broker_key: the git broker's
     (git_broker.key); without it /git/ isn't served. upstream: for tests, GitHub's stand-in."""
@@ -234,7 +298,7 @@ def make_handler(allow: tuple[str, ...], *, port_ok=None, connect=asyncio.open_c
             writer.close()
             return
         if broker_key and len(parts) == 3 and parts[0].upper() != "CONNECT" and "/git/" in parts[1]:
-            await broker(reader, writer, parts[0].upper(), parts[1], head, broker_key, refusals, upstream)
+            await broker(reader, writer, parts[0].upper(), parts[1], head, broker_key, refusals, upstream, ended)
             return
         if len(parts) != 3 or parts[0].upper() != "CONNECT" or ":" not in parts[1]:
             writer.write(b"HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\n\r\n")
@@ -267,13 +331,20 @@ def make_handler(allow: tuple[str, ...], *, port_ok=None, connect=asyncio.open_c
 
 
 def serve(port: int = 3128) -> None:
-    from .git_broker import key
+    from .git_broker import ended_token, key
 
     allow, k = allow_list(), key()
+    # The tool to ask for ended sessions (fix 6): VALXEL_TOOL_URL, in-cluster.
+    tool = os.environ.get("VALXEL_TOOL_URL", "").strip()
+    ended = Ended(tool, ended_token(k)) if (k and tool) else None
 
     async def main() -> None:
-        server = await asyncio.start_server(make_handler(allow, token=admin_token(), broker_key=k), "0.0.0.0", port)
-        log.info("egress proxy on %s, %d hosts allowed, git broker %s", port, len(allow), "on" if k else "off")
+        server = await asyncio.start_server(make_handler(allow, token=admin_token(), broker_key=k, ended=ended),
+                                            "0.0.0.0", port)
+        log.info("egress proxy on %s, %d hosts allowed, git broker %s, ended sessions %s", port, len(allow),
+                 "on" if k else "off", "from " + tool if ended else "not checked (no VALXEL_TOOL_URL)")
+        if ended is not None:
+            asyncio.get_running_loop().create_task(ended.run())
         async with server:
             await server.serve_forever()
 

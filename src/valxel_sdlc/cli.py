@@ -173,6 +173,29 @@ def _revoke_sessions(login: str, sessions=None) -> int:
     return 0
 
 
+def _revoke_assistant(login: str, client: str, grants=None) -> int:
+    """Cut off one assistant (MCP or A2A client) for `login` on every replica within 30 seconds
+    (web/assistant_grants.py, fix 5); their sessions and other assistants keep working."""
+    if grants is None:
+        url = _database_url()
+        if not url:
+            print("Set DATABASE_URL to the tool's database.", file=sys.stderr)
+            return 2
+        from psycopg.rows import dict_row
+
+        from .tenancy import PLATFORM, bound, make_pool
+        from .web.assistant_grants import PostgresGrants
+
+        with bound(PLATFORM):
+            grants = PostgresGrants(make_pool(url, kwargs={"autocommit": True, "prepare_threshold": 0,
+                                                           "row_factory": dict_row}))
+    if not grants.revoke(login, client, by="operator", reason="valxel assistants revoke"):
+        print(f"No assistant {client} has acted for {login}.", file=sys.stderr)
+        return 1
+    print(f"Revoked {client} for {login}: its tokens stop working within 30 seconds.")
+    return 0
+
+
 def _verify_audit(store=None, log=None, anchors=None) -> int:
     """Exit 0 when every workspace's audit log and the change log chain intact, 1 when one was altered."""
     from .workspaces import verify_chain
@@ -243,10 +266,20 @@ def _verify_changes(log=None) -> int:
 
 
 def _workspaces(args, engine=None) -> int:
-    """valxel workspaces owner <ws> --github LOGIN | list: bootstrapping, before anyone can sign in as admin."""
+    """valxel workspaces owner <ws> --github LOGIN | list: bootstrapping, before anyone can sign in as
+    admin. pause <ws> --reason: a Valxel operator stops a workspace's agents (fix 8)."""
     from .workspaces import WorkspaceError
 
+    if engine is None:
+        if not _database_url():
+            print("Set DATABASE_URL to the tool's database.", file=sys.stderr)
+            return 2
+        from .api.app import create_engine_from_env
+
+        engine, _ = create_engine_from_env()
     ws = engine.services.workspaces
+    if args.action == "pause":
+        return _pause_workspace(ws, args.workspace, args.reason)
     if args.action == "list":
         names = sorted({e.workspace for e in engine.services.settings.registry.values()} | {
             w["id"] for w in ws.store.list("workspace")})
@@ -266,6 +299,23 @@ def _workspaces(args, engine=None) -> int:
     return 0
     
     
+def _pause_workspace(ws, workspace: str, reason: str) -> int:
+    """valxel workspaces pause <ws> --reason: a Valxel operator stops a workspace's agents (fix 8)."""
+    from .workspaces import WorkspaceError
+
+    if not workspace or not reason.strip():
+        print("Name the workspace and say why: --reason.", file=sys.stderr)
+        return 2
+    try:
+        ws.pause(workspace, actor="operator", reason=reason)
+    except WorkspaceError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    print(f"{workspace} is paused: no new agent session starts, running ones end within seconds, "
+          "decisions wait. An admin resumes it from the web app.")
+    return 0
+
+
 def _usage_context(args, engine=None) -> int:
     """valxel usage context: the ledger's context measurements (valxel_sdlc.context)."""
     from datetime import UTC, datetime, timedelta
@@ -589,6 +639,10 @@ def _main(argv: list[str] | None = None, *, github=None) -> int:
                                          "someone who left")
     se.add_argument("action", choices=["revoke"])
     se.add_argument("login", help="Their GitHub login, or the email they sign in with")
+    asg = sub.add_parser("assistants", help="Cut off one assistant (an MCP or A2A client) for someone (DATABASE_URL)")
+    asg.add_argument("action", choices=["revoke"])
+    asg.add_argument("login", help="The email they sign in with")
+    asg.add_argument("client", help="The client ID the assistant's tokens were issued to")
     from .laptop import add_parser as _add_dev
     _add_dev(sub)
     from .vm import add_parser as _add_vm
@@ -598,8 +652,10 @@ def _main(argv: list[str] | None = None, *, github=None) -> int:
     lc.add_argument("directory", nargs="?", default="lessons")
     wk = sub.add_parser("workspaces", help="Give a workspace its first owner (an existing deployment's), or list them "
                                            "(DATABASE_URL)")
-    wk.add_argument("action", choices=["owner", "list"])
+    wk.add_argument("action", choices=["owner", "list", "pause"])
     wk.add_argument("workspace", nargs="?", default="")
+    wk.add_argument("--reason", default="",
+                    help="pause: why (its people see it); resuming is an admin's, in the web app")
     wk.add_argument("--github", default="", help="The owner's GitHub login")
     wk.add_argument("--email", default="", help="The owner's email")
     wk.add_argument("--name", default="")
@@ -809,6 +865,8 @@ def _main(argv: list[str] | None = None, *, github=None) -> int:
         return _verify_audit()
     if args.cmd == "sessions":
         return _revoke_sessions(args.login)
+    if args.cmd == "assistants":
+        return _revoke_assistant(args.login, args.client)
     if args.cmd == "glitchtip-token":
         from .ops.error_tracking import token_for
 

@@ -10,6 +10,7 @@
 {{- define "valxel.egressProxy" -}}{{ include "valxel.name" . }}-egress-proxy{{- end -}}
 {{- define "valxel.egressProxyHost" -}}{{ include "valxel.egressProxy" . }}.{{ .Release.Namespace }}.svc.cluster.local{{- end -}}
 {{- define "valxel.egressProxyUrl" -}}http://{{ include "valxel.egressProxyHost" . }}:3128{{- end -}}
+{{- define "valxel.apiHost" -}}{{ include "valxel.api" . }}.{{ .Release.Namespace }}.svc.cluster.local{{- end -}}
 {{- define "valxel.gatewayHost" -}}{{ include "valxel.gateway" . }}.{{ .Release.Namespace }}.svc.cluster.local{{- end -}}
 
 {{/* Where sessions may connect, through the egress proxy: the egress list (a copy of

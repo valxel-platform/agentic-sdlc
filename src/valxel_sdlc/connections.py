@@ -356,13 +356,26 @@ class Connections:
         if not rec:
             raise KeyError(f"No {tool} connection for {account}")
         self.store.delete("connection", workspace, key)
+        at_vendor = ""
         if self.oauth is not None and tool in OAUTH_TOOLS:
+            # Revoke first, then delete (fix 7): a leaked refresh token dies with the connection.
+            try:
+                at_vendor = self.oauth.revoke_at_vendor(workspace, tool, rec["account"])
+            except Exception:  # never blocks the disconnect
+                log.exception("Couldn't revoke the %s grant for %s", tool, workspace)
+                at_vendor = "failed"
             try:
                 self.oauth.forget(workspace, tool, rec["account"])
             except Exception:
                 log.exception("Couldn't delete the %s tokens for %s", tool, workspace)
-        self.store.audit(workspace, actor, "connection.remove", {"tool": tool, "account": account})
-        return {"removed": rec, "revoke": TOOL[tool].revoke}
+        self.store.audit(workspace, actor, "connection.remove",
+                         {"tool": tool, "account": account, **({"revoked_at_vendor": at_vendor} if at_vendor else {})})
+        out = {"removed": rec, "revoke": TOOL[tool].revoke}
+        if at_vendor:
+            out["revoked_at_vendor"] = at_vendor == "revoked"
+            if at_vendor == "revoked":
+                out["revoke"] = ""  # nothing left to do by hand
+        return out
 
     # ------------------------------------------------------------------ GitHub
     def github_state(self, signer, *, workspace: str, tool: str, actor: str, back: str = "") -> str:

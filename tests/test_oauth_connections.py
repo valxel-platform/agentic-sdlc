@@ -41,6 +41,7 @@ class FakeVendors:
 
     def __init__(self):
         self.calls, self.n, self.live_refresh, self.revoked = [], 0, set(), False
+        self.revoked_tokens, self.revoke_fails = [], False
 
     def _tokens(self, life=3600):
         self.n += 1
@@ -54,6 +55,12 @@ class FakeVendors:
         if req.get_method() == "POST":
             body = (json.loads(req.data) if req.headers.get("Content-type") == "application/json"
                     else {k: v[0] for k, v in parse_qs(req.data.decode()).items()})
+            if url.path.endswith("/revoke"):  # RFC 7009 (fix 7)
+                if self.revoke_fails:
+                    raise HTTPError(req.full_url, 503, "down", {}, None)
+                self.revoked_tokens.append((body["token"], body["token_type_hint"], body["client_id"]))
+                self.live_refresh.discard(body["token"])
+                return Resp({})
             if body["grant_type"] == "refresh_token":
                 if body["refresh_token"] not in self.live_refresh:
                     raise HTTPError(req.full_url, 400, "invalid_grant", {}, None)
@@ -219,6 +226,37 @@ def test_disconnecting_deletes_the_tokens(client, vault):
     r = client.delete(f"/api/workspaces/{WS}/connections/lucid/asha@farm.example", headers={"X-Valxel-Client": "web"})
     assert "Revoke Valxel under App integrations in Lucid" in r.json()["revoke"]
     assert vault.get(path) is None
+
+
+def test_disconnecting_revokes_at_the_vendor_first_where_it_can(engine, vendors, vault):
+    """Fix 7 (ADR 0008): a leaked refresh token dies with the connection, where the vendor offers
+    revocation; where it doesn't, the page says to revoke by hand; a failure never blocks it."""
+    svc = engine.services
+    oauth = OAuthTools(CLIENTS, redirect_uri=REDIRECT, vault=vault, opener=vendors,
+                       env={"VALXEL_LUCID_OAUTH_REVOKE_URL": "https://api.lucid.co/oauth2/revoke"})
+    svc.connections = Connections(svc.workspaces, oauth=oauth, health={t: oauth.health(t) for t in CLIENTS})
+    svc.workspaces.bootstrap_owner(WS, {"name": "Asha", "github_login": "asha", "email": "asha@farm.example"})
+    with TestClient(create_app(engine, auth=AuthConfig(mode="dev", secret="x" * 40), web_dist=None)) as c:
+        c.post("/api/auth/dev-login", json={"login": "asha", "email": "asha@farm.example"})
+        connect(c, "lucid")
+        refresh = vault.get(vault_path(WS, "lucid", "asha@farm.example"))["refresh_token"]
+        r = c.delete(f"/api/workspaces/{WS}/connections/lucid/asha@farm.example", headers={"X-Valxel-Client": "web"})
+        assert r.json()["revoked_at_vendor"] is True and r.json()["revoke"] == ""
+        assert vendors.revoked_tokens == [(refresh, "refresh_token", "lucid-id")]
+        assert vault.get(vault_path(WS, "lucid", "asha@farm.example")) is None
+        # A vendor with no revocation Valxel can call: by hand, as before.
+        connect(c, "jira")
+        r = c.delete(f"/api/workspaces/{WS}/connections/jira/acme-farm.atlassian.net",
+                     headers={"X-Valxel-Client": "web"})
+        assert r.status_code == 200 and r.json()["revoked_at_vendor"] is False and r.json()["revoke"]
+        # A failing revocation still deletes, and says so.
+        connect(c, "lucid")
+        vendors.revoke_fails = True
+        r = c.delete(f"/api/workspaces/{WS}/connections/lucid/asha@farm.example", headers={"X-Valxel-Client": "web"})
+        assert r.status_code == 200 and r.json()["revoked_at_vendor"] is False and r.json()["revoke"]
+        assert vault.get(vault_path(WS, "lucid", "asha@farm.example")) is None
+    logged = json.dumps([e for e in engine.services.audit.outbox.events()])
+    assert refresh not in logged  # never the token in the audit trail
 
 
 def test_clients_come_from_the_environment_and_unset_ones_arent_offered():

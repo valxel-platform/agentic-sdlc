@@ -24,7 +24,7 @@ import os
 import smtplib
 import threading
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 from email.message import EmailMessage
 from pathlib import Path
 from urllib.request import Request, urlopen
@@ -124,6 +124,22 @@ class Notifier:
             self.outbox = (self.outbox + [{"at": datetime.now(timezone.utc).isoformat(), "kind": "invite",
                                            "ref": workspace, "subject": f"Join {workspace} in Valxel",
                                            "to": [], "emailed": [to]}])[-OUTBOX:]
+        return True
+
+    def workspace_notice(self, to: str, *, workspace: str, text: str) -> bool:
+        """A notice to a member about their workspace itself (it was paused or resumed): by email,
+        when email is set up. True when sent."""
+        if not to or not self.email_ready():
+            return False
+        subject = f"Valxel: {workspace}"
+        try:
+            self._send_email(to, subject, text)
+        except Exception:
+            log.exception("Workspace notice to %s failed", to)
+            return False
+        with self._lock:
+            self.outbox = [*self.outbox, {"at": datetime.now(UTC).isoformat(), "kind": "workspace",
+                                          "ref": workspace, "subject": subject, "to": [], "emailed": [to]}][-OUTBOX:]
         return True
 
     def link(self, thread_id: str) -> str:

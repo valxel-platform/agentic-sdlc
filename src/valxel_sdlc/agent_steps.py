@@ -232,9 +232,14 @@ def line(obj: dict) -> bytes:
 
 
 def read(lines, on_step: Step | None) -> dict:
-    """A streamed /run: {"step": ...} lines, then {"outcome": {...}}. The outcome, or a failure."""
+    """A streamed /run: {"step": ...} lines, then {"outcome": {...}}. The outcome, or a failure.
+    Each line, keep-alives included, asks whether the session's workspace was paused (pause.stop,
+    fix 8): leaving here ends the stream, and with it the sandbox, its tokens and its git pass."""
+    from .pause import stop
+
     outcome = None
     for raw in lines:
+        stop()
         raw = raw.decode() if isinstance(raw, bytes) else raw
         if not raw.strip():
             continue

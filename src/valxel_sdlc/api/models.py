@@ -183,6 +183,12 @@ class SubmitIn(BaseModel):
                          description="How much of the pipeline it goes through; empty = the product's default")
 
 
+class AssistantIn(BaseModel):
+    """An assistant (MCP or A2A client) by the client ID its tokens were issued to (fix 5)."""
+    client: str = Field(min_length=1, max_length=300)
+    reason: str = Field(default="", max_length=300)
+
+
 class DevLoginIn(BaseModel):
     login: str = Field(min_length=1, max_length=39)
     teams: list[str] = Field(default_factory=list)
@@ -199,6 +205,11 @@ class WorkspaceIn(BaseModel):
 class CloudAccountsIn(BaseModel):
     accounts: str = Field(default="", max_length=300, description="'non-production: <id>, production: <id>, "
                           "region: <region>', or empty to clear")
+
+
+class PauseIn(BaseModel):
+    """Why a workspace is paused or resumed (fix 8): its people see it, and the audit trail keeps it."""
+    reason: str = Field(min_length=3, max_length=300)
 
 
 class PlanIn(BaseModel):

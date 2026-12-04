@@ -162,6 +162,27 @@ never an ID token or a token minted for another API (ADR 0008):
 - **Register the API apart from the client** the assistant signs in with (Entra: its own app
   registration, exposing the scopes), so its tokens' audience is never the client's ID.
 
+**What an assistant may do: scopes.** The person grants each assistant one or more scopes when
+they connect it; Valxel checks the scope on every call, before its own checks of what the person
+may do (a scope only narrows): `valxel.read` (reading), `valxel.intent` (describing changes,
+reporting incidents) and `valxel.decide` (gates, and pausing a workspace an admin runs). On Cognito
+they're the `valxel` resource server's `valxel/read`, `valxel/intent` and `valxel/decide`; on other
+providers name yours with `VALXEL_MCP_SCOPE_READ`, `_INTENT` and `_DECIDE`. `VALXEL_MCP_LEGACY_SCOPES=on`
+treats a token with none of them as all three, for one release while clients catch up; strict mode
+refuses it.
+
+**Cutting off one assistant.** Each person sees their assistants (client, scopes, first and last
+use) at `/api/me/assistants` and revokes one there; an admin of their workspace can revoke a
+member's; an operator runs `valxel assistants revoke <email> <client id>`. The client's tokens stop
+working within 30 seconds on every replica, refreshed ones included, and the person's sessions and
+other assistants keep working. Allowing it again is a deliberate step.
+
+**Stopping a workspace's agents: pause.** Any admin of a workspace pauses it from the API
+(`POST /api/workspaces/<ws>/pause` with a reason), through their assistant with `valxel.decide`,
+or an operator with `valxel workspaces pause <ws> --reason "…"`. No agent session starts, running
+ones end within seconds, gate decisions wait, and the workspace's people are emailed; reading
+keeps working. Resuming takes an admin who signed in within the last hour, in the web app.
+
 **Other agents over A2A.** With `VALXEL_A2A_CLIENT_IDS` set (Cognito app clients like the MCP one,
 for agents that act for a person), the intake and incident agents are published in an A2A v1.0 card
 at `/.well-known/agent-card.json` and answer JSON-RPC at `/a2a` (`src/valxel_sdlc/api/a2a.py`): the

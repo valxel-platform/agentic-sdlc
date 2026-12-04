@@ -191,6 +191,7 @@ def test_the_runner_clones_through_the_broker(tmp_path, monkeypatch):
 
 def test_every_executor_hands_over_passes_when_the_broker_is_on(monkeypatch):
     seen = []
+    monkeypatch.setattr(gb, "revoke_github_token", lambda t: True)
 
     class Inner:
         def run(self, spec, on_step=None):
@@ -207,3 +208,112 @@ def test_every_executor_hands_over_passes_when_the_broker_is_on(monkeypatch):
 def test_the_shell_sandbox_may_reach_the_broker(monkeypatch):
     monkeypatch.setenv("VALXEL_GIT_BROKER_URL", "http://egress-proxy.valxel.svc.cluster.local:3128")
     assert "egress-proxy.valxel.svc.cluster.local" in sandbox.claude_sandbox()["network"]["allowedDomains"]
+
+
+# --- fix 6 (ADR 0008): a session's git access ends when the session does ---------------------------
+
+
+def test_a_session_ending_records_it_and_revokes_its_tokens(monkeypatch):
+    store = gb.EndedSessions()
+    monkeypatch.setitem(gb._ENDED, "store", store)
+    revoked = []
+    out = gb.end_session({"id": "s9", "timeout_s": 60,
+                          "checkout": {"repo": "acme/api", "token": "ghs_write"},
+                          "read_checkouts": [{"repo": "acme/lib", "token": "ghs_read"},
+                                             {"repo": "acme/doc", "token": "ghs_read"}]},
+                         revoke=lambda t: revoked.append(t) or t != "ghs_read")
+    assert sorted(revoked) == ["ghs_read", "ghs_write"]  # each token once
+    assert out == {"ended": "s9", "revoked": 1, "failed": 1}
+    rows, cursor = store.since(0)
+    assert [r["session"] for r in rows] == ["s9"] and store.since(cursor) == ([], cursor)
+
+
+def test_a_pass_is_never_sent_to_github_as_a_token():
+    assert gb.revoke_github_token(gb.PREFIX + "abc") is False
+    assert gb.revoke_github_token("") is False
+
+
+def test_every_brokered_session_ends_its_git_access_however_it_ends(monkeypatch):
+    for k, v in ENV.items():
+        monkeypatch.setenv(k, v)
+    store = gb.EndedSessions()
+    monkeypatch.setitem(gb._ENDED, "store", store)
+    revoked = []
+    monkeypatch.setattr(gb, "revoke_github_token", lambda t: revoked.append(t) or True)
+
+    class Boom:
+        def run(self, spec):
+            raise RuntimeError("killed")
+
+    with pytest.raises(RuntimeError):
+        session_runner.Brokered(Boom()).run({"id": "s7", "checkout": {"repo": "acme/api", "branch": "b",
+                                                                        "token": "ghs_write"}})
+    assert revoked == ["ghs_write"] and [r["session"] for r in store.since(0)[0]] == ["s7"]
+
+
+def test_the_proxy_refuses_ended_sessions_and_fails_closed():
+    clock = [1000.0]
+    ended = ep.Ended("http://tool:8080", "t", clock=lambda: clock[0])
+    assert ended.refuses("s1") == ""
+    ended.take([{"session": "s1", "until": 4_000_000_000}, {"session": "old", "until": 1}], 5)
+    assert ended.refuses("s1") == "pass for an ended session" and ended.refuses("s2") == ""
+    assert "old" not in ended.sessions and ended.cursor == 5
+    clock[0] += gb.STALE_S + 1  # the tool hasn't answered for over two minutes
+    assert "two minutes" in ended.refuses("s2")
+    assert ended.poll_once(get=lambda cursor: {"ended": [], "cursor": cursor}) and ended.refuses("s2") == ""
+    assert not ended.poll_once(get=lambda cursor: (_ for _ in ()).throw(OSError("down")))
+    assert ep.Ended("").refuses("anything") == ""  # no tool to ask: nothing denied
+
+
+def test_the_broker_turns_away_an_ended_sessions_pass():
+    p = gb.seal(_grant(exp=4_000_000_000), KEY)
+    ended = ep.Ended("http://tool:8080", "t")
+    ended.take([{"session": "s1", "until": 4_000_000_000}], 1)
+
+    async def scenario():
+        reached = []
+
+        async def github(r, w):
+            reached.append(True)
+            w.close()
+
+        up = await asyncio.start_server(github, "127.0.0.1", 0)
+        up_port = up.sockets[0].getsockname()[1]
+        refusals = ep.Refusals()
+        handler = ep.make_handler((), broker_key=KEY, refusals=refusals, ended=ended,
+                                  upstream=lambda: asyncio.open_connection("127.0.0.1", up_port))
+        proxy = await asyncio.start_server(handler, "127.0.0.1", 0)
+        port = proxy.sockets[0].getsockname()[1]
+        r, w = await asyncio.open_connection("127.0.0.1", port)
+        w.write(f"POST /git/acme/api.git/git-receive-pack HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\n"
+                f"Authorization: Basic {_basic(p)}\r\n\r\n".encode())
+        await w.drain()
+        out = await r.read()
+        w.close()
+        proxy.close()
+        up.close()
+        return out, reached, refusals
+
+    out, reached, refusals = asyncio.run(scenario())
+    assert out.startswith(b"HTTP/1.1 403") and not reached
+    assert refusals.take("s1")[0]["host"] == "github.com/acme/api (pass for an ended session)"
+
+
+def test_the_tool_answers_the_proxy_only_with_the_derived_token(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from valxel_sdlc.api.app import create_app
+    from valxel_sdlc.web.auth import AuthConfig
+
+    monkeypatch.setenv("VALXEL_GIT_BROKER_KEY", KEY.hex())
+    store = gb.EndedSessions()
+    store.add("s3", 4_000_000_000)
+    monkeypatch.setitem(gb._ENDED, "store", store)
+    with TestClient(create_app(None, auth=AuthConfig(mode="dev", secret="x" * 40), web_dist=None)) as c:
+        assert c.get("/internal/sessions/ended").status_code == 401
+        assert c.get("/internal/sessions/ended", headers={"Authorization": "Bearer guess"}).status_code == 401
+        r = c.get("/internal/sessions/ended?since=0", headers={"Authorization": f"Bearer {gb.ended_token(KEY)}"})
+        assert r.status_code == 200 and [x["session"] for x in r.json()["ended"]] == ["s3"]
+        again = c.get(f"/internal/sessions/ended?since={r.json()['cursor']}",
+                      headers={"Authorization": f"Bearer {gb.ended_token(KEY)}"})
+        assert again.json()["ended"] == []

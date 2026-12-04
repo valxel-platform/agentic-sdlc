@@ -25,7 +25,17 @@ from typing import Any
 from fastapi import Request
 from fastapi.responses import JSONResponse
 
-from .mcp import ApiError, NotAPerson, PersonVerifier, call_api
+from .mcp import (
+    ApiError,
+    NotAPerson,
+    PersonVerifier,
+    ScopeRefused,
+    call_api,
+    granted,
+    legacy_scopes,
+    scope_names,
+    token_scopes,
+)
 
 VERSION = "1.0"
 # JSON-RPC and A2A error codes
@@ -33,7 +43,7 @@ PARSE, INVALID, NO_METHOD, BAD_PARAMS = -32700, -32600, -32601, -32602
 TASK_NOT_FOUND, UNSUPPORTED, VERSION_NOT_SUPPORTED = -32001, -32004, -32009
 
 
-def card(public_url: str, issuer_domain: str, version: str) -> dict:
+def card(public_url: str, issuer_domain: str, version: str, scopes: dict[str, str] | None = None) -> dict:
     """The public agent card: who these agents are, where to reach them, how to sign in."""
     login = f"https://{issuer_domain}/oauth2"
     return {
@@ -49,9 +59,14 @@ def card(public_url: str, issuer_domain: str, version: str) -> dict:
             # A person signs in (authorization code with PKCE); there is no client-credentials flow.
             "person": {"oauth2SecurityScheme": {"flows": {"authorizationCode": {
                 "authorizationUrl": f"{login}/authorize", "tokenUrl": f"{login}/token",
-                "scopes": {"openid": "Who you are", "email": "Your verified email", "profile": "Your name"}}}}},
+                "scopes": {"openid": "Who you are", "email": "Your verified email", "profile": "Your name",
+                           **({scopes["read"]: "Read what you can see",
+                               scopes["intent"]: "Describe changes and report incidents for you"} if scopes else {})},
+            }}}},
         },
-        "securityRequirements": [{"schemes": {"person": {"list": ["openid", "email"]}}}],
+        # Sending a message starts work: the intent scope (fix 4). Deciding gates isn't offered here.
+        "securityRequirements": [{"schemes": {"person": {"list": ["openid", "email",
+                                                                  *([scopes["intent"]] if scopes else [])]}}}],
         "defaultInputModes": ["text/plain", "application/json"],
         "defaultOutputModes": ["text/plain", "application/json"],
         "skills": [
@@ -104,8 +119,10 @@ def intent_task(session: dict) -> dict:
     return task
 
 
-def build(app: Any, signer: Any, verifier: PersonVerifier, public_url: str, version: str, refused=None) -> list:
-    """The card's route and /a2a's, for the app's router. `refused(why)` records a token turned away."""
+def build(app: Any, signer: Any, verifier: PersonVerifier, public_url: str, version: str, refused=None,
+          grants=None) -> list:
+    """The card's route and /a2a's, for the app's router. `refused(why)` records a token turned away;
+    `grants()` refuses a client the person or an admin revoked (web/assistant_grants.py, fix 5)."""
     import anyio
     from starlette.routing import Route
 
@@ -113,7 +130,8 @@ def build(app: Any, signer: Any, verifier: PersonVerifier, public_url: str, vers
         if refused is not None:
             refused(why)
 
-    the_card = card(public_url, verifier.domain, version)
+    the_card = card(public_url, verifier.domain, version, scope_names(verifier.kind))
+    names, legacy = scope_names(verifier.kind), legacy_scopes()
 
     async def agent_card(_request: Request) -> JSONResponse:
         return JSONResponse(the_card, headers={"Cache-Control": "public, max-age=300"})
@@ -141,13 +159,17 @@ def build(app: Any, signer: Any, verifier: PersonVerifier, public_url: str, vers
             return _error(body.get("id") if isinstance(body, dict) else None, INVALID, "Not a JSON-RPC 2.0 request")
         rid, params = body.get("id"), body.get("params") or {}
 
-        try:
-            client = str((verifier.claims(token) or {}).get("client_id") or "")
-        except Exception:  # noqa: BLE001 - verified above; the label is all this is for
-            client = ""
+        claims = verifier.claims(token)  # verified above, cached keys: the client and scopes it was issued
+        client = str(claims.get("client_id") or claims.get("azp") or "")
+        scopes = granted(token_scopes(claims), names, legacy)
+        if grants is not None and not await anyio.to_thread.run_sync(grants().use, person["login"], client,
+                                                                      token_scopes(claims)):
+            await anyio.to_thread.run_sync(_refused, request, "this assistant was revoked for the person")
+            return _error(None, INVALID, "This assistant was revoked; the person can allow it again in settings",
+                          401, challenge)
 
         async def api(method: str, path: str, data: dict | None = None) -> Any:
-            return await call_api(app, signer, person, method, path, data, via="a2a", via_client=client)
+            return await call_api(app, signer, person, method, path, data, via="a2a", via_client=client, scopes=scopes)
 
         try:
             if body["method"] == "SendMessage":
@@ -163,6 +185,9 @@ def build(app: Any, signer: Any, verifier: PersonVerifier, public_url: str, vers
             return _error(rid, NO_METHOD, f"No method {body['method']}")
         except BadParams as exc:
             return _error(rid, BAD_PARAMS, str(exc))
+        except ScopeRefused as exc:
+            await anyio.to_thread.run_sync(_refused, request, str(exc.detail))
+            return _error(rid, INVALID, str(exc))
         except ApiError as exc:
             if exc.status == 404 and body["method"] == "GetTask":
                 return _error(rid, TASK_NOT_FOUND, "No such task")
