@@ -50,8 +50,8 @@ capabilities:
   per-server-tokens:
     area: security
     roles: [agent]
-    says: "every MCP call carries a token exchanged for that one server (RFC 8693), checked in CI: no MCP client is built around the helper, every server in agent.yaml names its audience, no fixed token in code"
-    marker: "exchange_token"
+    says: "every MCP call carries a token exchanged for that one server (RFC 8693), checked in CI: only the tool host opens MCP connections, a deployed agent refuses a server without an audience, no fixed token in code"
+    marker: "TokenExchange"
   caller-auth:
     area: security
     roles: [mcp-server]
