@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, configure, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
-import type { IncidentAction, PendingItem, ReleaseReadiness } from "../api";
+import type { IncidentAction, ObservabilityRec, PendingItem, ReleaseReadiness } from "../api";
 import { apiMock, resetApiMock } from "../test/apiMock";
 import { DecisionPanel } from "./Decision";
 
@@ -2694,5 +2694,159 @@ describe("reading time", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("G4 observability plan", () => {
+  const http = { title: "HTTP service", version: 1, latency_ms: 500, sli: "http", panels: ["requests"] };
+  const rec = (over: Partial<ObservabilityRec> = {}): ObservabilityRec => ({
+    repo: "acme-farm/farm-field-api",
+    role: "provider",
+    choice: "reuse",
+    template: "http-service",
+    version: 1,
+    title: "HTTP service",
+    options: ["http-service"],
+    templates: { "http-service": http },
+    tier: 2,
+    availability_pct: 99.9,
+    latency_ms: 500,
+    alerts: [
+      { name: "fast-burn", severity: "critical", windows: ["1h", "5m"], says: "", error_share_over: 0.0144 },
+      { name: "at-capacity", severity: "warning", windows: ["15m"], says: "", replicas_at: 6 },
+    ],
+    why: "HTTP service fits provider components.",
+    ...over,
+  });
+
+  it("shows each component's proposal and the alerts its target means", async () => {
+    renderPanel(
+      gateItem({
+        gate: "g4",
+        observability: [
+          rec(),
+          rec({
+            repo: "acme-farm/farm-sandbox",
+            role: "code-sandbox",
+            choice: "new",
+            template: "code-sandbox-draft",
+            options: [],
+            templates: { "code-sandbox-draft": { ...http, title: "code-sandbox (draft)" } },
+            alerts: [],
+            why: "No template in the catalog fits code-sandbox components.",
+          }),
+        ],
+      }),
+    );
+    const plan = await screen.findByRole("region", { name: "Monitoring: targets, alerts and dashboards" });
+    expect(within(plan).getByText("Reuse")).toBeInTheDocument();
+    expect(within(plan).getByText("New template")).toBeInTheDocument();
+    expect(
+      within(plan).getByText(/Fast burn: errors over 1.44% of requests for 1h and 5m/),
+    ).toBeInTheDocument();
+    expect(within(plan).getByText(/At capacity: 6 replicas/)).toBeInTheDocument();
+  });
+
+  it("sends only what the architect changed, and the alerts follow the edit", async () => {
+    const user = userEvent.setup();
+    renderPanel(gateItem({ gate: "g4", observability: [rec()] }));
+    const target = await screen.findByLabelText("Availability target (%)");
+    await user.clear(target);
+    await user.type(target, "99.95");
+    expect(screen.getByText("Changed")).toBeInTheDocument();
+    expect(screen.getByText(/Fast burn: errors over 0.72% of requests/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /^Approve/ }));
+    expect(apiMock.decide).toHaveBeenCalledWith(
+      "CLN-1",
+      "int-1",
+      expect.objectContaining({
+        decision: "approve",
+        observability: [{ repo: "acme-farm/farm-field-api", availability_pct: 99.95 }],
+      }),
+    );
+  });
+
+  it("sends no observability field when the proposal is approved as it is", async () => {
+    const user = userEvent.setup();
+    renderPanel(gateItem({ gate: "g4", observability: [rec()] }));
+    await user.click(await screen.findByRole("button", { name: /^Approve/ }));
+    expect(apiMock.decide.mock.calls[0][2]).not.toHaveProperty("observability");
+  });
+});
+
+describe("G6 monitoring evidence", () => {
+  it("puts components staging saw no traffic for under Worth a look", async () => {
+    renderPanel(
+      gateItem({
+        gate: "g6",
+        observability_evidence: {
+          pr: "https://github.com/acme-farm/farm-governance/pull/9",
+          missing_data: ["acme-farm/farm-field-api"],
+          components: [
+            {
+              repo: "acme-farm/farm-field-api",
+              template: "http-service",
+              version: 1,
+              availability_pct: 99.9,
+              latency_ms: 500,
+              draft: false,
+              staging: "none",
+            },
+          ],
+        },
+      }),
+    );
+    const look = await screen.findByRole("region", { name: "Worth a look before you decide" });
+    expect(within(look).getByText(/saw no requests in staging for farm-field-api/)).toBeInTheDocument();
+    // The heading above, and the component's chip in the evidence.
+    expect(screen.getAllByText("No traffic in staging").some((el) => el.classList.contains("chip"))).toBe(
+      true,
+    );
+    expect(screen.getByRole("link", { name: "the governance pull request" })).toHaveAttribute(
+      "href",
+      "https://github.com/acme-farm/farm-governance/pull/9",
+    );
+  });
+});
+
+describe("postmortem alert verdicts", () => {
+  const postmortem = () =>
+    gateItem({
+      gate: "postmortem",
+      feature_id: "CLN-INC-1",
+      title: "Intake failing",
+      alert_review: {
+        fired: [{ component: "cln-intake-api", alert: "fast-burn" }],
+        unalerted: ["cln-intake-worker"],
+      },
+    });
+
+  it("asks whether each alert was useful or noise, and what none caught", async () => {
+    const user = userEvent.setup();
+    renderPanel(postmortem());
+    const review = await screen.findByRole("region", { name: "The alerts" });
+    await user.click(within(review).getByLabelText("Noise: nothing needed doing"));
+    await user.click(
+      within(review).getByRole("checkbox", { name: /cln-intake-worker should have caught this/ }),
+    );
+    await user.click(screen.getByRole("button", { name: /^(Approve|Close)/ }));
+    expect(apiMock.decide).toHaveBeenCalledWith(
+      "CLN-INC-1",
+      "int-1",
+      expect.objectContaining({
+        alert_verdicts: [
+          { component: "cln-intake-api", alert: "fast-burn", verdict: "noise" },
+          { component: "cln-intake-worker", alert: "", verdict: "missed" },
+        ],
+      }),
+    );
+  });
+
+  it("sends no verdicts when none were given", async () => {
+    const user = userEvent.setup();
+    renderPanel(postmortem());
+    await screen.findByRole("region", { name: "The alerts" });
+    await user.click(screen.getByRole("button", { name: /^(Approve|Close)/ }));
+    expect(apiMock.decide.mock.calls[0][2]).not.toHaveProperty("alert_verdicts");
   });
 });

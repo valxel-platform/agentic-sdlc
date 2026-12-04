@@ -118,6 +118,24 @@ class ShipIn(BaseModel):
     release_id: str = Field("", max_length=120, description="An open release to ship with, or \"\" for on its own")
 
 
+class ObservabilityChoice(BaseModel):
+    """G4: what the architect chose for one component of the proposed observability plan (ADR 0013).
+    Fields left out keep the proposal's."""
+    repo: str = Field(min_length=1, max_length=200)
+    template: str | None = Field(default=None, max_length=60, description="One of the templates offered for it")
+    availability_pct: float | None = Field(default=None, ge=90, le=99.99)
+    latency_ms: int | None = Field(default=None, ge=10, le=600_000, description="The latency budget its SLO uses")
+
+
+class AlertVerdict(BaseModel):
+    """At an incident's postmortem: whether an SLO alert that fired was useful or noise, or that an
+    alert should have caught it where none fired (ADR 0013's tuning loop)."""
+    component: str = Field(min_length=1, max_length=120)
+    alert: str = Field("", max_length=40, description="fast-burn, medium-burn, slow-burn or at-capacity; "
+                       "empty for missed")
+    verdict: str = Field(pattern="^(useful|noise|missed)$")
+
+
 class DecisionIn(BaseModel):
     decision: str = Field(examples=["approve", "revise", "takeover", "handback", "resolved", "retry", "abort"])
     feedback: str = ""
@@ -149,6 +167,12 @@ class DecisionIn(BaseModel):
     must: list[str] | None = Field(default=None, max_length=100,
                                    description="The product gate: the launch's must-have features (titles)")
     ui: bool | None = Field(default=None, description="G2 only: whether UX design runs (it changes what people see)")
+    observability: list[ObservabilityChoice] | None = Field(
+        default=None, max_length=100,
+        description="G4 only: changes to the proposed observability plan (template and targets per component)")
+    alert_verdicts: list[AlertVerdict] | None = Field(
+        default=None, max_length=50,
+        description="An incident's postmortem only: each SLO alert judged useful or noise, and missed alerts")
     comments: list[LineComment] | None = Field(default=None, max_length=50,
                                                description="Revise: comments on specific lines of the document")
 

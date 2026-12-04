@@ -196,6 +196,74 @@ export interface RecordPr {
   repo: string;
   number: number;
 }
+export interface ObservabilityTemplate {
+  title: string;
+  version: number;
+  latency_ms: number;
+  sli: string;
+  panels: string[];
+}
+
+export interface ObservabilityAlert {
+  name: string;
+  severity: string;
+  windows: string[];
+  says: string;
+  error_share_over?: number;
+  replicas_at?: number;
+}
+
+/** One component's proposal at G4: keep what was approved, reuse a template, or a new draft. */
+export interface ObservabilityRec {
+  repo: string;
+  role: string;
+  choice: "keep" | "reuse" | "new";
+  template: string;
+  version: number;
+  title: string;
+  options: string[];
+  templates: Record<string, ObservabilityTemplate>;
+  tier: number;
+  availability_pct: number;
+  latency_ms: number;
+  alerts: ObservabilityAlert[];
+  why: string;
+}
+
+/** What the architect changed for one component; fields left out keep the proposal's. */
+export interface ObservabilityChoice {
+  repo: string;
+  template?: string;
+  availability_pct?: number;
+  latency_ms?: number;
+}
+
+export interface AlertReview {
+  fired: { component: string; alert: string }[];
+  unalerted: string[];
+}
+
+/** On-call's answer for one alert: useful or noise, or "missed" where none fired. */
+export interface AlertVerdict {
+  component: string;
+  alert: string;
+  verdict: "useful" | "noise" | "missed";
+}
+
+export interface ObservabilityEvidence {
+  components: {
+    repo: string;
+    template: string;
+    version: number;
+    availability_pct: number;
+    latency_ms: number;
+    draft: boolean;
+    staging: "data" | "none" | "unknown";
+  }[];
+  pr: string;
+  missing_data: string[];
+}
+
 export interface PendingItem {
   // In the Decisions inbox: grouping, and whether it may be approved with others.
   product_name?: string;
@@ -233,6 +301,12 @@ export interface PendingItem {
   code_read?: CodeRead | null;
   // G4: the approved maximums the design's added load raises.
   capacity_change?: CapacityChange[] | null;
+  /** G4: each component's proposed targets, alerts and dashboard template (ADR 0013). */
+  observability?: ObservabilityRec[] | null;
+  /** An incident's postmortem: the SLO alerts that fired, and components none fired for (ADR 0013). */
+  alert_review?: AlertReview | null;
+  /** G6: each changed component's approved plan, and whether staging saw traffic for it. */
+  observability_evidence?: ObservabilityEvidence | null;
   // The product gate: the capacity plan's cost per production stage, and the product's own fixed costs.
   capacity?: CapacitySummary | null;
   fit?: { to: "design" | "architecture"; text: string }[];

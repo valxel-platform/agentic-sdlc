@@ -70,6 +70,7 @@ class IncidentState(TypedDict, total=False):
     links: Annotated[dict, merge_dict]  # feature or initiative ids started from this incident
     postmortem: Annotated[str, last]
     record_pr: Annotated[dict, last]
+    alert_verdicts: Annotated[list, last]  # was each SLO alert useful or noise, and what none caught (ops/tuning.py)
     gate_decisions: Annotated[list[dict], operator.add]
     events: Annotated[list[dict], operator.add]
     cost_usd: Annotated[float, operator.add]
@@ -741,16 +742,33 @@ def build_incident_graph(services, checkpointer=None):
         return {"postmortem": res.text, "cost_usd": res.cost_usd, "tokens_used": res.tokens}
 
     def close(state: IncidentState) -> Command:
+        from . import tuning
+
         snap = services.snapshot(state["product_id"])
+        # On-call judges the SLO alerts it raised, and says whether one should have caught it where
+        # none fired: the tuning review learns from the answers (ADR 0013).
+        alert_review = tuning.review(services.incident_signals(state["incident_id"]),
+                                     getattr(snap, "observability", None) or {}, state.get("component", ""))
         d = _decide(interrupt({
             "type": "gate", "gate": "postmortem", "phase": "incident", "kind": "incident",
             "lane": state["product_id"], "feature_id": state["incident_id"], "product_id": state["product_id"],
             "title": state["title"], "severity": state["severity"], "preview": state.get("postmortem", "")[:4000],
-            "approvers": oncall_approvers(snap.product), "allowed": list(CLOSE_DECISIONS)}), CLOSE_DECISIONS)
+            "approvers": oncall_approvers(snap.product), "allowed": list(CLOSE_DECISIONS),
+            "alert_review": alert_review}), CLOSE_DECISIONS)
         rec = {"gate": "postmortem", "lane": state["product_id"], "at": now(), **d}
         if d["decision"] == "revise":
             return Command(goto="postmortem", update={"gate_decisions": [rec], "feedback": d.get("feedback", "")})
         events = [event("close", "closed", approver=d["approver"])]
+        try:  # the API checked them; anything that still doesn't fit is said, not kept
+            verdicts = [{**v, "incident_id": state["incident_id"], "at": now(), "by": d["approver"]}
+                        for v in tuning.check_verdicts(alert_review, d.get("alert_verdicts"))]
+        except tuning.TuningError as exc:
+            verdicts = []
+            events.append(event("close", "alert_verdicts_refused", str(exc)[:300], approver=d["approver"]))
+        if verdicts:
+            events.append(event("close", "alert_verdicts", "; ".join(
+                f"{v['component']} {v['alert'] or 'no alert'}: {v['verdict']}" for v in verdicts)[:500],
+                approver=d["approver"]))
         try:
             pr = governance_pr(services, state["product_id"], branch=f"valxel/{state['incident_id']}",
                                files={f"incidents/{state['incident_id']}.md": state.get("postmortem", "")},
@@ -769,7 +787,8 @@ def build_incident_graph(services, checkpointer=None):
                     **end})
             except Exception:
                 log.warning("%s: triage eval case not labeled", state["incident_id"], exc_info=True)
-        return Command(goto=END, update={"gate_decisions": [rec], "status": "closed", "record_pr": pr, "events": events})
+        return Command(goto=END, update={"gate_decisions": [rec], "status": "closed", "record_pr": pr, "events": events,
+                                         **({"alert_verdicts": verdicts} if verdicts else {})})
 
     g = StateGraph(IncidentState)
     g.add_node("analyze", analyze)

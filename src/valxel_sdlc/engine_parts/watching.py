@@ -197,6 +197,8 @@ class WatchingMixin:
             Job("prune_cluster_notes", lambda: self.cluster.prune(30), 3600),
             Job("collect_costs", self.collect_costs, 3600),  # cost data moves daily; hourly is plenty
             Job("review_costs", self.review_costs, 3600),
+            # Targets and alerts against production: monthly, sooner after a postmortem's verdicts (ADR 0013).
+            Job("review_observability", self.review_observability, DAILY),  # type: ignore[attr-defined]
             Job("expire_transcripts", self.expire_transcripts, 3600),
             Job("sweep_sandboxes", self.sweep_sandboxes, 3600),  # folders a crashed worker left (T-121)
             Job("prune_eval_cases", self.prune_eval_cases, DAILY),  # past their retention (T-121)

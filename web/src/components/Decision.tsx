@@ -6,13 +6,21 @@ import {
   PROFILE_LABEL,
   type AgentNote,
   type AgentEvals,
+  type AlertVerdict,
   type LineComment,
+  type ObservabilityChoice,
   type PendingItem,
   type ReleaseCandidate,
   type ReleaseTraceability,
 } from "../api";
 import { CommentableDoc, DecisionBrief } from "./DecisionBrief";
 import { IndependentReviews } from "./IndependentReviews";
+import {
+  AlertReviewPanel,
+  ObservabilityEvidencePanel,
+  ObservabilityPlan,
+  changedChoices,
+} from "./Observability";
 import { Mockups } from "./Mockups";
 import { Readiness } from "./Readiness";
 import { ScreensBuilt } from "./ScreensBuilt";
@@ -335,12 +343,18 @@ export function DecisionPanel({
   const [comments, setComments] = useState<LineComment[]>([]);
   const [ux, setUx] = useState<boolean | null>(null);
   const [ship, setShip] = useState<string | null>(null); // G1: a release id, "" for on its own
+  // G4: what the architect changed in the proposed observability plan, by component.
+  const [obsEdits, setObsEdits] = useState<Record<string, ObservabilityChoice>>({});
+  // A postmortem: on-call's verdicts on the alerts (ADR 0013).
+  const [verdicts, setVerdicts] = useState<AlertVerdict[]>([]);
   const [docView, setDocView] = useState<"read" | "comment">("read");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
 
   useEffect(() => {
     setOpened(Date.now());
+    setObsEdits({});
+    setVerdicts([]);
     setMode(null);
     setFeedback("");
     setBudget("");
@@ -480,10 +494,12 @@ export function DecisionPanel({
       production: "Ask for G6 again",
     }[item.wait ?? ""] ?? "Try again";
 
+  const noTraffic = item.observability_evidence?.missing_data ?? [];
   const attention =
     !!item.refused ||
     (!!item.traceability && traceIssues(item.traceability)) ||
-    (item.alarms_firing?.length ?? 0) > 0;
+    (item.alarms_firing?.length ?? 0) > 0 ||
+    noTraffic.length > 0;
   const knowing =
     !!item.roadmap_fit ||
     (item.related_features?.length ?? 0) > 0 ||
@@ -508,6 +524,7 @@ export function DecisionPanel({
     (item.pull_requests?.length ?? 0) > 0 &&
       `${item.pull_requests!.length} pull request${item.pull_requests!.length === 1 ? "" : "s"}`,
     item.type === "gate" && (item.independent_reviews?.length ?? 0) > 0 && "independent reviews",
+    (item.observability_evidence?.components.length ?? 0) > 0 && "monitoring",
   ].filter((x): x is string => typeof x === "string");
   // Opened by default when something in it isn't clean.
   const evidenceOpen =
@@ -601,6 +618,17 @@ export function DecisionPanel({
                 On AWS services this feature created or its components use. Approving ships with them firing.
               </p>
               <AlarmsFiring alarms={item.alarms_firing} />
+            </div>
+          )}
+          {noTraffic.length > 0 && (
+            <div role="status">
+              <h4>No traffic in staging</h4>
+              <p className="small">
+                The observer saw no requests in staging for{" "}
+                {noTraffic.map((r) => r.split("/").pop()).join(", ")} in the last day, so their dashboards and
+                alerts can&rsquo;t be checked yet. Either nothing exercised them, or their metrics
+                aren&rsquo;t named as the template expects.
+              </p>
             </div>
           )}
         </section>
@@ -1233,6 +1261,9 @@ export function DecisionPanel({
           {item.type === "gate" && item.independent_reviews && item.independent_reviews.length > 0 && (
             <IndependentReviews reviews={item.independent_reviews} />
           )}
+          {item.observability_evidence && item.observability_evidence.components.length > 0 && (
+            <ObservabilityEvidencePanel ev={item.observability_evidence} />
+          )}
         </details>
       )}
 
@@ -1311,6 +1342,26 @@ export function DecisionPanel({
             ))}
           </ul>
         </div>
+      )}
+
+      {item.alert_review && (
+        <AlertReviewPanel
+          review={item.alert_review}
+          verdicts={verdicts}
+          onChange={setVerdicts}
+          editable={item.can_decide && mode === null}
+        />
+      )}
+
+      {item.observability && item.observability.length > 0 && (
+        <ObservabilityPlan
+          recs={item.observability}
+          edits={obsEdits}
+          editable={item.can_decide && mode === null}
+          onEdit={(repo, change) =>
+            setObsEdits((all) => ({ ...all, [repo]: { ...(all[repo] ?? { repo }), ...change } }))
+          }
+        />
       )}
 
       {item.code_read && (
@@ -1682,6 +1733,10 @@ export function DecisionPanel({
                                 : {}),
                               ...(item.ship && ship !== null && ship !== (item.ship.current.release_id ?? "")
                                 ? { ship }
+                                : {}),
+                              ...(item.alert_review && verdicts.length ? { alert_verdicts: verdicts } : {}),
+                              ...(item.observability && changedChoices(item.observability, obsEdits).length
+                                ? { observability: changedChoices(item.observability, obsEdits) }
                                 : {}),
                               ...(item.launch
                                 ? {

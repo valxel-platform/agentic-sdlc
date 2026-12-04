@@ -19,6 +19,7 @@ dates are when the decision took effect.
 | [0010](0010-one-cloud-per-installation.md) | One cloud per installation, reached through ports in the core | Accepted |
 | [0011](0011-agent-traces-one-langfuse-two-projects.md) | Agent traces: one Langfuse for the tool, with a project for real work and one for tests | Accepted |
 | [0012](0012-every-release-rolls-back-one-image.md) | Every release can be rolled back to the image before it: the schema expands, then contracts | Accepted |
+| [0013](0013-observability-plan-at-g4.md) | Each component's targets, alerts and dashboard are decided at G4, from a template catalog | Accepted |
 
 Write a new one from [the template](template.md): the context (what forces the choice), the
 decision, what else was considered, and what follows from it, good and bad. Link it from here.

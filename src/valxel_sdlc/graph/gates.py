@@ -139,6 +139,11 @@ def make_gate(gate: str, services):
         allowed = [x for x in GATE_DECISIONS if not (x == "revise" and sent_back >= limits.max_gate_revisions)]
         records, d = [], None
         trace_decision: tuple[dict, dict] | None = None
+        # G4: each component's targets and template (ADR 0013), and what the product's lane chose.
+        from ..ops import observability as obs
+
+        obs_recs = obs.for_feature(services, state, snap) if gate == "g4" else []
+        obs_choice: list | None = None
         corrections: list[dict] = []
         taken: list[tuple[dict, str, str]] = []  # (decision, agents' draft, person's version)
         human: str | None = None
@@ -208,6 +213,11 @@ def make_gate(gate: str, services):
                 # G4: what the design's added load does to the product's approved capacity (valxel_sdlc.capacity).
                 "capacity_change": (_capacity_change(services, state, snap)
                                     if gate == "g4" and lane_id == state["product_id"] else None),
+                # G4: each component's targets, alerts and dashboard template, to keep, reuse or create.
+                "observability": (obs_recs or None) if gate == "g4" and lane_id == state["product_id"] else None,
+                # G6: each changed component's approved plan, and whether staging saw traffic for it.
+                "observability_evidence": (_observability_evidence(services, state, lane)
+                                           if gate == "g6" and lane_id == state["product_id"] else None),
                 # G4: whether the architect read the code, and which commit of each repo.
                 "code_read": ({"checked": bool(state.get("code_read")), **(state.get("code_read") or {})}
                               if gate == "g4" else None),
@@ -267,6 +277,8 @@ def make_gate(gate: str, services):
                                               "workflow has published it, or send it back."}
                 d = normalize(interrupt(packet), tuple(allowed))
             records.append(_record(gate, phase, d, lane_id))
+            if lane_id == state["product_id"] and d.get("observability") is not None:
+                obs_choice = list(d["observability"])
             if predicted:  # kept beside the decision: how often each level held up (confidence.calibration)
                 records[-1]["confidence"] = {k: predicted[k] for k in ("level", "lower_bound", "decisions")}
                 if lane_id == approving[0]:
@@ -394,6 +406,8 @@ def make_gate(gate: str, services):
                                           artifact=ref["id"]))
         update["events"] += learned
         update["events"].append(record_documents(services, {**state, **human_update}, gate, approvers))
+        if gate == "g4" and obs_recs:
+            update.update(_observability_plan(services, state, obs_recs, obs_choice, approvers, update["events"]))
         if gate == "g4" and review is not None:
             # Approved designs are visible to every other feature of the product while in flight.
             design = {k: review[k] for k in ("builds_on", "supersedes", "contracts", "record")}
@@ -575,6 +589,41 @@ def package_check(services, state: FeatureState, lane) -> list[dict]:
         out.append({"repo": repo, "version": rc["version"], "rc": rc["tag"], "status": status,
                     "package": spec[repo]})
     return out
+
+
+def _observability_plan(services, state: FeatureState, recs: list[dict], choice: list | None, approvers: str,
+                        events: list) -> dict:
+    """G4 approved: the observability plan as the architect chose it (ADR 0013), and one pull request
+    that records it, its dashboard and its alert rules in the product's governance repo. The API
+    checks the choice first; a choice that still fails here falls back to the proposal, said in an
+    event. A pull request that can't be opened never stops the feature."""
+    from ..ops import observability as obs
+
+    try:
+        plan = obs.choose(recs, choice, approver=approvers)
+    except obs.ObservabilityError as exc:
+        plan = obs.choose(recs, None, approver=approvers)
+        events.append(event("g4", "observability_choice_refused", str(exc)[:500], approver=approvers))
+    comps = plan["components"]
+    events.append(event("g4", "observability_plan", "; ".join(
+        f"{repo.split('/', 1)[-1]}: {p['template']} v{p['version']} ({p['choice']}), {p['availability_pct']:g}%"
+        + (f", {p['latency_ms']} ms" if p.get("latency_ms") else "") for repo, p in sorted(comps.items()))[:1000],
+        approver=approvers, components=len(comps),
+        new_templates=sum(1 for p in comps.values() if p.get("draft_template"))))
+    out: dict = {"observability_plan": plan}
+    pr = obs.record(services, state, plan)
+    if pr.get("url"):
+        out["observability_pr"] = pr["url"]
+        events.append(event("g4", "observability_pr", pr["url"], files=pr["files"]))
+    elif pr.get("error"):
+        events.append(event("g4", "observability_pr_failed", pr["error"]))
+    return out
+
+
+def _observability_evidence(services, state: FeatureState, lane) -> dict | None:
+    from ..ops import observability as obs
+
+    return obs.evidence(services, state, lane)
 
 
 def release_traceability(services, state: FeatureState, lane) -> dict:
