@@ -2808,3 +2808,45 @@ describe("G6 monitoring evidence", () => {
     );
   });
 });
+
+describe("postmortem alert verdicts", () => {
+  const postmortem = () =>
+    gateItem({
+      gate: "postmortem",
+      feature_id: "CLN-INC-1",
+      title: "Intake failing",
+      alert_review: {
+        fired: [{ component: "cln-intake-api", alert: "fast-burn" }],
+        unalerted: ["cln-intake-worker"],
+      },
+    });
+
+  it("asks whether each alert was useful or noise, and what none caught", async () => {
+    const user = userEvent.setup();
+    renderPanel(postmortem());
+    const review = await screen.findByRole("region", { name: "The alerts" });
+    await user.click(within(review).getByLabelText("Noise: nothing needed doing"));
+    await user.click(
+      within(review).getByRole("checkbox", { name: /cln-intake-worker should have caught this/ }),
+    );
+    await user.click(screen.getByRole("button", { name: /^(Approve|Close)/ }));
+    expect(apiMock.decide).toHaveBeenCalledWith(
+      "CLN-INC-1",
+      "int-1",
+      expect.objectContaining({
+        alert_verdicts: [
+          { component: "cln-intake-api", alert: "fast-burn", verdict: "noise" },
+          { component: "cln-intake-worker", alert: "", verdict: "missed" },
+        ],
+      }),
+    );
+  });
+
+  it("sends no verdicts when none were given", async () => {
+    const user = userEvent.setup();
+    renderPanel(postmortem());
+    await screen.findByRole("region", { name: "The alerts" });
+    await user.click(screen.getByRole("button", { name: /^(Approve|Close)/ }));
+    expect(apiMock.decide.mock.calls[0][2]).not.toHaveProperty("alert_verdicts");
+  });
+});

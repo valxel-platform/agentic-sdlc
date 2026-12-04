@@ -238,6 +238,18 @@ export interface ObservabilityChoice {
   latency_ms?: number;
 }
 
+export interface AlertReview {
+  fired: { component: string; alert: string }[];
+  unalerted: string[];
+}
+
+/** On-call's answer for one alert: useful or noise, or "missed" where none fired. */
+export interface AlertVerdict {
+  component: string;
+  alert: string;
+  verdict: "useful" | "noise" | "missed";
+}
+
 export interface ObservabilityEvidence {
   components: {
     repo: string;
@@ -291,6 +303,8 @@ export interface PendingItem {
   capacity_change?: CapacityChange[] | null;
   /** G4: each component's proposed targets, alerts and dashboard template (ADR 0013). */
   observability?: ObservabilityRec[] | null;
+  /** An incident's postmortem: the SLO alerts that fired, and components none fired for (ADR 0013). */
+  alert_review?: AlertReview | null;
   /** G6: each changed component's approved plan, and whether staging saw traffic for it. */
   observability_evidence?: ObservabilityEvidence | null;
   // The product gate: the capacity plan's cost per production stage, and the product's own fixed costs.

@@ -479,3 +479,22 @@ class OperationsMixin:
         from ..ops.remediation import track_record
 
         return track_record([self._state(r["feature_id"]) for r in self._rows(product_id, "incident")], window_days)
+
+    # --- the tuning review: targets and alerts from what production did (ADR 0013) ---------
+    def alert_verdicts(self, product_id: str, since: str = "") -> list[dict]:
+        """The postmortems' alert verdicts for a product (ops/tuning.py), newest last."""
+        out = []
+        for r in self._rows(product_id, "incident"):  # type: ignore[attr-defined]
+            try:
+                state = self._state(r["feature_id"])  # type: ignore[attr-defined]
+                out += [v for v in state.get("alert_verdicts") or [] if v.get("at", "") >= since]
+            except KeyError:
+                continue
+        return sorted(out, key=lambda v: v.get("at", ""))
+
+    def review_observability(self, product_id: str | None = None, at=None, force: bool = False) -> list[dict]:
+        """The monthly tuning review of targets and alerts (ops/tuning_review.py, ADR 0013)."""
+        from ..ops import tuning_review
+
+        return tuning_review.run(self.services, self.cluster, self.alert_verdicts, self.errors,  # type: ignore[attr-defined]
+                                 product_id=product_id, at=at, force=force)

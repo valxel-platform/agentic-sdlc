@@ -1,4 +1,10 @@
-import type { ObservabilityChoice, ObservabilityEvidence, ObservabilityRec } from "../api";
+import type {
+  AlertReview,
+  AlertVerdict,
+  ObservabilityChoice,
+  ObservabilityEvidence,
+  ObservabilityRec,
+} from "../api";
 
 // G4 and G6: each component's targets, the alerts they mean and its dashboard template (ADR 0013).
 
@@ -178,5 +184,74 @@ export function ObservabilityEvidencePanel({ ev }: { ev: ObservabilityEvidence }
         </p>
       )}
     </div>
+  );
+}
+
+const ALERT_NAME: Record<string, string> = {
+  "fast-burn": "fast burn",
+  "medium-burn": "medium burn",
+  "slow-burn": "slow burn",
+  "at-capacity": "at capacity",
+};
+
+/** An incident's postmortem: was each SLO alert useful or noise, and should one have caught it
+ * where none fired? The monthly tuning review learns from the answers. Every answer is optional. */
+export function AlertReviewPanel({
+  review,
+  verdicts,
+  onChange,
+  editable,
+}: {
+  review: AlertReview;
+  verdicts: AlertVerdict[];
+  onChange: (verdicts: AlertVerdict[]) => void;
+  editable: boolean;
+}) {
+  const of = (component: string, alert: string) =>
+    verdicts.find((v) => v.component === component && v.alert === alert)?.verdict;
+  const set = (component: string, alert: string, verdict: AlertVerdict["verdict"] | null) =>
+    onChange([
+      ...verdicts.filter((v) => !(v.component === component && v.alert === alert)),
+      ...(verdict ? [{ component, alert, verdict }] : []),
+    ]);
+  return (
+    <section className="alert-review" aria-labelledby="alert-review-h">
+      <h3 id="alert-review-h">The alerts</h3>
+      <p className="small muted">
+        Your answers tune the targets and alerts: three alerts judged noise, or one incident no alert caught,
+        bring a proposed change in the next monthly review.
+      </p>
+      {review.fired.map((f) => (
+        <fieldset key={`${f.component}-${f.alert}`} className="field" disabled={!editable}>
+          <legend>
+            {f.component}: {ALERT_NAME[f.alert] ?? f.alert}
+          </legend>
+          {(["useful", "noise"] as const).map((v) => (
+            <label key={v} className="radio">
+              <input
+                type="radio"
+                name={`verdict-${f.component}-${f.alert}`}
+                checked={of(f.component, f.alert) === v}
+                onChange={() => set(f.component, f.alert, v)}
+              />
+              <span>{v === "useful" ? "Useful: it led to a real fix" : "Noise: nothing needed doing"}</span>
+            </label>
+          ))}
+        </fieldset>
+      ))}
+      {review.unalerted.map((c) => (
+        <label key={c} className="check">
+          <input
+            type="checkbox"
+            disabled={!editable}
+            checked={of(c, "") === "missed"}
+            onChange={(e) => set(c, "", e.target.checked ? "missed" : null)}
+          />
+          <span>
+            An alert from <strong>{c}</strong> should have caught this
+          </span>
+        </label>
+      ))}
+    </section>
   );
 }

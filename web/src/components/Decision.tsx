@@ -6,6 +6,7 @@ import {
   PROFILE_LABEL,
   type AgentNote,
   type AgentEvals,
+  type AlertVerdict,
   type LineComment,
   type ObservabilityChoice,
   type PendingItem,
@@ -14,7 +15,12 @@ import {
 } from "../api";
 import { CommentableDoc, DecisionBrief } from "./DecisionBrief";
 import { IndependentReviews } from "./IndependentReviews";
-import { ObservabilityEvidencePanel, ObservabilityPlan, changedChoices } from "./Observability";
+import {
+  AlertReviewPanel,
+  ObservabilityEvidencePanel,
+  ObservabilityPlan,
+  changedChoices,
+} from "./Observability";
 import { Mockups } from "./Mockups";
 import { Readiness } from "./Readiness";
 import { ScreensBuilt } from "./ScreensBuilt";
@@ -339,6 +345,8 @@ export function DecisionPanel({
   const [ship, setShip] = useState<string | null>(null); // G1: a release id, "" for on its own
   // G4: what the architect changed in the proposed observability plan, by component.
   const [obsEdits, setObsEdits] = useState<Record<string, ObservabilityChoice>>({});
+  // A postmortem: on-call's verdicts on the alerts (ADR 0013).
+  const [verdicts, setVerdicts] = useState<AlertVerdict[]>([]);
   const [docView, setDocView] = useState<"read" | "comment">("read");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -346,6 +354,7 @@ export function DecisionPanel({
   useEffect(() => {
     setOpened(Date.now());
     setObsEdits({});
+    setVerdicts([]);
     setMode(null);
     setFeedback("");
     setBudget("");
@@ -1335,6 +1344,15 @@ export function DecisionPanel({
         </div>
       )}
 
+      {item.alert_review && (
+        <AlertReviewPanel
+          review={item.alert_review}
+          verdicts={verdicts}
+          onChange={setVerdicts}
+          editable={item.can_decide && mode === null}
+        />
+      )}
+
       {item.observability && item.observability.length > 0 && (
         <ObservabilityPlan
           recs={item.observability}
@@ -1716,6 +1734,7 @@ export function DecisionPanel({
                               ...(item.ship && ship !== null && ship !== (item.ship.current.release_id ?? "")
                                 ? { ship }
                                 : {}),
+                              ...(item.alert_review && verdicts.length ? { alert_verdicts: verdicts } : {}),
                               ...(item.observability && changedChoices(item.observability, obsEdits).length
                                 ? { observability: changedChoices(item.observability, obsEdits) }
                                 : {}),

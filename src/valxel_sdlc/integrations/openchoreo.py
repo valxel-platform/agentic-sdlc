@@ -86,6 +86,10 @@ class OpenChoreo(Protocol):
                 minutes: int = 60, search: str = "",
                 until: datetime | None = None) -> dict: ...  # {"available", "logs": [str], "metrics": {...}}
     # until: the window's end (default now); the window is [until - minutes, until].
+    # A component's HTTP metrics over days, hourly, for tuning its targets (ops/tuning.py):
+    # {"available", "series": {name: [{"timestamp", "value"}, ...]}}.
+    def http_history(self, *, component: str, env: str, project: str | None = None, namespace: str | None = None,
+                     days: int = 28) -> dict: ...
     # One request's trace from the observability plane (OpenChoreo 1.3's observer): its spans,
     # [{"span_id", "name", "kind", "parent", "start", "end", "duration_ms", "status", "message"}],
     # and one span's attributes. available=False when the observer can't say.
@@ -154,6 +158,7 @@ class StubOpenChoreo:
         self.run_tasks: dict[str, list[dict]] = {}  # component -> build steps
         self.components: dict[str, dict] = {}  # registered by provisioning
         self.observations: dict[tuple[str, str], dict] = {}  # (component, env) -> what observe returns
+        self.http_histories: dict[tuple[str, str], dict] = {}  # (component, env) -> what http_history returns
         self.rollbacks: list[dict] = []
         self.resources: dict[str, dict] = {}  # name -> {"type", "parameters", "project", "releases": n}
         self.resource_bindings: list[dict] = []
@@ -304,6 +309,10 @@ class StubOpenChoreo:
         if search:
             got["logs"] = [line for line in got.get("logs") or [] if search in line]
         return got
+
+    def http_history(self, *, component, env, project=None, namespace=None, days=28) -> dict:
+        got = self.http_histories.get((component, env))
+        return dict(got) if got else {"available": False, "series": {}}
 
     def trace_spans(self, *, trace_id, env, project=None, namespace=None, minutes=360) -> dict:
         spans = (getattr(self, "traces", {}) or {}).get(trace_id)
@@ -933,6 +942,25 @@ class OpenChoreoMcp:
             except McpError:
                 log.info("%s: no %s metrics from the observer", component, key, exc_info=True)
         return out
+
+    def http_history(self, *, component, env, project=None, namespace=None, days=28) -> dict:
+        """The observer's query_http_metrics over `days`, at hourly steps, every point kept (observe()
+        keeps only the last hour). For tuning a component's targets; available=False without an observer."""
+        observer = self._observer_for(env, namespace)
+        if observer is None:
+            return {"available": False, "series": {}}
+        end = datetime.now(UTC)
+        start = end - timedelta(days=days)
+        args = {"namespace": namespace or self.default_namespace, "project": project or "", "component": component,
+                "environment": env, "start_time": start.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "end_time": end.strftime("%Y-%m-%dT%H:%M:%SZ"), "step": "1h"}
+        try:
+            res = observer.call("query_http_metrics", {k: v for k, v in args.items() if v})
+        except McpError:
+            log.info("%s: no HTTP history from the observer", component, exc_info=True)
+            return {"available": False, "series": {}}
+        series = {name: v for name, v in (res or {}).items() if isinstance(v, list)} if isinstance(res, dict) else {}
+        return {"available": True, "series": series}
 
     def trace_spans(self, *, trace_id, env, project=None, namespace=None, minutes=360) -> dict:
         """The observer's query_trace_spans: every span of one request's trace in the window."""

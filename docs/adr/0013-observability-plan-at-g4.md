@@ -73,6 +73,34 @@ no approved plan, or no data in staging, goes under "Worth a look". It doesn't b
 `job` = the component. A platform whose metrics are named differently overrides the queries in
 its catalog.
 
+**The loop back.** Targets and alerts start from defaults; production tunes them, people approve:
+
+- *The postmortem asks about the alerts.* Closing an incident asks on-call whether each SLO alert
+  that fired was useful or noise, and whether an alert should have caught it on a component none
+  fired for (missed). Answers are optional and kept on the incident.
+- *A monthly review per product* (the watcher, daily; sooner after a noise or missed verdict) reads
+  each component's last 28 days in production from the OpenChoreo observer (hourly HTTP metrics)
+  and the verdicts, and applies fixed rules (`ops/tuning.py`), one target change and one latency
+  change per component at most, in this order:
+
+  | Evidence | Proposed change |
+  | --- | --- |
+  | Alerts judged noise 3 times in the window | Loosen the target one step if it runs below it; otherwise confirm the noisiest alert for twice as long |
+  | Error budget spent two complete months running | Loosen one step, or keep it and plan reliability work (the reviewer says which) |
+  | An incident no alert caught | Tighten one step if it runs better; otherwise a latency budget of 1.5 times its usual 95th percentile |
+  | Two steps better than its target, no complaints | Tighten one step |
+  | Over its latency budget in more than a quarter of hours | Raise the budget to 1.2 times its 95th percentile, or make it faster |
+  | Its 95th percentile under 40% of the budget | Tighten the budget to twice what it does |
+
+  Targets step through 99, 99.5, 99.9, 99.95 and 99.99%. Nothing moves on less than two weeks or
+  1,000 requests of data. The changes go to people as one pull request to the product's
+  `runtime/observability.yaml` (and its dashboard and rules), each with its numbers and incidents.
+- *The catalog learns from the products.* Once a month, a template default that at least three
+  components in two products moved the same way (their approved values, from G4 or tuning)
+  becomes a new template version, and a draft running in production becomes a template: one
+  pull request to sdlc-governance for the platform team. Components keep the version they were
+  approved with until their next G4 or tuning review.
+
 ## Alternatives
 
 - **Dashboards built live by an agent on each view.** No alerts (nothing evaluates a dashboard
@@ -80,6 +108,8 @@ its catalog.
   queries over PHI products. Agents answer questions on the Support page instead.
 - **Decide at G6.** Too late: the targets change the design, and the dashboards should exist in
   staging before anyone approves production.
+- **Tuning by itself.** Letting the tool apply its own changes would let one noisy month quietly
+  loosen a PHI product's target. Every change goes through a person, as at G4.
 - **Raw thresholds (error rate over 5%).** They page on short blips at low traffic and miss slow
   leaks; burn rates scale with the target.
 - **OpenChoreo alert-rule traits for SLOs.** They take log queries and CPU or memory only, so they
@@ -90,7 +120,9 @@ its catalog.
 - G4 has one more section. Most components show "Keep" or "Reuse" with the defaults, so it's
   usually read and approved as it stands.
 - The catalog becomes something the platform team maintains, with versions.
-- Thresholds start from defaults. Tuning them from production history (proposed as a pull request
-  after a few weeks) is the next step, and proving each alert fires in staging comes after that.
+- Thresholds start from defaults and move only through reviewed pull requests, so a change no one
+  merges changes nothing. A rejected proposal can come back the next month on the same evidence:
+  close it again, or change the rule.
+- Proving each alert fires in staging (a synthetic burn) is still to do.
 - If the product's metrics don't follow the conventions, dashboards are empty until the catalog's
   queries are overridden. G6 says so when staging has no data.

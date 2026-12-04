@@ -129,7 +129,8 @@ def test_the_files_hold_the_plan_the_dashboard_and_the_rules():
 
     rules = yaml.safe_load(out["runtime/observability/alerts.yaml"])["groups"][0]["rules"]
     fast = next(r for r in rules if r["alert"] == "farm-field-api-fast-burn")
-    assert fast["labels"] == {"valxel_product": "FARM", "component": "farm-field-api", "severity": "critical"}
+    assert fast["labels"] == {"valxel_product": "FARM", "component": "farm-field-api", "severity": "critical",
+                              "valxel_alert": "fast-burn"}
     assert "[1h]" in fast["expr"] and "[5m]" in fast["expr"] and "> 0.0144" in fast["expr"]
     assert any(r["alert"] == "farm-field-api-at-capacity" for r in rules)
 

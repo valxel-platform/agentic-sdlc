@@ -28,8 +28,18 @@ log = logging.getLogger(__name__)
 
 
 def _check_observability(item: dict, body: DecisionIn) -> None:
-    """G4's observability choices (ADR 0013): only where the gate proposes a plan, and checked
-    against that proposal, so a bad choice is a 422 here rather than a surprise in the pipeline."""
+    """G4's observability choices and a postmortem's alert verdicts (ADR 0013): only where the
+    question is asked, and checked against it, so a bad answer is a 422 here rather than a surprise
+    in the pipeline."""
+    if body.alert_verdicts is not None:
+        from ...ops import tuning
+
+        if item.get("gate") != "postmortem":
+            raise HTTPException(422, "Only an incident's postmortem takes alert verdicts")
+        try:
+            tuning.check_verdicts(item.get("alert_review"), [v.model_dump() for v in body.alert_verdicts])
+        except tuning.TuningError as exc:
+            raise HTTPException(422, str(exc)) from exc
     if body.observability is None:
         return
     from ...ops import observability as obs

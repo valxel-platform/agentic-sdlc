@@ -364,8 +364,9 @@ def alert_rules(product_id: str, plan: dict, catalog: dict, capacity: dict | Non
         for a in alerts(p["availability_pct"], t.get("sli", ""), _max_replicas(capacity, repo)):
             if a["name"] == "at-capacity":
                 expr = (f'sum(kube_deployment_status_replicas{{deployment="{comp}"}}) >= {a["replicas_at"]}')
-                rules.append({"alert": f"{comp}-at-capacity", "expr": expr, "for": "15m",
-                              "labels": {**labels, "severity": "warning"},
+                rules.append({"alert": f"{comp}-at-capacity", "expr": expr,
+                              "for": (p.get("alert_for") or {}).get("at-capacity", "15m"),
+                              "labels": {**labels, "severity": "warning", "valxel_alert": "at-capacity"},
                               "annotations": {"summary": f"{comp}: {a['says']}"}})
                 continue
             b = next(x for x in BURN_RATES if x["name"] == a["name"])
@@ -376,7 +377,9 @@ def alert_rules(product_id: str, plan: dict, catalog: dict, capacity: dict | Non
                                    total=q["total"].format(component=comp, window=b["short"]))
             rules.append({"alert": f"{comp}-{a['name']}",
                           "expr": f"{long_r} > {a['error_share_over']:.6g} and {short_r} > {a['error_share_over']:.6g}",
-                          "for": b["for"], "labels": {**labels, "severity": a["severity"]},
+                          # A tuned confirmation time (ops/tuning.py) replaces the default.
+                          "for": (p.get("alert_for") or {}).get(a["name"], b["for"]),
+                          "labels": {**labels, "severity": a["severity"], "valxel_alert": a["name"]},
                           "annotations": {"summary": f"{comp}: {a['says']}",
                                           "target": f"{p['availability_pct']:g}% available"}})
     return {"groups": [{"name": f"valxel-{product_id.lower()}-slo", "rules": rules}]}
@@ -404,10 +407,7 @@ def propose(services, state: FeatureState, plan: dict) -> dict | None:
     gov = services.settings.entry(pid).governance
     out = files(pid, getattr(snap, "observability", None) or {}, plan,
                 getattr(snap, "observability_catalog", None) or DEFAULT_CATALOG, getattr(snap, "capacity", None))
-    gh = services.github
     branch, title = f"valxel/{state['feature_id']}-observability", f"{state['feature_id']}: observability"
-    for path, content in out.items():
-        gh.put_file(repo=gov.full_name, branch=branch, path=path, content=content, message=title)
     lines = [f"- {repo}: {p['template']} v{p['version']}, {p['availability_pct']:g}% available"
              + (f", latency budget {p['latency_ms']} ms" if p.get("latency_ms") else "")
              + (" (a new template: a draft until the platform adds it to its catalog)"
@@ -416,7 +416,15 @@ def propose(services, state: FeatureState, plan: dict) -> dict | None:
     body = (f"Approved at G4 for {state['feature_id']} ({state.get('title', '')}).\n\n" + "\n".join(lines)
             + "\n\nMerge to apply: the platform's sync loads the dashboard into Grafana and the rules into "
               "Prometheus, whose Alertmanager posts to the tool's incident flow.")
-    pr = gh.open_pr(repo=gov.full_name, branch=branch, title=title, files=list(out), labels=["valxel", "observability"],
+    return open_pr(services, gov.full_name, out, branch=branch, title=title, body=body)
+
+
+def open_pr(services, repo: str, out: dict[str, str], *, branch: str, title: str, body: str) -> dict:
+    """The files on a branch and one pull request for them, labelled for the governance repo's reviewers."""
+    gh = services.github
+    for path, content in out.items():
+        gh.put_file(repo=repo, branch=branch, path=path, content=content, message=title)
+    pr = gh.open_pr(repo=repo, branch=branch, title=title, files=list(out), labels=["valxel", "observability"],
                     body=body)
     return {"url": pr["url"], "files": list(out)}
 

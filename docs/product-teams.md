@@ -1561,6 +1561,17 @@ The queries follow OpenTelemetry's semantic conventions as Prometheus names them
 (`http_server_request_duration_seconds`, `messaging_process_duration_seconds`, with `job` the
 component). A platform whose metrics are named otherwise sets `queries` on its templates.
 
+**Tuning from production.** The targets are a starting point. When on-call closes an incident,
+the postmortem asks about the alerts: was each SLO alert that fired useful or noise, and should an
+alert have caught it on a component that raised none? Once a month (sooner after a noise or missed
+answer) the tool reads each component's last 28 days in production through the OpenChoreo observer,
+applies the rules in [ADR 0013](adr/0013-observability-plan-at-g4.md) (noise three times, an
+error budget spent two months running, an incident no alert caught, far better than its target, a
+latency budget out of line with what it does), and opens one pull request to the product's
+`runtime/observability.yaml` with each change and its evidence. Nothing changes until it merges.
+Template defaults that products keep moving the same way, and drafts running in production, go to
+the platform team as a pull request to sdlc-governance's catalog.
+
 At G6, the evidence lists each changed component's plan, and whether the OpenChoreo observer saw
 HTTP traffic for it in staging over the last day. A component with none goes under "Worth a look":
 nothing exercised it, or its metrics aren't named as its template expects, so its dashboard would be
