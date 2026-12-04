@@ -169,7 +169,8 @@ stays the observer for environments whose data plane names none.
 Each plane also runs MLflow for its products' agent traces, behind a sign-in through the tool
 (`mlflow-<plane>`). With the tool's OpenID Connect provider set up (`VALXEL_OIDC_ISSUER` and
 `VALXEL_OIDC_SIGNING_KEY`, docs/operators.md), each build derives that client's secret and hands it
-to the plane through a Secret, `plane-signin-<plane>`, in the tool's namespace; nothing to register.
+to the plane through a Secret, `plane-signin-<plane>`, in the tool's namespace, which lasts only while
+that build's Job runs; nothing to register.
 
 The incident triage and goals with `prometheus: { store: platform }` read a product's request
 metrics from its plane's store as the account's `valxel-agents` identity. On Azure that identity
