@@ -22,7 +22,8 @@ account in product.yaml's runtime.cloud (cloud/onboarding.py):
 Each plane's MLflow (platform-foundation gitops/apps/mlflow) signs people in through this tool's OpenID
 Connect provider as the client mlflow-<plane>. Its secret is derived from the provider's signing key
 (mlflow_signin_secret), so the tool knows it without storing it; the build hands it to the plane stack
-through a Kubernetes Secret, never a file (TF_VAR_mlflow_signin_client_secret).
+through a Kubernetes Secret, never a file (TF_VAR_mlflow_signin_client_secret), which lasts only while
+the build's Job runs: it is deleted as soon as the Job has succeeded or failed.
 
 Every step is safe to repeat: a plane's Job has a fixed name, so asking again reports its progress
 instead of starting another. Nothing here holds a credential: the Job's pod gets the tool's own
@@ -154,6 +155,7 @@ class Runner(Protocol):
               secrets: dict[str, tuple[str, str]] | None = None) -> None: ...
     # A Secret in the Job's namespace, replaced if it exists: what the Job reads through `secrets`.
     def put_secret(self, name: str, data: dict[str, str]) -> None: ...
+    def delete_secret(self, name: str) -> None: ...  # gone already is fine
 
 
 def job_name(plane: str, action: str = "apply") -> str:
@@ -199,9 +201,12 @@ class KubernetesJobs:
             out.update(parse_log(log or ""))
         return out
 
+    def delete_secret(self, name: str) -> None:
+        self._call("DELETE", f"/api/v1/namespaces/{self.ns}/secrets/{name}")
+
     def put_secret(self, name: str, data: dict[str, str]) -> None:
         labels = {"app.kubernetes.io/name": "plane-builder", "app.kubernetes.io/part-of": "valxel"}
-        self._call("DELETE", f"/api/v1/namespaces/{self.ns}/secrets/{name}")
+        self.delete_secret(name)
         self._call("POST", f"/api/v1/namespaces/{self.ns}/secrets",
                    {"metadata": {"name": name, "labels": labels}, "type": "Opaque", "stringData": data})
 
@@ -351,6 +356,8 @@ def build(services, *, product_id: str, cloud: dict | None, approver: str, zones
             planes[name] = {"state": "building", "account": account, "job": job, "since": st.get("started", "")}
             waiting.append(f"{name} is being built")
             continue
+        # The Job has read its sign-in secret: it only exists while a Job runs (a retry puts it back).
+        runner.delete_secret(signin_secret_name(name))
         if st["state"] == "failed":
             planes[name] = {"state": "failed", "account": account, "job": job, "log": st.get("log", "")}
             waiting.append(f"building {name} failed: see the Job {job}'s log; delete the Job to try again")

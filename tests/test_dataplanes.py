@@ -163,6 +163,10 @@ class FakeRunner:
     def put_secret(self, name, data):
         self.secrets = {**getattr(self, "secrets", {}), name: data}
 
+    def delete_secret(self, name):
+        self.deleted = [*getattr(self, "deleted", []), name]
+        getattr(self, "secrets", {}).pop(name, None)
+
 
 class FakeStore:
     def __init__(self, rows):
@@ -321,3 +325,19 @@ def test_the_sign_in_secret_follows_the_signing_key():
     assert a == dataplanes.mlflow_signin_secret("cln-prod", "key-1")
     assert a != dataplanes.mlflow_signin_secret("cln-prod", "key-2")
     assert dataplanes.mlflow_signin_secret("cln-prod", "") == ""
+
+
+@pytest.mark.parametrize("ending", ["succeeded", "failed"])
+def test_the_sign_in_secret_is_gone_once_the_job_has_ended(monkeypatch, ending):
+    monkeypatch.setenv("VALXEL_OIDC_SIGNING_KEY", "-----BEGIN PRIVATE KEY-----\nk1\n-----END PRIVATE KEY-----")
+    runner = FakeRunner()
+    svc = _services([_conn("gcp", "acme-cln-nonprod"), _conn("gcp", "acme-cln-prod")])
+    kw = dict(product_id="CLN", cloud=GCP, approver="maria", runner=runner, s=SETTINGS, infra_repo="acme/infra")
+    dataplanes.build(svc, **kw)
+    assert "plane-signin-cln-prod" in runner.secrets
+    dataplanes.build(svc, **kw)                       # still running: kept for the Job
+    assert "plane-signin-cln-prod" in runner.secrets
+    for job in list(runner.states):
+        runner.states[job] = {"state": ending, "output": {}, "log": ""}
+    dataplanes.build(svc, **kw)
+    assert "plane-signin-cln-prod" not in runner.secrets and "plane-signin-cln-prod" in runner.deleted
