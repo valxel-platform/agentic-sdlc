@@ -83,6 +83,21 @@ def test_every_process_is_hardened_and_runs_images_by_digest(sets):
     assert session["runtimeClassName"] == "gvisor" and session["automountServiceAccountToken"] is False
 
 
+PINNED = "ghcr.io/valxel-platform/agentic-sdlc:main@sha256:" + "5" * 64
+
+
+def test_an_image_can_be_the_whole_reference_a_release_file_pins():
+    pods = dict(_pods(_render(f"image.ref={PINNED}", "image.digest=")))
+    assert pods["valxel-api"]["containers"][0]["image"] == PINNED
+    assert _settings(f"image.ref={PINNED}", "image.digest=")["VALXEL_IMAGE"] == PINNED
+
+
+@pytest.mark.parametrize("ref", ["ghcr.io/valxel-platform/agentic-sdlc:main",
+                                 "ghcr.io/valxel-platform/agentic-sdlc@sha256:abc"])
+def test_a_whole_reference_still_needs_a_digest(ref):
+    assert "image.ref must be a whole reference" in _render(f"image.ref={ref}", ok=False)
+
+
 def test_the_settings_are_productions():
     settings = next(d for d in _render()
                     if d["kind"] == "ConfigMap" and d["metadata"]["name"] == "valxel-settings")
