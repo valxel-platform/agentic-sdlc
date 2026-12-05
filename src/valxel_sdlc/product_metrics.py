@@ -52,8 +52,9 @@ class Store:
 
 
 def store_for(product_id: str, runtime: dict | None, plane: str, *, own_query: bool = False,
-              gcp: Any = None, azure: Any = None, http: Any = None, arm: Any = None) -> Store:
-    """The store holding the product's metrics on `plane` (prod or nonprod). Raises NoStore."""
+              gcp: Any = None, azure: Any = None, http: Any = None, arm: Any = None, workspace: str = "") -> Store:
+    """The store holding the product's metrics on `plane` (prod or nonprod). Raises NoStore.
+    `workspace`: the product's, which Google Cloud's token is for (ADR 0014)."""
     from . import support
     from .cloud import onboarding
     from .environments import names
@@ -79,9 +80,10 @@ def store_for(product_id: str, runtime: dict | None, plane: str, *, own_query: b
         connect = gcp or GcpConnect.from_env()
         if connect is None:
             raise NoStore("VALXEL_GCP_SERVICE_ACCOUNT isn't set, so the tool can't act in Google Cloud")
-        gcp_token = connect.token
+        gcp_token, ws = connect.token, workspace
         return Store(url=f"https://monitoring.googleapis.com/v1/projects/{account}/location/global/prometheus",
-                     headers=lambda: {"Authorization": f"Bearer {gcp_token(account, 'agents')}"}, http=http)
+                     headers=lambda: {"Authorization": f"Bearer {gcp_token(account, 'agents', workspace=ws)}"},
+                     http=http)
     if provider == "azure":
         from .cloud.azure.accounts import AzureConnect
 

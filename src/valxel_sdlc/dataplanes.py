@@ -365,8 +365,11 @@ def build(services, *, product_id: str, cloud: dict | None, approver: str, zones
         out = st.get("output") or {}
         planes[name] = {"state": "built", "account": account, "plane": out,
                         "delegate": {"domain": out.get("domain"), "name_servers": out.get("name_servers")}}
+        # The product's workspace, from the registry: never derived from the account (ADR 0014).
+        ws = getattr(getattr(services, "workspaces", None), "workspace_of", lambda _p: "")(product_id)
         planes[name].update(_register(services, provider, account, name, out, rec, infra_repo=infra_repo,
-                                      thread_id=thread_id or product_id, approver=approver, token=token))
+                                      thread_id=thread_id or product_id, approver=approver, token=token,
+                                      workspace=ws))
         if planes[name]["state"] != "registered":
             waiting.append(planes[name].get("why", f"registering {name}"))
     return {"planes": planes, "waiting": waiting}
@@ -409,7 +412,7 @@ def _job_env(provider: str, account: str, plane: str, rec: dict) -> dict[str, st
 
 
 def _register(services, provider: str, account: str, plane: str, out: dict, rec: dict, *, infra_repo: str,
-              thread_id: str, approver: str, token: Any = None) -> dict:
+              thread_id: str, approver: str, token: Any = None, workspace: str = "") -> dict:
     """A pull request registering the plane with the control plane, once its agent has a CA."""
     if not infra_repo:
         return {"state": "built", "why": f"VALXEL_INFRA_REPO isn't set: register {plane} with the control plane by "
@@ -423,7 +426,8 @@ def _register(services, provider: str, account: str, plane: str, out: dict, rec:
         if found.get("state") == "ready" and found.get("observability", plane) == plane:
             return {"state": "registered"}
     try:
-        tok = token(provider, account, rec) if token else cluster_token(services, provider, account, rec)
+        tok = (token(provider, account, rec) if token else
+               cluster_token(services, provider, account, rec, workspace=workspace))
         ca = read_agent_ca(provider, out, tok)
         obs_ca = read_agent_ca(provider, out, tok, secret_ref=OBSERVABILITY_SECRET) if ca else ""
     except Exception as exc:  # noqa: BLE001 - token, network or TLS: all mean "not reachable yet", retried later
@@ -448,9 +452,9 @@ def _register(services, provider: str, account: str, plane: str, out: dict, rec:
     return {"state": "registering", "pr": pr.get("url"), "why": f"waiting for the pull request registering {plane}"}
 
 
-def cluster_token(services, provider: str, account: str, rec: dict) -> str:
+def cluster_token(services, provider: str, account: str, rec: dict, *, workspace: str = "") -> str:
     """A short-lived token for valxel-deploy, good for the plane's Kubernetes API."""
     conns = services.connections
     if provider == "gcp":
-        return str(conns.gcp.token(account, "deploy"))
+        return str(conns.gcp.token(account, "deploy", workspace=workspace))
     return str(conns.azure.token(account, "deploy", rec.get("reach"), scope=f"{AKS_SERVER_APP}/.default"))

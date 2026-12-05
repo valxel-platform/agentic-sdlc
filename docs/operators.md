@@ -177,6 +177,15 @@ member's; an operator runs `valxel assistants revoke <email> <client id>`. The c
 working within 30 seconds on every replica, refreshed ones included, and the person's sessions and
 other assistants keep working. Allowing it again is a deliberate step.
 
+**Google Cloud: one service account per workspace** (ADR 0014). Set `VALXEL_GCP_WORKSPACE_PROJECT`
+to a project that holds nothing but these accounts, where the tool's own account may create
+service accounts and make their tokens (platform-foundation's `gcp-tools` grants it). When someone
+connects Google Cloud, the tool makes the workspace's account there (`vx-ws-<hash>`), and the
+connect template trusts that account alone, so Google itself refuses one workspace's work in another
+workspace's project. Without the setting, connections use the tool's own account, as before.
+Connections made before keep working, and the hourly check marks them "connect template out of
+date" until the customer applies the template again.
+
 **Stopping a workspace's agents: pause.** Any admin of a workspace pauses it from the API
 (`POST /api/workspaces/<ws>/pause` with a reason), through their assistant with `valxel.decide`,
 or an operator with `valxel workspaces pause <ws> --reason "…"`. No agent session starts, running

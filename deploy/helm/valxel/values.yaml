@@ -67,6 +67,7 @@ cloud:
   region: ""
   project: ""          # gcp: the Google Cloud project the tool runs in
   serviceAccount: ""   # gcp: the tool's own Google service account, which customers' connect templates trust
+  workspaceProject: "" # gcp: the project holding each workspace's own service account (ADR 0014); "" = the old path
   billingDataset: ""   # gcp: project.dataset of the Cloud Billing export, for cost reviews
   subscription: ""     # azure: the subscription the tool runs in
   keyVault: ""         # azure: the tool's Key Vault (https://<name>.vault.azure.net): secrets and the Apps' keys
