@@ -60,8 +60,8 @@ capabilities:
   # Fix 13 (ADR 0008): who may call a product's API is drawn up at G4 and checked in the API itself.
   access-model:
     area: security
-    roles: [provider, bff, mcp-server]
-    says: "every endpoint needs the permission access.yaml names for it (or `public`), from the token's own client roles for this audience; an endpoint missing from access.yaml is refused, with refusal tests for no permission, another audience and an unlisted endpoint"
+    roles: [provider, mcp-server]
+    says: "every endpoint (an MCP server's tools: TOOL <name>) needs the permission access.yaml names for it (or `public`), from the token's own client roles for this audience (resource_access.<audience>.roles; another API's roles and scopes alone don't count); anything missing from access.yaml is refused; the service won't start without the file or with another audience; refusal tests for no permission, another API's role and an unlisted endpoint"
     marker: "access.yaml"
   supply-chain-pins:
     area: security

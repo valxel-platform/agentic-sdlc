@@ -10,7 +10,15 @@ from ..state import FeatureState
 from ..trace_links import deployed_image
 from ..waits import STORE_TIMEOUT_S
 from .phase import event, now
-from .infra import _apply_capacity, _ensure_alert_rules, _staging_targets, bind_resource, env_for, oc_target
+from .infra import (
+    _apply_capacity,
+    _ensure_alert_rules,
+    _staging_targets,
+    bind_resource,
+    env_for,
+    oc_target,
+    realm_redirects,
+)
 from .merge_train import _people_said, _quality_update, external, fix_or_ask, quality_packet, report_to_github, security_review
 from .rollout import acceptance_targets, datasets_staging, instrumentation_staging
 from .routing import after_ci, release_store_app
@@ -237,6 +245,16 @@ def make_deploy(stage: str, services, nxt: str):
     return deploy, (f"{stage}_wait", nxt, f"deploy_{stage}", END)
 
 
+def _realm_redirects(services, state: FeatureState, stage: str) -> list[dict]:
+    """The realm's sign-in addresses in this environment (infra.realm_redirects), as the events to
+    show; never stops the wait."""
+    try:
+        note = realm_redirects(services, state, stage)
+    except Exception as exc:  # noqa: BLE001 - shown, and sign-in there waits for the next deploy
+        note = f"sign-in addresses not set in {stage}: {type(exc).__name__}: {exc}"
+    return [event(f"{stage}_wait", "sign_in", note)] if note else []
+
+
 def make_env_wait(services, stage: str, ok: str, retry: str):
     def env_wait(state: FeatureState) -> Command:
         targets = [{"repo": d["repo"], "component": d["component"], "project": d.get("project"),
@@ -247,6 +265,7 @@ def make_env_wait(services, stage: str, ok: str, retry: str):
                    if d.get("env") == env_for(stage, tuple(d.get("pipeline") or PIPELINE))]
         if not targets:
             return Command(goto=ok)
+        signin = _realm_redirects(services, state, stage)
         runs = (state.get("change_set") or {}).get("runs") or {}
         roles = {t["repo"]: t.get("role") for t in state.get("tasks") or []}
         perf = state.get("performance") or {}
@@ -281,6 +300,7 @@ def make_env_wait(services, stage: str, ok: str, retry: str):
             # Staging passed: the next failure starts a fresh count of tries.
             reset = {"fix_retries": 0, "fix_branch": ""} if stage == "staging" else {}
             evs = [event(f"{stage}_wait", "passed", f"{len(targets)} components ready in {stage}")]
+            evs += signin
             if stage == "staging":
                 # Did the events that measure the feature's goal fire? G6 shows the answer.
                 reset["instrumentation_check"] = check = instrumentation_staging(services, state)

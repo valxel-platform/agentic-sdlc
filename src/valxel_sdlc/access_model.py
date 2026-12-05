@@ -38,14 +38,18 @@ from typing import Any
 
 import yaml
 
-ROLES = ("provider", "bff", "mcp-server")  # repos that serve an API people's tokens reach
-CALLERS = (*ROLES, "agent")  # repos that call those APIs on a person's behalf
+ROLES = ("provider", "mcp-server")  # repos that serve an API people's tokens reach: each checks its permissions
+EDGE = ("bff", "mobile")  # where people sign in: a client of the realm whose tokens carry the APIs it calls
+CALLERS = (*ROLES, *EDGE, "agent")  # repos with an Access line; an agent may also serve an API (permissions)
+KINDS = {"bff": "web", "mobile": "mobile", "agent": "agent"}  # a client's kind in the realm; others: api
+_KIND_NAMES = ("api", "web", "mobile", "agent")
 PATH = "access.yaml"
 CATALOG = "access/roles.yaml"
 _PERM = re.compile(r"^[a-z][a-z0-9-]{0,30}\.[a-z][a-z0-9-]{0,30}$")
 _REPO_LINE = re.compile(r"^- ([A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+)\s*:\s*(.+?)\s*$", re.MULTILINE)
 _ROLE_LINE = re.compile(r"^- role ([A-Za-z][A-Za-z0-9 ._-]{0,60}?)\s*:\s*(.+?)\s*$", re.MULTILINE)
-_ENDPOINT = re.compile(r"^(GET|POST|PUT|PATCH|DELETE) /\S*$")
+# 'METHOD /path', or an MCP server's tools: 'TOOL <name>'.
+_ENDPOINT = re.compile(r"^((GET|POST|PUT|PATCH|DELETE) /\S*|TOOL [A-Za-z_][A-Za-z0-9_]{0,63})$")
 
 
 def section(text: str, title: str) -> str:
@@ -80,18 +84,30 @@ def _short(repo: str) -> str:
     return repo.rsplit("/", 1)[-1]
 
 
+def _serves(line: dict, role: str | None) -> bool:
+    """An API others may call: a provider or MCP server, or an agent that checks permissions."""
+    return role in ROLES or (role == "agent" and bool(line["permissions"]))
+
+
 def _api_findings(apis: dict, mine: dict, record: dict) -> list[str]:
     out = [f"{repo} serves an API: say which permissions it checks under '## Access' "
            f"('- {repo}: permissions intake.read, intake.write; calls none')"
            for repo in sorted(r for r, role in mine.items() if role in ROLES and r not in apis)]
+    out += [f"{repo} is where people sign in: say which APIs it calls under '## Access' "
+            f"('- {repo}: calls <org>/<api>, ...'), so their tokens can reach them"
+            for repo in sorted(r for r, role in mine.items() if role in EDGE and r not in apis)]
     for repo, line in sorted(apis.items()):
-        if mine.get(repo) not in CALLERS:
-            out.append(f"Access: {repo} isn't an API or agent repo in this design")
+        role = mine.get(repo)
+        if role not in CALLERS:
+            out.append(f"Access: {repo} isn't an API, sign-in or agent repo in this design")
         out += [f"Access: {repo}: {p}" for p in line["problems"]]
-        if mine.get(repo) in ROLES and not line["permissions"]:
+        if role in ROLES and not line["permissions"]:
             out.append(f"Access: {repo} checks no permissions: every endpoint needs one, or is public")
+        if role in EDGE and line["permissions"]:
+            out.append(f"Access: {repo} is where people sign in, and the APIs it calls check permissions: "
+                       "give it calls only")
         for target in line["calls"]:
-            known = target in record["apis"] or (target in apis and mine.get(target) in ROLES)
+            known = target in record["apis"] or (target in apis and _serves(apis[target], mine.get(target)))
             if target == repo:
                 out.append(f"Access: {repo} calls itself")
             elif not known:
@@ -125,17 +141,25 @@ def design_findings(hld: str, repos: list[dict], record: dict | None = None) -> 
     granted = {p for v in [*roles.values(), *existing.values()] for p in v}
     out += [f"Access: no role grants any of {repo}'s permissions: nobody could call it"
             for repo, line in sorted(apis.items())
-            if mine.get(repo) in ROLES and line["permissions"] and not set(line["permissions"]) & granted]
+            if _serves(line, mine.get(repo)) and line["permissions"] and not set(line["permissions"]) & granted]
     return out
 
 
-def coder_instruction(hld: str, repo: str) -> str:
+def coder_instruction(hld: str, repo: str, role: str = "") -> str:
     line = parse(hld)["apis"].get(repo)
     if not line or line["problems"]:
         return ""
-    return (f" {PATH}: audience {_short(repo)}; every endpoint you serve, each with one of "
-            f"{line['permissions'] or ['public']} or `public`; calls {line['calls'] or []}. The template's middleware "
-            "denies an endpoint missing from it, so list them all.")
+    short = _short(repo)
+    if role in EDGE:
+        return (f" Sign-in: this repo is the realm's client {short} (BFF_CLIENT_ID {short}; its secret is the "
+                f"Secret {short}-keycloak, key clientSecret, which the realm makes). People's tokens carry the "
+                f"audiences of {line['calls'] or []}: call those APIs with the person's token, never another.")
+    what, var = ("every tool you serve ('TOOL <name>')", "MCP_AUDIENCE") if role == "mcp-server" else (
+        "every endpoint you serve ('METHOD /path', {id} for a path segment)", "APP_AUDIENCE")
+    return (f" {PATH}: audience {short}; {what}, each with one of "
+            f"{line['permissions'] or ['public']} or `public`; calls {[_short(c) for c in line['calls']]}. The "
+            f"template's middleware denies anything missing from it, so list them all. workload.yaml's "
+            f"{var} is {short}.")
 
 
 def stub_file(hld: str, repo: str) -> str:
@@ -146,7 +170,7 @@ def stub_file(hld: str, repo: str) -> str:
     area = _short(repo)
     endpoints = {f"{'GET' if p.endswith('.read') else 'POST'} /api/v1/{area}/{p.replace('.', '/')}": p
                  for p in line["permissions"]}
-    return yaml.safe_dump({"audience": area, "endpoints": {"GET /healthz": "public", **endpoints},
+    return yaml.safe_dump({"audience": area, "endpoints": {"GET /api/v1/status": "public", **endpoints},
                            "calls": [_short(c) for c in line["calls"]]}, sort_keys=False)
 
 
@@ -176,7 +200,7 @@ def config_findings(text: str, line: dict, repo: str) -> list[str]:
     allowed = set(line["permissions"]) | {"public"}
     for ep, perm in sorted(endpoints.items()):
         if not _ENDPOINT.match(str(ep)):
-            out.append(f"{PATH}: {ep!r} isn't 'METHOD /path'")
+            out.append(f"{PATH}: {ep!r} isn't 'METHOD /path' (or 'TOOL <name>' on an MCP server)")
         if perm not in allowed:
             out.append(f"{PATH}: {ep} needs {perm!r}, which the HLD's Access line doesn't declare")
     calls = sorted(str(c) for c in raw.get("calls") or [])
@@ -198,12 +222,26 @@ def build_findings(github, hld: str, results: dict, roles: dict[str, str] | None
         except Exception:  # noqa: BLE001 - unreadable counts as missing
             text = ""
         out += [f"{tid}: {f}" for f in config_findings(text or "", lines[r["repo"]], r["repo"])]
+        out += [f"{tid}: {f}" for f in audience_findings(github, r["repo"], r["branch"])]
     return out
+
+
+def audience_findings(github, repo: str, ref: str) -> list[str]:
+    """workload.yaml's APP_AUDIENCE (MCP_AUDIENCE on an MCP server) is the API's client: otherwise its
+    permissions are read for another API."""
+    try:
+        raw = _file(github.get_file(repo=repo, path="workload.yaml", ref=ref) or "") or {}
+    except Exception:  # noqa: BLE001 - no workload.yaml: nothing to compare
+        return []
+    rows = _dict(raw.get("configurations")).get("env") or []
+    return [f"workload.yaml: {e['name']} is {str(e.get('value'))!r}, not {_short(repo)!r} (access.yaml's audience)"
+            for e in rows if isinstance(e, dict) and e.get("name") in ("APP_AUDIENCE", "MCP_AUDIENCE")
+            and str(e.get("value")) != _short(repo)]
 
 
 def load_record(text: str) -> dict:
     """access/roles.yaml: the product's released APIs and roles.
-      apis:  {<org>/<repo>: {permissions: [<area>.<verb>, ...], calls: [<org>/<repo>, ...]}}
+      apis:  {<org>/<repo>: {kind: api|web|mobile|agent, permissions: [<area>.<verb>, ...], calls: [<org>/<repo>, ...]}}
       roles: {<Name>: [<area>.<verb>, ...]}
     Anything unreadable counts as nothing released."""
     raw = _file(text) or {}
@@ -211,7 +249,8 @@ def load_record(text: str) -> dict:
     return {
         "roles": {str(k): sorted({str(p) for p in v if _PERM.match(str(p))})
                   for k, v in roles.items() if isinstance(v, list)},
-        "apis": {str(k): {"permissions": sorted({str(p) for p in v.get("permissions") or [] if _PERM.match(str(p))}),
+        "apis": {str(k): {"kind": str(v.get("kind") or "api") if str(v.get("kind") or "api") in _KIND_NAMES else "api",
+                          "permissions": sorted({str(p) for p in v.get("permissions") or [] if _PERM.match(str(p))}),
                           "calls": sorted({str(c) for c in v.get("calls") or []})}
                  for k, v in apis.items() if isinstance(v, dict)},
     }
@@ -222,23 +261,32 @@ def dump_record(record: dict) -> str:
                            "roles": {k: sorted(v) for k, v in sorted(record["roles"].items())}}, sort_keys=False)
 
 
-def merged_record(record: dict | None, hld: str) -> dict:
+def merged_record(record: dict | None, hld: str, roles_of: dict[str, str] | None = None) -> dict:
     """The product's APIs and roles once this design is in. A role or an API only grows here: taking a
-    permission away from people is a change of its own, reviewed in the governance repo."""
+    permission away from people is a change of its own, reviewed in the governance repo. `roles_of`
+    (repo -> its role) says what kind of client each new line is: an API, a sign-in client, an agent."""
     record = record or {"apis": {}, "roles": {}}
     model = parse(hld)
     roles = {k: sorted(set(v)) for k, v in record.get("roles", {}).items()}
     for name, perms in model["roles"].items():
         roles[name] = sorted(set(roles.get(name, [])) | set(perms))
-    apis = {k: {"permissions": sorted(v["permissions"]), "calls": sorted(v["calls"])}
+    apis = {k: {"kind": v.get("kind", "api"), "permissions": sorted(v["permissions"]), "calls": sorted(v["calls"])}
             for k, v in record.get("apis", {}).items()}
     for repo, line in model["apis"].items():
         if line["problems"]:
             continue
-        old = apis.get(repo, {"permissions": [], "calls": []})
-        apis[repo] = {"permissions": sorted(set(old["permissions"]) | set(line["permissions"])),
+        old = apis.get(repo, {"kind": KINDS.get((roles_of or {}).get(repo, ""), "api"), "permissions": [], "calls": []})
+        apis[repo] = {"kind": old["kind"], "permissions": sorted(set(old["permissions"]) | set(line["permissions"])),
                       "calls": sorted(set(old["calls"]) | set(line["calls"]))}
     return {"apis": apis, "roles": roles}
+
+
+def roles_of(services, product_id: str) -> dict[str, str]:
+    """repo -> its role, for the product's repos (what kind of client each Access line is)."""
+    try:
+        return {r.name: r.role for r in services.settings.entry(product_id).repos}
+    except Exception:  # noqa: BLE001 - unknown product: every line counts as an API
+        return {}
 
 
 def propose_record(services, product_id: str, hld: str, *, feature_id: str) -> dict | None:
@@ -248,7 +296,7 @@ def propose_record(services, product_id: str, hld: str, *, feature_id: str) -> d
     src = services.governance.source
     sha = src.resolve(gov.org, gov.repo, gov.ref)
     current = load_record(src.read(gov.org, gov.repo, CATALOG, sha, optional=True) or "")
-    new = merged_record(current, hld)
+    new = merged_record(current, hld, roles_of(services, product_id))
     if new == current:
         return None
     title = f"{feature_id}: roles"
@@ -272,15 +320,49 @@ def _slug(name: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
 
 
-def realm_parameters(product_id: str, record: dict, hld: str) -> dict:
-    """The product's realm once this design is in: every API's permissions and calls, and every role.
-    A keycloak-realm Resource (platform-resources) turns them into Keycloak's own objects: a client per
-    API, its permissions as client roles, each role a composite of them, and an audience mapper plus
-    standard token exchange (RFC 8693) only on the clients allowed to call that API. Built from the
-    whole product, not just this feature, so binding it never drops another feature's API."""
-    merged = merged_record(record, hld)
-    apis = [{"audience": _slug(_short(r)), "permissions": sorted(a["permissions"]),
-             "calls": sorted(_slug(_short(c)) for c in a["calls"])}
-            for r, a in sorted(merged["apis"].items())]
-    roles = [{"name": k, "permissions": sorted(v)} for k, v in sorted(merged["roles"].items())]
-    return {"realm": _slug(product_id), "apis": apis, "roles": roles}
+def realm_parameters(product_id: str, record: dict, hld: str, roles: dict[str, str] | None = None) -> dict:
+    """The product's realm once this design is in, for the whole product (binding it never drops
+    another feature's client). A keycloak-realm Resource (platform-resources) turns it into Keycloak's
+    own objects:
+
+      apis   a confidential client per API (and per agent), its permissions as client roles, and
+             standard token exchange (RFC 8693) with an audience mapper only for the APIs it may call;
+      apps   where people sign in: a web app's BFF (a confidential client, code flow with PKCE) or a
+             mobile app (a public client with PKCE), with an audience mapper for each API it calls,
+             so people's tokens reach exactly those APIs. A mobile app's tokens also carry the BFF
+             it goes through. Redirect addresses differ per environment: the pipeline sets them on
+             each binding once the BFF is deployed there (`redirect_configs`);
+      roles  each of the product's roles, a composite of API permissions."""
+    merged = merged_record(record, hld, roles)
+    apis, apps = [], []
+    bffs = sorted(_slug(_short(r)) for r, a in merged["apis"].items() if a["kind"] == "web")
+    for repo, a in sorted(merged["apis"].items()):
+        calls = sorted(_slug(_short(c)) for c in a["calls"])
+        if a["kind"] in ("web", "mobile"):
+            apps.append({"client": _slug(_short(repo)), "kind": a["kind"],
+                         "calls": sorted(set(calls) | (set(bffs) if a["kind"] == "mobile" else set()))})
+        else:
+            apis.append({"audience": _slug(_short(repo)), "permissions": sorted(a["permissions"]), "calls": calls})
+    roles_out = [{"name": k, "permissions": sorted(v)} for k, v in sorted(merged["roles"].items())]
+    return {"realm": _slug(product_id), "apis": apis, "apps": apps, "roles": roles_out}
+
+
+def client_of(repo: str) -> str:
+    """A repo's client id in the product's realm."""
+    return _slug(_short(repo))
+
+
+SIGN_IN_PATH = "/login/oauth2/code/keycloak"  # the BFF template's callback (Spring's, registration keycloak)
+
+
+def redirect_configs(params: dict, urls: dict[str, str]) -> dict:
+    """The realm binding's per-environment settings: each web app's sign-in and sign-out addresses,
+    from its BFF's address in that environment ({client: url}). A web app whose BFF isn't deployed
+    there yet gets none, so nobody can sign in through it, rather than a guessed address."""
+    out = {}
+    for app in params.get("apps") or []:
+        url = (urls.get(app["client"]) or "").rstrip("/")
+        if app["kind"] == "web" and url.startswith("https://"):
+            out[app["client"]] = {"redirectUris": [url + SIGN_IN_PATH], "postLogoutRedirectUris": [url + "/*"],
+                                  "webOrigins": [url]}
+    return {"apps": out}
