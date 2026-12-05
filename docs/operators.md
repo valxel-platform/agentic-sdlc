@@ -295,6 +295,13 @@ How it behaves:
   - **Deploy, full mode:** EKS clusters, passing only the roles the stack makes. Crossplane's own
     Pod Identity role builds the catalog services.
   - **Agents:** AWS's `ViewOnlyAccess` (metadata, never data), tags and costs.
+  - **Grafana, optional:** with `VALXEL_GRAFANA_AWS_ROLE_ARN` set (the tools cluster's Grafana role, in
+    `VALXEL_AWS_ACCOUNT_ID`), the link also fills in `GrafanaPrincipalArn`, and the stack makes
+    `valxel-<workspace>-grafana-reader`: CloudWatch's metrics read, nothing else, trusting only that
+    role, for the products' dashboards. Google Cloud and Azure have the same option
+    (`VALXEL_GRAFANA_GCP_SERVICE_ACCOUNT`; `VALXEL_GRAFANA_AZURE_ISSUER` and `_SUBJECT`): Monitoring
+    Viewer on the project, or a `valxel-grafana` identity with Monitoring Data Reader. The platform's
+    tools clusters set these (platform-foundation docs/grafana.md).
 
   Valxel stores no AWS secret; sessions last 15 minutes. The hourly health check assumes the
   roles again, so a deleted stack shows within the hour, and reads the stack's version from its

@@ -154,13 +154,17 @@ for _tag in ("!Ref", "!Sub", "!GetAtt", "!If", "!Equals", "!Not", "!Join"):
         loader.construct_mapping(node) if isinstance(node, yaml.MappingNode) else loader.construct_scalar(node)))
 
 
+def _stack() -> dict:
+    return yaml.load((Path(__file__).parent.parent / "deploy" / "customer-stack.yaml").read_text(), Loader=_CfnLoader)
+
+
 def test_every_role_trusts_only_valxel_with_the_external_id_and_acts_only_on_tagged_resources():
-    t = yaml.load((Path(__file__).parent.parent / "deploy" / "customer-stack.yaml").read_text(), Loader=_CfnLoader)
+    t = _stack()
     roles = {k: v["Properties"] for k, v in t["Resources"].items() if v["Type"] == "AWS::IAM::Role"}
     assumed_by_valxel = {k for k, p in roles.items()
                          if any("AWS" in s["Principal"] for s in p["AssumeRolePolicyDocument"]["Statement"])}
-    assert assumed_by_valxel == {"AgentsRole", "DeployRoleLite", "DeployRoleFull"}
-    for k in assumed_by_valxel:
+    assert assumed_by_valxel == {"AgentsRole", "DeployRoleLite", "DeployRoleFull", "GrafanaReaderRole"}
+    for k in assumed_by_valxel - {"GrafanaReaderRole"}:
         [stmt] = roles[k]["AssumeRolePolicyDocument"]["Statement"]
         assert stmt["Principal"]["AWS"].endswith(":iam::${ValxelAccountId}:root")
         # Fix 3 (ADR 0008): the external ID alone isn't enough; only the tool's own role may assume.
@@ -176,6 +180,34 @@ def test_every_role_trusts_only_valxel_with_the_external_id_and_acts_only_on_tag
                                                                    "PassOnlyThisStacksRoles")]
         assert changing and all("valxel:workspace" in str(s.get("Condition")) for s in changing), k
     assert t["Parameters"]["ExternalId"]["NoEcho"] is True
+
+
+def test_grafana_reads_only_metrics_and_only_if_asked():
+    """Option: the tools cluster's Grafana role reads the products' CloudWatch metrics, nothing else."""
+    t = _stack()
+    r = t["Resources"]["GrafanaReaderRole"]
+    assert r["Condition"] == "Grafana" and t["Parameters"]["GrafanaPrincipalArn"]["Default"] == ""
+    p = r["Properties"]
+    [stmt] = p["AssumeRolePolicyDocument"]["Statement"]
+    assert stmt["Principal"]["AWS"].endswith(":iam::${ValxelAccountId}:root")
+    assert stmt["Condition"] == {"StringEquals": {"aws:PrincipalArn": "GrafanaPrincipalArn"}}
+    assert "ManagedPolicyArns" not in p and p["Path"] == "/valxel/"
+    [policy] = p["Policies"]
+    assert [s["Action"] for s in policy["PolicyDocument"]["Statement"]] == [["cloudwatch:GetMetricData",
+                                                                              "cloudwatch:ListMetrics"]]
+
+
+def test_the_launch_link_names_grafanas_role_when_there_is_one():
+    env = {"VALXEL_AWS_ACCOUNT_ID": "999999999999", "VALXEL_AWS_STACK_TEMPLATE_URL": TEMPLATE,
+           "VALXEL_AWS_PRINCIPAL_ARN": TOOL}
+    assert "GrafanaPrincipalArn" not in AwsConnect.from_env(env).launch_url(WS, external_id="x" * 20, mode="full",
+                                                                              region="us-east-1")
+    grafana = "arn:aws:iam::999999999999:role/valxel-platform-grafana"
+    url = AwsConnect.from_env(env | {"VALXEL_GRAFANA_AWS_ROLE_ARN": grafana}).launch_url(
+        WS, external_id="x" * 20, mode="full", region="us-east-1")
+    assert "param_GrafanaPrincipalArn=arn%3Aaws%3Aiam%3A%3A999999999999%3Arole%2Fvalxel-platform-grafana" in url
+    with pytest.raises(RuntimeError, match="VALXEL_GRAFANA_AWS_ROLE_ARN must be a role in Valxel's account"):
+        AwsConnect.from_env(env | {"VALXEL_GRAFANA_AWS_ROLE_ARN": "arn:aws:iam::111111111111:role/g"})
 
 
 def test_a_known_account_is_named_and_valxel_checks_it_by_itself(client, conns, sts):

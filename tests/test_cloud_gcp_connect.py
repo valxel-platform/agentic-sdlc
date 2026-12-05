@@ -312,3 +312,17 @@ def test_a_known_project_is_filled_in_and_valxel_checks_it_by_itself(client, gcp
     again = client.get(f"/api/workspaces/{WS}/connections/gcp/poll", params={"account": PROJECT}).json()
     assert again["status"] == "connected"
     assert client.get(f"/api/workspaces/{WS}/connections/github/poll", params={"account": "x"}).status_code == 404
+
+
+def test_the_command_lets_grafana_read_metrics_only_when_it_is_named():
+    env = {"VALXEL_GCP_SERVICE_ACCOUNT": VALXEL_SA}
+    plain = GcpConnect.from_env(env).command("wrkspc", external_id="x" * 20, mode="full", region="us-central1")
+    assert "valxel_grafana_service_account" not in plain
+    sa = "valxel-tools-grafana@valxel-tools.iam.gserviceaccount.com"
+    named = GcpConnect.from_env(env | {"VALXEL_GRAFANA_GCP_SERVICE_ACCOUNT": sa}).command(
+        "wrkspc", external_id="x" * 20, mode="full", region="us-central1")
+    assert f"-var valxel_grafana_service_account={sa}" in named
+    tf = (Path(__file__).parent.parent / "deploy" / "gcp-connect" / "main.tf").read_text()
+    grant = tf[tf.index('resource "google_project_iam_member" "grafana"'):]
+    grant = grant[:grant.index("\n}\n")]
+    assert 'role    = "roles/monitoring.viewer"' in grant and "count   = var.valxel_grafana_service_account" in grant
