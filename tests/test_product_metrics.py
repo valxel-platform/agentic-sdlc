@@ -30,7 +30,7 @@ class Gcp:
     def __init__(self):
         self.asked = []
 
-    def token(self, account, job):
+    def token(self, account, job, *, workspace):
         self.asked.append((account, job))
         return "gcp-token"
 

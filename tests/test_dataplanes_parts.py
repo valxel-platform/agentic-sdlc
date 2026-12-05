@@ -159,7 +159,7 @@ def test_a_plane_reporting_to_another_observability_plane_is_registered_again(mo
 
 def test_tokens_for_the_cluster_come_from_each_clouds_connection():
     calls = []
-    gcp = SimpleNamespace(token=lambda account, job: calls.append(("gcp", account, job)) or "g")
+    gcp = SimpleNamespace(token=lambda account, job, workspace="": calls.append(("gcp", account, job)) or "g")
     azure = SimpleNamespace(token=lambda account, job, reach, scope: calls.append(("azure", account, scope)) or "a")
     svc = SimpleNamespace(connections=SimpleNamespace(gcp=gcp, azure=azure))
     assert dataplanes.cluster_token(svc, "gcp", "p", {}) == "g"

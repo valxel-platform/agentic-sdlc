@@ -32,7 +32,7 @@ variable "region" {
 }
 
 variable "valxel_service_account" {
-  description = "Valxel's own service account (from the connections page): the only identity that may act as the accounts this makes."
+  description = "Your workspace's own Valxel service account (from the connections page): the only identity that may act as the accounts this makes. Other workspaces' accounts can't."
   type        = string
 }
 

@@ -511,6 +511,7 @@ class Connections:
         if mode not in ("lite", "full"):
             raise ConnectionError_("Choose lite or full mode")
         ext = self.external_id(workspace, actor)
+        self.gcp.ensure_account(workspace)  # the workspace's own Google account, which the template trusts
         out = {"url": self.gcp.launch_url(workspace, external_id=ext, mode=mode, region=region),
                "command": self.gcp.command(workspace, external_id=ext, mode=mode, region=region,
                                            project=account.strip().lower())}
@@ -679,9 +680,13 @@ def gcp_health(conns: Connections) -> Callable[[dict], str]:
         if conns.gcp is None:
             return "Google Cloud connections aren't set up on this Valxel any more"
         try:
-            conns.gcp.check(c["workspace"], account=c["account"], external_id=conns.external_id(c["workspace"]))
+            got = conns.gcp.check(c["workspace"], account=c["account"],
+                                  external_id=conns.external_id(c["workspace"]))
         except ConnectionError_ as exc:
             return str(exc)
+        if got.get("legacy"):
+            return ("Connect template out of date: it lets Valxel's own account act in this project for any "
+                    "workspace. Apply it again from the connections page; until then it keeps working")
         return ""
 
     return check

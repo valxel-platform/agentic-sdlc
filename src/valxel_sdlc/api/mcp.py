@@ -318,6 +318,12 @@ async def call_api(app: Any, signer: SessionSigner, person: dict, method: str, p
 
     need = required_scope(method, path)
     if scopes is not None:
+        from .. import authz
+
+        authz.shadow("assistant.call", authz.Subject(login=str(person.get("login", "")), kind="assistant",
+                                                     scopes=frozenset(scopes)),
+                     authz.Resource("route", f"{method.upper()} {path}"), {"needs": need},
+                     need is not None and need in scopes)
         if need is None:
             raise ScopeRefused(403, f"assistants can't reach {method.upper()} {path}")
         if need not in scopes:

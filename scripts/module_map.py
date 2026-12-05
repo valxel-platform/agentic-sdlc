@@ -250,6 +250,8 @@ CAPS = [
             "gate_decisions",
             "decisions",
             "separation",
+            "authz",
+            "authz.*",
             "thread_kinds",
             "progress",
             "profiles",
