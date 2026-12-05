@@ -181,7 +181,8 @@ class FeatureEngine(WatchingMixin, RoadmapMixin, OperationsMixin, CostsMixin, Re
         if getattr(services, "aws_tags", None) is None:
             from .ops.inventory import aws_tags_from_env
 
-            services.aws_tags = aws_tags_from_env()
+            ws = services.workspaces
+            services.aws_tags = aws_tags_from_env(getattr(ws, "workspace_of", None))
         # Scan upkeep: security findings on products' default branches (valxel_sdlc.upkeep).
         from .upkeep.service import Upkeep
 
