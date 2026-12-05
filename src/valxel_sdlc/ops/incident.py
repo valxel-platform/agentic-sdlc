@@ -190,7 +190,8 @@ def build_incident_graph(services, checkpointer=None):
                     # OpenChoreo's metrics modules there have no HTTP view: the templates' own metrics.
                     from ..product_metrics import fill_http
 
-                    observed = fill_http(observed, state["product_id"], rt, comp)
+                    observed = fill_http(observed, state["product_id"], rt, comp,
+                                         workspace=services.workspaces.workspace_of(state["product_id"]))
             except Exception as exc:
                 observed = {"available": False, "error": f"{type(exc).__name__}: {exc}"}
         try:

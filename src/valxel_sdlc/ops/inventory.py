@@ -43,15 +43,16 @@ def resource_kubectl(name: str, namespace: str | None) -> str:
     return f"kubectl get resourcereleasebindings -n {namespace or 'default'} -o wide | grep -w {name}"
 
 
-def aws_tags_from_env():
+def aws_tags_from_env(workspace_of=None):
     """The installation's cloud inventory, when it is set up: AWS's tagging API, Cloud Asset
-    Inventory, or Azure Resource Graph."""
+    Inventory, or Azure Resource Graph. `workspace_of(product_id)`: Google Cloud searches as the
+    product's workspace's own account (ADR 0014)."""
     from ..cloud import provider
 
     if provider() == "gcp":
         from ..cloud.gcp.inventory import from_env
 
-        return from_env()
+        return from_env(workspace_of=workspace_of)
     if provider() == "azure":
         from ..cloud.azure.inventory import from_env as azure_inventory
 

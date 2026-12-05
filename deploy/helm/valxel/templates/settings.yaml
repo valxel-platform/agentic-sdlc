@@ -26,6 +26,9 @@ data:
   {{- with .Values.cloud.serviceAccount }}
   VALXEL_GCP_SERVICE_ACCOUNT: {{ . | quote }}
   {{- end }}
+  {{- with .Values.cloud.workspaceProject }}
+  VALXEL_GCP_WORKSPACE_PROJECT: {{ . | quote }}
+  {{- end }}
   {{- with .Values.cloud.billingDataset }}
   VALXEL_GCP_BILLING_DATASET: {{ . | quote }}
   {{- end }}
