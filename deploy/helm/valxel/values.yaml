@@ -272,4 +272,7 @@ externalSecrets:
   enabled: false
   storeRef: {kind: ClusterSecretStore, name: default}
   refreshInterval: 1h
+  # Each: secret (the Secret's name) and key (a JSON secret in the store), data (single values:
+  # [{secretKey, remoteRef: {key, property}}]), or both; template builds keys from them, e.g. a
+  # DATABASE_URL from a database's rotated password: {DATABASE_URL: "postgresql://{{ .username }}:..."}.
   items: []                         # e.g. [{secret: valxel-tool, key: valxel/sdlc/tool}]
