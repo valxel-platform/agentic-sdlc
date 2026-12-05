@@ -221,6 +221,7 @@ class FakeGitHubApi:
         self.statuses: list[dict] = []
         self.check_runs: dict[str, list[dict]] = {}
         self.calls: list[tuple[str, str]] = []
+        self.rules: dict[str, list[dict]] = {}  # branch -> its active rules
 
     def open(self, req, timeout=None):
         method, url = req.get_method(), req.full_url
@@ -282,6 +283,8 @@ class FakeGitHubApi:
             return 200, {"check_runs": self.check_runs.get(mt.group(1), [])}
         if mt := re.fullmatch(r"/commits/(\w+)/status", p):
             return 200, {"statuses": [s for s in self.statuses if s["sha"] == mt.group(1)]}
+        if mt := re.fullmatch(r"/rules/branches/(.+)", p):
+            return 200, self.rules.get(mt.group(1).replace("%2F", "/"), [])
         if mt := re.fullmatch(r"/statuses/(\w+)", p):
             self.statuses.append({"sha": mt.group(1), **b})
             return 201, {}
@@ -504,3 +507,14 @@ def test_people_see_red_ci_only_when_the_agents_retries_run_out(engine, services
         "try 1 of 3)"]
     [stopped] = [e for e in events if e["node"] == "ci_wait" and e["kind"] == "failed"]
     assert stopped["stall"]["pattern"] == "repeating"
+
+
+def test_github_adapter_reads_required_checks_from_the_branch_rules():
+    api = FakeGitHubApi()
+    gh = GitHubRest(Tokens(), opener=api)
+    api.rules["main"] = [{"type": "pull_request", "parameters": {}},
+                         {"type": "required_status_checks", "parameters": {"required_status_checks": [
+                             {"context": "unit"}, {"context": "CodeQL", "integration_id": 1}]}}]
+    assert gh.required_checks(repo="o/r", branch="main") == ["unit", "CodeQL"]
+    assert gh.required_checks(repo="o/r", branch="dependabot/npm/x") is None  # no rules: the caller falls back
+    assert ("GET", "/repos/o/r/rules/branches/dependabot%2Fnpm%2Fx") in api.calls
