@@ -141,7 +141,8 @@ def test_proposals_are_checked_against_the_standards(tmp_path, gov_root):
         "- acme-clinic/cln-intake-api (provider): Already there [ADR-2]",
         "", "## Contracts", "- x", "", "## Diagram", "```mermaid",
         "flowchart LR\n  a[\"cln-intake-api\"]\n  b[\"cln-good-service\"]\n  c[\"cln-elsewhere\"]\n  d[\"Bad_Name\"]\n  e[\"cln-no-adr\"]",
-        "```"])
+        "```", "", "## Access", "- acme-clinic/cln-good-service: permissions consent.read; calls none",
+        "- role Consent reader: consent.read"])
     ctx = {"repos": [{"name": r.name, "role": r.role} for r in product.repos], "dependency_repos": [],
            "repo_policy": naming_policy(svc.settings.repos, product)}
     findings = " | ".join(run_checks("architecture", hld, ctx))

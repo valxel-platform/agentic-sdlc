@@ -113,7 +113,7 @@ def test_daily_snapshots_and_the_api(eng):
     client = TestClient(create_app(eng, auth=AuthConfig(mode="dev", secret="x" * 40), web_dist=None))
     client.post("/api/auth/dev-login", json={"login": "farmer", "orgs": ["acme-farm"]})
     inv = client.get("/api/inventory/FARM").json()
-    assert inv["summary"]["production"]["resources"] == 2
+    assert inv["summary"]["production"]["resources"] == 3  # with the product's Keycloak realm
     hist = client.get("/api/inventory/FARM/history").json()
     assert [h["day"] for h in hist] == ["2026-11-05", "2026-11-06"] and hist[-1]["per_env"]["production"]["components"] == 2
     csv = client.get("/api/inventory/FARM/export.csv")

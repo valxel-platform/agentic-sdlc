@@ -73,6 +73,20 @@ def released_datasets(services, product_id: str) -> list[dict]:
         return []
 
 
+def access_record(services, product_id: str) -> dict:
+    """The product's released APIs and roles (governance access/roles.yaml): the design reuses them
+    (access_model.py)."""
+    from ..access_model import CATALOG, load_record
+
+    try:
+        gov = services.settings.entry(product_id).governance
+        src = services.governance.source
+        sha = src.resolve(gov.org, gov.repo, gov.ref)
+        return load_record(src.read(gov.org, gov.repo, CATALOG, sha, optional=True) or "")
+    except Exception:  # noqa: BLE001 - no governance repo, or no roles yet: none to reuse
+        return {"apis": {}, "roles": {}}
+
+
 def feature_ctx(services, state: FeatureState, phase: str) -> dict:
     """Read-only snapshot a phase needs; artifact bodies are loaded from the store."""
     spec = PHASE_SPECS[phase]
@@ -91,6 +105,7 @@ def feature_ctx(services, state: FeatureState, phase: str) -> dict:
         "knowledge_text": knowledge_text,
         # The data contracts already released (governance datasets/): the design builds on them.
         "datasets": released_datasets(services, state["product_id"]) if phase in KNOWLEDGE_PHASES else [],
+        "access_record": access_record(services, state["product_id"]) if phase in KNOWLEDGE_PHASES else {},
         "feature_id": state["feature_id"],
         "product_id": state["product_id"],
         "product_name": product.name,
@@ -713,6 +728,34 @@ def agent_tools_findings(services, ctx: dict, results: dict) -> list[str]:
     return build_findings(services.github, ctx.get("hld_text") or "", results)
 
 
+def access_instruction(ctx: dict, task: dict) -> str:
+    """An API repo's access.yaml from the approved HLD (access_model.py)."""
+    from ..access_model import ROLES, coder_instruction
+
+    if task.get("role") not in ROLES:
+        return ""
+    return coder_instruction(ctx.get("hld_text") or "", task.get("repo", ""))
+
+
+def stub_access_file(services, ctx: dict, task: dict, branch: str) -> None:
+    """Stand-in coders push no code: the access.yaml one would write from the HLD (access_model.py)."""
+    from .. import access_model
+
+    text = access_model.stub_file(ctx.get("hld_text") or "", task["repo"])
+    if text:
+        services.github.put_file(repo=task["repo"], branch=branch, path=access_model.PATH, content=text,
+                                 message=f"{ctx['feature_id']} {task['id']}: access")
+
+
+def access_findings(services, ctx: dict, results: dict) -> list[str]:
+    """Deterministic: an API's access.yaml on its branch uses only its approved permissions and calls."""
+    from ..access_model import ROLES, build_findings
+
+    if not any(r.get("role") in ROLES for r in results.values()):
+        return []
+    return build_findings(services.github, ctx.get("hld_text") or "", results)
+
+
 def documents_instruction(ctx: dict, task: dict) -> str:
     """A document intake's intake.yaml from the approved HLD (documents.py)."""
     if task.get("role") != "document-intake":
@@ -889,6 +932,7 @@ def coder_tail(ctx: dict, task: dict, fix: list[str], mine: list[dict], live: bo
           + contracts_instruction(ctx, task) + schedule_instruction(ctx, task) + pipelines_instruction(ctx, task)
           + integration_instruction(ctx, task) + sandbox_instruction(ctx, task)
           + documents_instruction(ctx, task) + channels_instruction(ctx, task) + agent_tools_instruction(ctx, task)
+          + access_instruction(ctx, task)
           + " The summary is the PR description: what changed, and every flag, audit record and event"
             " type the change uses. " + diary.CODER + " " + sessions_instruction() + DESIGN_ISSUE
           + "\n\n" + structured.instruction(structured.CoderReply))
@@ -1049,6 +1093,8 @@ def build_build_subgraph(services):
             for path, content in templates.stub_tests(mine).items():
                 services.github.put_file(repo=task["repo"], branch=branch, path=path, content=content,
                                          message=f"{ctx['feature_id']} {task['id']}: tests")
+        if services.settings.mode == "stub" and not fail:
+            stub_access_file(services, ctx, task, branch)
         found = written_cases(services.github, task["repo"], branch, mine)
         from ..datasets import drift, parse_hld
 
@@ -1236,6 +1282,7 @@ def build_build_subgraph(services):
         findings += pipelines_findings(services, s["ctx"], results)
         findings += channels_findings(services, s["ctx"], results)
         findings += agent_tools_findings(services, s["ctx"], results)
+        findings += access_findings(services, s["ctx"], results)
         lines = [f"# Build: {s['ctx']['title']}", "", "## Pull requests"]
         lines += [f"- {rv['pr']['repo']}#{rv['pr']['number']} ({tid}) review {rv['score']:.2f}" + second_line(rv)
                   for tid, rv in sorted(reviews.items())]
@@ -1529,6 +1576,7 @@ def _knowledge_writeback(services, state: FeatureState, ctx: dict) -> list[dict]
             events.append(event("operate", "capacity_pr", pr["url"], files=pr["files"]))
     except Exception as exc:  # a proposal; never fail a released feature on it
         events.append(event("operate", "capacity_failed", f"{type(exc).__name__}: {exc}"))
+    events += _propose_roles(services, state, hld_ref)
     ux_ref = state.get("artifacts", {}).get("UX")
     if ux_ref:
         from ..design_record import propose_after_release
@@ -1540,6 +1588,20 @@ def _knowledge_writeback(services, state: FeatureState, ctx: dict) -> list[dict]
         except Exception as exc:
             events.append(event("operate", "design_record_failed", f"{type(exc).__name__}: {exc}"))
     return events
+
+
+def _propose_roles(services, state: FeatureState, hld_ref) -> list[dict]:
+    """After release: the APIs and roles G4 approved, to the product's access record (access_model.py)."""
+    from ..access_model import propose_record
+
+    if not hld_ref:
+        return []
+    try:
+        pr = propose_record(services, state["product_id"], services.artifacts.load(hld_ref),
+                            feature_id=state["feature_id"])
+    except Exception as exc:  # noqa: BLE001 - a proposal; never fail a released feature on it
+        return [event("operate", "roles_failed", f"{type(exc).__name__}: {exc}")]
+    return [event("operate", "roles_pr", pr["url"], files=pr["files"])] if pr else []
 
 
 def _propose_capacity(services, state: dict) -> dict | None:

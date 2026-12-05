@@ -57,7 +57,9 @@ class WaitChecker:
         own = ("acceptance", "screens")  # runs the tool asks for, not a component's own suite
         shas = {t["repo"]: t.get("sha", "") for t in q.get("targets") or [] if t.get("kind") not in own}
         perf = {t["repo"]: t.get("perf", "none") for t in q.get("targets") or [] if t.get("kind") not in own}
-        urls = {r["repo"].split("/", 1)[-1]: r.get("url", "") for r in results}
+        # Components only: a managed service (resource:<name>) has no URL to test against.
+        urls = {r["repo"].split("/", 1)[-1]: r.get("url", "") for r in results
+                if not str(r.get("repo", "")).startswith("resource:")}
         for t in q.get("targets") or []:
             if t.get("kind") != "screens":
                 continue
