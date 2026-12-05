@@ -79,6 +79,10 @@ spec:
               value: /var/run/valxel-broker/VALXEL_GIT_BROKER_KEY
             - name: VALXEL_EGRESS_GITHUB_DIRECT
               value: {{ .Values.egressProxy.githubDirect | toString | quote }}
+            # Asked every 10 seconds for sessions that ended, whose passes it then refuses
+            # (git_broker, fix 6); unanswered for two minutes, it refuses every pass.
+            - name: VALXEL_TOOL_URL
+              value: http://{{ include "valxel.apiHost" . }}:8080
           readinessProbe:
             tcpSocket: {port: proxy}
             periodSeconds: 10

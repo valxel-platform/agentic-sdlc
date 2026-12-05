@@ -23,7 +23,7 @@ from ...web.auth import (
     new_state,
     session_payload,
 )
-from ..models import DevLoginIn
+from ..models import AssistantIn, DevLoginIn
 
 
 def build(ctx: SimpleNamespace) -> APIRouter:
@@ -208,6 +208,48 @@ def build(ctx: SimpleNamespace) -> APIRouter:
         resp = JSONResponse({"ok": True})
         resp.delete_cookie(SESSION_COOKIE, path="/")
         return resp
+
+    def _logins(user: User) -> list[str]:
+        """The names a person's assistants know them by: their email (MCP and A2A sign in by it), and
+        their login."""
+        return sorted({x.lower() for x in (user.email, user.login) if x})
+
+    def _assistant_call(user: User) -> None:
+        if user.idp == "mcp":  # an assistant can't manage assistants, its own grant included
+            raise HTTPException(403, "Manage assistants in the web app, not through an assistant")
+
+    @api.get("/me/assistants")
+    def my_assistants(user: User = Depends(current_user)) -> list[dict]:
+        """The assistants you've connected (MCP and A2A clients): scopes, first and last use, revoked or not."""
+        _assistant_call(user)
+        grants = ctx.stores["assistant_grants"]
+        return [g for login in _logins(user) for g in grants.list(login)]
+
+    @api.post("/me/assistants/revoke")
+    def revoke_my_assistant(body: AssistantIn, user: User = Depends(current_user)) -> dict:
+        """Cut off one assistant within 30 seconds, its unexpired tokens included; your other
+        assistants and your sessions keep working (fix 5)."""
+        _assistant_call(user)
+        done = [login for login in _logins(user)
+                if ctx.stores["assistant_grants"].revoke(login, body.client, by=user.login,
+                                                         reason=body.reason or "revoked by its person")]
+        if not done:
+            raise HTTPException(404, f"No assistant {body.client} has acted for you")
+        eng().services.audit.record("assistant.revoke", actor=user.login, resource=("assistant", [body.client]),
+                                    client=body.client, details={"person": done, "reason": body.reason})
+        return {"revoked": body.client}
+
+    @api.post("/me/assistants/allow")
+    def allow_my_assistant(body: AssistantIn, user: User = Depends(current_user)) -> dict:
+        """Allow a revoked assistant again: deliberately, never on its next sign-in."""
+        _assistant_call(user)
+        done = [login for login in _logins(user)
+                if ctx.stores["assistant_grants"].allow(login, body.client, by=user.login)]
+        if not done:
+            raise HTTPException(404, f"{body.client} isn't revoked for you")
+        eng().services.audit.record("assistant.allow", actor=user.login, resource=("assistant", [body.client]),
+                                    client=body.client, details={"person": done})
+        return {"allowed": body.client}
 
     @api.get("/me")
     def me(user: User = Depends(current_user)) -> dict:

@@ -35,10 +35,13 @@ def make_context(engine: FeatureEngine | None, auth: AuthConfig | None, oauth: G
     auth = auth or AuthConfig.from_env()
     signer = SessionSigner(auth.ring())
     oauth = oauth or GitHubOAuth(auth)
+    from ..web.assistant_grants import MemoryGrants
     from ..web.sessions import MemorySessions
 
-    # Postgres once the engine has a database (api/app.py): intake chats, and revoked sessions.
-    stores: dict[str, Any] = {"intakes": IntakeStore(), "sessions": MemorySessions()}
+    # Postgres once the engine has a database (api/app.py): intake chats, revoked sessions, and the
+    # assistants people have connected.
+    stores: dict[str, Any] = {"intakes": IntakeStore(), "sessions": MemorySessions(),
+                              "assistant_grants": MemoryGrants()}
     team_seen: dict[tuple[str, str], float] = {}  # (team, login) -> until when GitHub's "yes" holds
 
     def eng() -> FeatureEngine:

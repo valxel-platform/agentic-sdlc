@@ -213,6 +213,7 @@ CAPS = [
             "sandbox",
             "egress_proxy",
             "git_broker",
+            "pause",
             "workspace",
             "context",
             "budgets",

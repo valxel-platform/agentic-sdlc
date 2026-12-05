@@ -14,7 +14,7 @@ from ...web.auth import (
     User,
 )
 from ..context import CONNECT_COOKIE
-from ..models import (WorkspaceIn, PlanIn, MemberIn, MemberUpdate, GroupIn, GroupMembers, AwsCheckIn, GcpCheckIn,
+from ..models import (AssistantIn, PauseIn, WorkspaceIn, PlanIn, MemberIn, MemberUpdate, GroupIn, GroupMembers, AwsCheckIn, GcpCheckIn,
                       AzureCheckIn, GatesIn, CloudAccountsIn)
 
 
@@ -99,6 +99,50 @@ def build(ctx: SimpleNamespace) -> APIRouter:
         admin_of(user, workspace)  # and from a strong sign-in
         return ws_call(wsx().set_plan, workspace, body.plan, actor=user.login)
 
+    # --- the kill switch (fix 8, valxel_sdlc.pause) --------------------------------------------
+    RESUME_SIGNIN_S = 3600  # resuming needs a sign-in within the last hour
+
+    @api.post("/workspaces/{workspace}/pause")
+    def pause_workspace(workspace: str, body: PauseIn, user: User = Depends(current_user)) -> dict:
+        """Stop the tool's agents in the workspace and keep them stopped: no new session, running
+        ones end within seconds, gate decisions wait. People keep reading. Any admin, from any
+        sign-in (or their assistant with the decide scope): stopping should never be hard."""
+        from ...workspaces import rank
+
+        if rank(role_in(user, workspace)) < rank("admin"):
+            raise HTTPException(403, f"Only {workspace}'s admins can pause it")
+        ws = ws_call(wsx().pause, workspace, actor=user.login, reason=body.reason)
+        eng().services.audit.record("workspace.pause", actor=user.login, resource=("workspace", [workspace]),
+                                    workspace=workspace, reason=body.reason[:300],
+                                    details={"via": "mcp"} if user.idp == "mcp" else None)
+        _tell_members(workspace, f"{workspace} was paused by {user.login}: {body.reason}")
+        return {"workspace": workspace, "paused": ws.get("paused")}
+
+    @api.post("/workspaces/{workspace}/resume")
+    def resume_workspace(workspace: str, body: PauseIn, user: User = Depends(current_user)) -> dict:
+        """Let the workspace's agents run again: an admin who signed in within the last hour, with a reason."""
+        import time as _time
+
+        admin_of(user, workspace)
+        if user.idp == "mcp" or _time.time() - (user.signed_in_at or 0) > RESUME_SIGNIN_S:
+            raise HTTPException(403, "Resuming a paused workspace needs a sign-in within the last hour, in the web app")
+        ws_call(wsx().resume, workspace, actor=user.login, reason=body.reason)
+        eng().services.audit.record("workspace.resume", actor=user.login, resource=("workspace", [workspace]),
+                                    workspace=workspace, reason=body.reason[:300])
+        _tell_members(workspace, f"{workspace} was resumed by {user.login}: {body.reason}")
+        return {"workspace": workspace, "paused": None}
+
+    def _tell_members(workspace: str, text: str) -> None:
+        n = getattr(eng().services, "notifier", None)
+        if n is None:
+            return
+        try:
+            for m in wsx().members(workspace):
+                if m.get("status") == "active" and m.get("email"):
+                    n.workspace_notice(m["email"], workspace=workspace, text=text)
+        except Exception:  # the pause stands whether or not the notice went out
+            log.exception("couldn't tell %s's members about its pause", workspace)
+
     @api.get("/workspaces/{workspace}/cloud-accounts")
     def cloud_accounts(workspace: str, user: User = Depends(current_user)) -> dict:
         """The workspace's two shared accounts: where every product that shares its clusters runs."""
@@ -180,6 +224,35 @@ def build(ctx: SimpleNamespace) -> APIRouter:
         eng().services.audit.record("session.revoke", actor=user.login, resource=("person", sorted(logins)),
                                     workspace=workspace, details={"member": member_id})
         return {"signed_out": sorted(logins)}
+
+    @api.get("/workspaces/{workspace}/members/{member_id}/assistants")
+    def member_assistants(workspace: str, member_id: str, user: User = Depends(current_user)) -> list[dict]:
+        """The assistants a member has connected (fix 5), for an admin of the workspace."""
+        admin_of(user, workspace)
+        m = wsx().member(workspace, member_id)
+        if m is None:
+            raise HTTPException(404, f"No member {member_id} in {workspace}")
+        logins = sorted({x.lower() for x in (m.get("github_login"), m.get("email")) if x})
+        return [g for login in logins for g in ctx.stores["assistant_grants"].list(login)]
+
+    @api.post("/workspaces/{workspace}/members/{member_id}/assistants/revoke")
+    def revoke_member_assistant(workspace: str, member_id: str, body: AssistantIn,
+                                user: User = Depends(current_user)) -> dict:
+        """Cut off one of a member's assistants within 30 seconds; their other assistants and their
+        sessions keep working (fix 5). The grant is the person's, so it applies wherever they work."""
+        admin_of(user, workspace)
+        m = wsx().member(workspace, member_id)
+        if m is None:
+            raise HTTPException(404, f"No member {member_id} in {workspace}")
+        logins = {x.lower() for x in (m.get("github_login"), m.get("email")) if x}
+        done = [login for login in sorted(logins) if ctx.stores["assistant_grants"].revoke(
+            login, body.client, by=user.login, reason=body.reason or f"revoked by an admin of {workspace}")]
+        if not done:
+            raise HTTPException(404, f"No assistant {body.client} has acted for {member_id}")
+        eng().services.audit.record("assistant.revoke", actor=user.login, resource=("assistant", [body.client]),
+                                    workspace=workspace, client=body.client,
+                                    details={"member": member_id, "person": done, "reason": body.reason})
+        return {"revoked": body.client, "member": member_id}
 
     @api.post("/workspaces/{workspace}/groups", status_code=201)
     def create_group(workspace: str, body: GroupIn, user: User = Depends(current_user)) -> dict:

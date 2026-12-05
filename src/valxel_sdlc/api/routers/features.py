@@ -321,7 +321,10 @@ def build(ctx: SimpleNamespace) -> APIRouter:
             except (KeyError, RuntimeError, InvalidDecision, PermissionError) as exc:
                 # A fixed reason per kind of failure: the exception's text stays in the log.
                 log.info("batch approval skipped %s: %s", ref.feature_id, exc)
+                from ...pause import WorkspacePaused
+
                 why = ("no longer waiting for a decision" if isinstance(exc, KeyError)
+                       else "the workspace is paused" if isinstance(exc, WorkspacePaused)
                        else "you wrote this work: another approver decides it" if isinstance(exc, PermissionError)
                        else "doesn't take this decision" if isinstance(exc, InvalidDecision)
                        else "running right now: try again in a moment")

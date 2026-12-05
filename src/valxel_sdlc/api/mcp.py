@@ -19,6 +19,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import threading
 import time
 from dataclasses import dataclass, field
@@ -237,10 +238,14 @@ def settings_from_env(auth: AuthConfig, var: str = "VALXEL_MCP_CLIENT_IDS", path
 
 
 def strict_problems(env, auth_mode: str) -> list[str]:
-    """Strict mode: on an OIDC provider, /mcp and /a2a name their audience explicitly."""
+    """Strict mode: on an OIDC provider, /mcp and /a2a name their audience explicitly; and no
+    assistant gets every scope by default."""
+    out = (["VALXEL_MCP_LEGACY_SCOPES is on: a token without Valxel's scopes would be treated as read, intent and "
+            "decide. Turn it off; clients ask for valxel.read, valxel.intent or valxel.decide"]
+           if legacy_scopes(env) else [])
     if auth_mode != "oidc":
-        return []
-    return [f"{var} is set but {var.replace('CLIENT_IDS', 'AUDIENCE')} isn't: name the audience the identity "
+        return out
+    return out + [f"{var} is set but {var.replace('CLIENT_IDS', 'AUDIENCE')} isn't: name the audience the identity "
             "provider puts in access tokens for this resource, so a token for another API is refused"
             for var in ("VALXEL_MCP_CLIENT_IDS", "VALXEL_A2A_CLIENT_IDS")
             if env.get(var, "").strip() and not env.get(var.replace("CLIENT_IDS", "AUDIENCE"), "").strip()]
@@ -252,16 +257,76 @@ class ApiError(Exception):
         self.status, self.detail = status, detail
 
 
+class ScopeRefused(ApiError):
+    """The assistant's token lacks the scope the route needs (fix 4): a 403 the API never saw."""
+
+
+# Fix 4 (ADR 0008): what the person let this assistant do. Each route an assistant reaches needs
+# one scope; a route not listed is refused. intent and decide include read. A scope only narrows:
+# the API still checks the person's own rights on every call.
+SCOPES = ("read", "intent", "decide")
+_ROUTES = [(m, re.compile(f"^{p}$"), scope) for m, p, scope in [
+    ("GET", r"/me", "read"), ("GET", r"/inbox", "read"), ("GET", r"/features", "read"),
+    ("GET", r"/features/[^/]+", "read"), ("GET", r"/features/[^/]+/artifacts/[^/]+", "read"),
+    ("GET", r"/features/[^/]+/decisions/[^/]+/brief", "read"), ("GET", r"/features/[^/]+/trace", "read"),
+    ("GET", r"/intake", "read"), ("GET", r"/intake/[^/]+", "read"),
+    ("POST", r"/intake", "intent"), ("POST", r"/intake/[^/]+/messages", "intent"),
+    ("POST", r"/intake/[^/]+/submit", "intent"), ("POST", r"/incidents", "intent"),
+    ("POST", r"/features/[^/]+/decisions/[^/]+", "decide"),
+    ("POST", r"/workspaces/[^/]+/pause", "decide"),  # the kill switch (fix 8): an admin's, with decide
+]]
+
+
+def required_scope(method: str, path: str) -> str | None:
+    """The scope a route needs, or None: not a route assistants may reach."""
+    return next((scope for m, rx, scope in _ROUTES if m == method.upper() and rx.match(path)), None)
+
+
+def scope_names(kind: str, env=None) -> dict[str, str]:
+    """The token scope that grants each of SCOPES: VALXEL_MCP_SCOPE_READ and so on, else valxel.read
+    (Cognito: valxel/read, its resource server's prefix)."""
+    env = env if env is not None else os.environ
+    sep = "/" if kind == "cognito" else "."
+    return {s: env.get(f"VALXEL_MCP_SCOPE_{s.upper()}", "").strip() or f"valxel{sep}{s}" for s in SCOPES}
+
+
+def granted(token_scope_list: list[str], names: dict[str, str], legacy: bool = False) -> frozenset[str]:
+    """Which of SCOPES a token grants. legacy (VALXEL_MCP_LEGACY_SCOPES=on, for one release): a token
+    with none of Valxel's scopes gets all three, as before scopes existed."""
+    have = {s for s, name in names.items() if name in token_scope_list}
+    if not have and legacy:
+        return frozenset(SCOPES)
+    if have & {"intent", "decide"}:
+        have.add("read")
+    return frozenset(have)
+
+
+def legacy_scopes(env=None) -> bool:
+    env = env if env is not None else os.environ
+    return env.get("VALXEL_MCP_LEGACY_SCOPES", "").strip().lower() == "on"
+
+
 async def call_api(app: Any, signer: SessionSigner, person: dict, method: str, path: str, body: dict | None = None,
-                   params: dict | None = None, *, via: str = "mcp", via_client: str = "") -> Any:
+                   params: dict | None = None, *, via: str = "mcp", via_client: str = "",
+                   scopes: frozenset[str] | None = None) -> Any:
     """`app`'s API as `person`, in-process: its own rules decide what they may see and do. `via` and
     `client` (the OAuth client the token was issued to) ride in the signed session, so the audit
-    trail records which assistant or agent acted for the person (valxel_sdlc.audit_events)."""
+    trail records which assistant or agent acted for the person (valxel_sdlc.audit_events).
+    `scopes` (granted()) is what the token lets the assistant do: the route's scope must be in it
+    (fix 4), checked here, before the API, on every call."""
     import httpx
 
+    need = required_scope(method, path)
+    if scopes is not None:
+        if need is None:
+            raise ScopeRefused(403, f"assistants can't reach {method.upper()} {path}")
+        if need not in scopes:
+            raise ScopeRefused(403, f"this assistant wasn't granted the {need} scope; the person can grant it "
+                                    "when they connect it")
     # A session for this one call, never sent anywhere. idp mcp marks what it decides (api/routers/features.py).
     cookie = signer.dumps({**person, "orgs": [], "teams": [], "avatar_url": "", "idp": "mcp",
-                           "via": via, "client": via_client[:300], "exp": int(time.time()) + 60})
+                           "via": via, "client": via_client[:300], "scope": need or "",
+                           "exp": int(time.time()) + 60})
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://valxel.internal",
                                  cookies={SESSION_COOKIE: cookie}, timeout=60) as client:
         r = await client.request(method, "/api" + path, json=body, params=params)
@@ -274,9 +339,12 @@ async def call_api(app: Any, signer: SessionSigner, person: dict, method: str, p
     return r.json() if r.headers.get("content-type", "").startswith("application/json") else r.text
 
 
-def build(app: Any, signer: SessionSigner, verifier: PersonVerifier, resource: str, refused=None) -> Any:
-    """The MCP server, its tools calling `app` (the API) as the token's person. `refused(why)`
-    records a token turned away (valxel_sdlc.audit_events)."""
+def build(app: Any, signer: SessionSigner, verifier: PersonVerifier, resource: str, refused=None, grants=None) -> Any:
+    """The MCP server, its tools calling `app` (the API) as the token's person, within the token's
+    scopes (fix 4). `refused(why)` records a token or a call turned away (valxel_sdlc.audit_events).
+    `grants()` is the assistant grants store (web/assistant_grants.py, fix 5): a client the person or
+    an admin revoked is refused, whatever its token."""
+    names, legacy = scope_names(verifier.kind), legacy_scopes()
     from mcp.server.auth.middleware.auth_context import get_access_token
     from mcp.server.auth.provider import AccessToken
     from mcp.server.auth.settings import AuthSettings
@@ -290,13 +358,18 @@ def build(app: Any, signer: SessionSigner, verifier: PersonVerifier, resource: s
             try:
                 person = await anyio.to_thread.run_sync(verifier.person, token)
                 claims = verifier.claims(token)
-            except NotAPerson:
+                client = str(claims.get("client_id") or claims.get("azp"))
+                if grants is not None and not await anyio.to_thread.run_sync(
+                        grants().use, person["login"], client, token_scopes(claims)):
+                    raise NotAPerson("this assistant was revoked for the person")
+            except NotAPerson as exc:
                 if refused is not None:
-                    await anyio.to_thread.run_sync(refused, "not a person's token")
+                    why = str(exc) if "revoked" in str(exc) else "not a person's token"
+                    await anyio.to_thread.run_sync(refused, why)
                 return None
             except Exception:  # noqa: BLE001 - the user pool unreachable: no access, never an error page
                 return None
-            return AccessToken(token=token, client_id=str(claims.get("client_id") or claims.get("azp")),
+            return AccessToken(token=token, client_id=client,
                                scopes=token_scopes(claims),
                                expires_at=int(claims["exp"]), subject=str(claims["sub"]),
                                claims={"person": person})
@@ -321,7 +394,14 @@ def build(app: Any, signer: SessionSigner, verifier: PersonVerifier, resource: s
             raise ToolError("Sign in first")
         try:
             return await call_api(app, signer, person, method, path, body, params, via="mcp",
-                                  via_client=str(getattr(token, "client_id", "") or ""))
+                                  via_client=str(getattr(token, "client_id", "") or ""),
+                                  scopes=granted(list(getattr(token, "scopes", None) or []), names, legacy))
+        except ScopeRefused as exc:
+            if refused is not None:
+                import anyio
+
+                await anyio.to_thread.run_sync(refused, str(exc.detail))
+            raise ToolError(str(exc)) from exc
         except ApiError as exc:
             raise ToolError(str(exc)) from exc
 
@@ -383,6 +463,12 @@ def build(app: Any, signer: SessionSigner, verifier: PersonVerifier, resource: s
     async def submit_intent(intent_id: str) -> dict:
         """Submit a finished intent: it becomes a feature in its product's pipeline."""
         return await call("POST", f"/intake/{intent_id}/submit", {})
+
+    @server.tool()
+    async def pause_workspace(workspace: str, reason: str) -> dict:
+        """Stop Valxel's agents in a workspace you're an admin of, at once: for prompt injection or a
+        runaway. Ask the person first. Resuming is in the web app, after a recent sign-in."""
+        return await call("POST", f"/workspaces/{workspace}/pause", {"reason": reason})
 
     @server.tool()
     async def intents() -> list[dict]:

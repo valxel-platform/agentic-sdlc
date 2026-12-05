@@ -24,6 +24,7 @@ import json
 import re
 import secrets
 import threading
+import time
 import uuid
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -35,6 +36,8 @@ ROLES = ("viewer", "member", "approver", "admin", "owner")
 GATES = ("g0", "g1", "g2", "g3", "g4", "g5", "g6", "security", "oncall")
 DEFAULT_GROUPS = ("Product", "Design", "Architecture", "Security", "Release", "On-call", "Support")
 STATUSES = ("invited", "active", "suspended")
+PAUSE_CACHE_S = 10  # how long a process trusts its answer to "is this workspace paused?"
+_paused_cache: dict[str, tuple[float, dict | None]] = {}
 
 
 class WorkspaceError(ValueError):
@@ -266,6 +269,48 @@ class Workspaces:
                 self.set_group(workspace, slug(g), members=[*self.group(workspace, slug(g))["members"], m["id"]],
                                actor=actor)
         return ws
+
+    # ------------------------------------------------------------- the kill switch (fix 8)
+    def pause(self, workspace: str, *, actor: str, reason: str) -> dict:
+        """Stop the tool's agents in this workspace and keep them stopped (ADR 0008, fix 8): no new
+        agent session starts, running ones are ended at their next step or keep-alive, and gate
+        decisions are held. People keep reading. Resumed only by resume()."""
+        ws = self.get(workspace)
+        if not ws:
+            raise WorkspaceError(f"No workspace {workspace}")
+        if not reason.strip():
+            raise WorkspaceError("Say why the workspace is paused: the people in it see the reason")
+        if not ws.get("paused"):
+            ws = {**ws, "paused": {"at": now(), "by": actor, "reason": reason.strip()[:300]}}
+            self.store.put("workspace", workspace, "", ws)
+            self.store.audit(workspace, actor, "workspace.pause", {"reason": reason.strip()[:300]})
+        _paused_cache.pop(workspace, None)
+        return ws
+
+    def resume(self, workspace: str, *, actor: str, reason: str) -> dict:
+        ws = self.get(workspace)
+        if not ws:
+            raise WorkspaceError(f"No workspace {workspace}")
+        if not reason.strip():
+            raise WorkspaceError("Say why the workspace is resumed")
+        if ws.get("paused"):
+            ws = {k: v for k, v in ws.items() if k != "paused"}
+            self.store.put("workspace", workspace, "", ws)
+            self.store.audit(workspace, actor, "workspace.resume", {"reason": reason.strip()[:300]})
+        _paused_cache.pop(workspace, None)
+        return ws
+
+    def paused(self, workspace: str) -> dict | None:
+        """{at, by, reason} while the workspace is paused, else None. Read at most every PAUSE_CACHE_S
+        seconds per process: checked on every session step."""
+        if not workspace:
+            return None
+        hit = _paused_cache.get(workspace)
+        if hit and hit[0] > time.monotonic():
+            return hit[1]
+        got = (self.get(workspace) or {}).get("paused") or None
+        _paused_cache[workspace] = (time.monotonic() + PAUSE_CACHE_S, got)
+        return got
 
     def set_plan(self, workspace: str, plan: str, *, actor: str) -> dict:
         """A hosted workspace moves between Lite and Full (valxel_sdlc.billing). Self-hosted isn't a

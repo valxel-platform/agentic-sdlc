@@ -40,7 +40,8 @@ class FakePool:
 def token(**over):
     now = int(time.time())
     claims = {"iss": ISSUER, "sub": "sub-ana", "token_use": "access", "client_id": "mcp-client",
-              "username": "sub-ana", "scope": "openid email profile", "iat": now, "auth_time": now, "exp": now + 600,
+              "username": "sub-ana", "scope": "openid email profile valxel/read valxel/intent valxel/decide",
+              "iat": now, "auth_time": now, "exp": now + 600,
               **over}
     return jwt.encode({k: v for k, v in claims.items() if v is not None}, KEY, algorithm="RS256", headers={"kid": "k1"})
 

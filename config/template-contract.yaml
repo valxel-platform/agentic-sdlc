@@ -45,6 +45,18 @@ capabilities:
     roles: deployed
     says: "the image's SBOM, and a failed build on high or critical vulnerabilities with a fix"
     marker: "grype"
+  # VX-17 (ADR 0008, fixes 11 and 12): an agent's call to an MCP server carries a token for that one
+  # server, and the server refuses any call without it.
+  per-server-tokens:
+    area: security
+    roles: [agent]
+    says: "every MCP call carries a token exchanged for that one server (RFC 8693), checked in CI: only the tool host opens MCP connections, a deployed agent refuses a server without an audience, no fixed token in code"
+    marker: "TokenExchange"
+  caller-auth:
+    area: security
+    roles: [mcp-server]
+    says: "every call needs the workload's identity and a person's token for this server, with refusal tests for no token, another audience, a missing scope and another tenant's records"
+    marker: "require_caller"
   supply-chain-pins:
     area: security
     roles: deployed

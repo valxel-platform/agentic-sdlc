@@ -325,12 +325,22 @@ class Brokered:
         self.inner = inner
 
     def run(self, spec: dict, on_step=None) -> dict:
-        from .git_broker import broker_spec
+        from .git_broker import broker_spec, end_session
 
-        spec = broker_spec(spec)
-        if on_step and "on_step" in inspect.signature(self.inner.run).parameters:
-            return self.inner.run(spec, on_step=on_step)
-        return self.inner.run(spec)
+        brokered = broker_spec(spec)
+        try:
+            if on_step and "on_step" in inspect.signature(self.inner.run).parameters:
+                return self.inner.run(brokered, on_step=on_step)
+            return self.inner.run(brokered)
+        finally:
+            # However it ended: its pass refused at the proxy, its GitHub tokens revoked (fix 6).
+            try:
+                done = end_session(spec)
+                if done["failed"]:
+                    log.warning("session %s: %d GitHub token(s) not revoked; they expire within the hour",
+                                done["ended"], done["failed"])
+            except Exception:  # the pass still expires; never fail the session's result
+                log.exception("session %s: ending its git access failed", spec.get("id"))
 
 
 def run_with_steps(spec: dict, on_step) -> dict:

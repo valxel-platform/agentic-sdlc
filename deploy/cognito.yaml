@@ -162,6 +162,19 @@ Resources:
         RefreshToken: days
     DependsOn: [Domain]
 
+  # What a person lets an assistant do (ADR 0008, fix 4): read, start work, or decide gates. The
+  # consent screen names the scopes the assistant asks for; Valxel checks them on every call.
+  ValxelScopes:
+    Type: AWS::Cognito::UserPoolResourceServer
+    Properties:
+      UserPoolId: !Ref UserPool
+      Identifier: valxel
+      Name: Valxel
+      Scopes:
+        - {ScopeName: read, ScopeDescription: Read what you can see}
+        - {ScopeName: intent, ScopeDescription: Describe changes and report incidents for you}
+        - {ScopeName: decide, ScopeDescription: Decide gates you approve}
+
   # People's assistants reach Valxel at <PublicUrl>/mcp as the person who signed in (api/mcp.py).
   # A public client: PKCE instead of a secret, and the code flow only, so every token it gets
   # belongs to a person. No client-credentials flow: an agent with no person behind it never gets in.
@@ -173,7 +186,7 @@ Resources:
       GenerateSecret: false
       AllowedOAuthFlowsUserPoolClient: true
       AllowedOAuthFlows: [code]
-      AllowedOAuthScopes: [openid, email, profile]
+      AllowedOAuthScopes: [openid, email, profile, valxel/read, valxel/intent, valxel/decide]
       CallbackURLs: !Ref McpCallbackUrls
       SupportedIdentityProviders: !If
         - WithGoogle
@@ -189,7 +202,7 @@ Resources:
         IdToken: hours
         AccessToken: hours
         RefreshToken: days
-    DependsOn: [Domain]
+    DependsOn: [Domain, ValxelScopes]
 
   Branding:
     Type: AWS::Cognito::ManagedLoginBranding

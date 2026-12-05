@@ -19,8 +19,13 @@ instead of tokens:
 - Push (git-receive-pack) only to the session's own repository; fetch only from the repositories
   the session was given. Nothing else on github.com is reachable through the broker, and the
   proxy no longer tunnels to github.com directly (egress_proxy.allow_list).
-- Stateless: any proxy replica opens any pass; nothing to register or clean up. A pass expires
-  with the session (its timeout plus a margin), and the tokens in it within the hour anyway.
+- A pass expires with the session (its timeout plus a margin), and the tokens in it within the hour
+  anyway. When a session ends sooner (finished, failed, killed), its pass stops working at once
+  (fix 6, ADR 0008): the tool revokes its installation tokens at GitHub (they're minted per
+  session, never shared) and records the session as ended; every proxy replica polls the tool for
+  ended sessions (`ended_since`) and refuses their passes. A proxy that can't reach the tool for
+  STALE_S seconds refuses every pass: a revocation that silently stops working is worse than a
+  short git outage (decision D3).
 - Every brokered request is logged by the proxy with the session, repository, operation and bytes.
 
 Without the broker, sessions clone from github.com with the token as before: laptops without the
@@ -41,6 +46,9 @@ PREFIX = "vxg1."  # a pass, version 1
 _REPO = re.compile(r"[A-Za-z0-9-]{1,39}/[A-Za-z0-9_.-]{1,100}")
 _URL = re.compile(r"https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?")
 MARGIN_S = 900  # a pass outlives its session's timeout by this much
+POLL_S = 10  # how often a proxy asks the tool for ended sessions
+STALE_S = 120  # a proxy that hasn't heard from the tool for this long refuses every pass
+ENDED_PATH = "/internal/sessions/ended"
 
 
 @dataclass
@@ -150,6 +158,108 @@ def broker_spec(spec: dict, env=None, now: float | None = None) -> dict:
     if reads:
         out["read_checkouts"] = [{**rc, "token": p, "via": u} for rc in reads]
     return out
+
+
+def ended_token(k: bytes) -> str:
+    """The bearer the proxy sends for ENDED_PATH: derived from the broker key, which only the tool and
+    the proxy hold, so no other secret is needed and nothing else can read the list."""
+    import hashlib
+    import hmac
+
+    return hmac.new(k, b"valxel ended sessions v1", hashlib.sha256).hexdigest()
+
+
+class EndedSessions:
+    """Sessions that ended before their passes expired, in this process (one replica, tests). Each
+    entry is kept until its pass would have expired anyway, so the list stays small."""
+
+    def __init__(self) -> None:
+        import threading
+
+        self._lock = threading.Lock()
+        self.rows: list[tuple[int, str, int]] = []  # (seq, session, until)
+
+    def add(self, session: str, until: int) -> None:
+        with self._lock:
+            now = int(time.time())
+            self.rows = [r for r in self.rows if r[2] > now]
+            seq = (self.rows[-1][0] if self.rows else int(time.time() * 1000)) + 1
+            self.rows.append((seq, session, int(until)))
+
+    def since(self, cursor: int) -> tuple[list[dict], int]:
+        with self._lock:
+            rows = [r for r in self.rows if r[0] > cursor]
+        return [{"session": s, "until": u} for _, s, u in rows], max([cursor, *(r[0] for r in rows)])
+
+
+class PostgresEndedSessions:
+    """Ended sessions for every tool replica (the proxy asks any of them). Platform-wide, like
+    session revocations."""
+
+    DDL = ("create table if not exists valxel_ended_sessions (seq bigserial primary key, session text not null,"
+           " until bigint not null, at timestamptz not null default now())",)
+
+    def __init__(self, pool) -> None:
+        self.pool = pool
+        with pool.connection() as conn:
+            for statement in self.DDL:
+                conn.execute(statement)
+
+    def add(self, session: str, until: int) -> None:
+        with self.pool.connection() as conn:
+            conn.execute("insert into valxel_ended_sessions (session, until) values (%s, %s)", (session, int(until)))
+            conn.execute("delete from valxel_ended_sessions where until < %s", (int(time.time()),))
+
+    def since(self, cursor: int) -> tuple[list[dict], int]:
+        with self.pool.connection() as conn:
+            rows = conn.execute("select seq, session, until from valxel_ended_sessions where seq > %s"
+                                " order by seq limit 5000", (int(cursor),)).fetchall()
+        rows = [dict(r) if isinstance(r, dict) else {"seq": r[0], "session": r[1], "until": r[2]} for r in rows]
+        return ([{"session": r["session"], "until": int(r["until"])} for r in rows],
+                max([int(cursor), *(int(r["seq"]) for r in rows)]))
+
+
+_ENDED: dict[str, EndedSessions | PostgresEndedSessions] = {"store": EndedSessions()}
+
+
+def use_ended_store(store) -> None:
+    """The tool's database store, once it has one (api/app.py prepare)."""
+    _ENDED["store"] = store
+
+
+def ended_store():
+    return _ENDED["store"]
+
+
+def revoke_github_token(token: str, *, opener=None) -> bool:
+    """Revoke one installation token at GitHub (DELETE /installation/token, authenticated with the
+    token itself). False when GitHub didn't confirm; the token still expires within the hour."""
+    from urllib.request import Request, build_opener
+
+    if not token or token.startswith(PREFIX):
+        return False
+    req = Request("https://api.github.com/installation/token", method="DELETE",
+                  headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
+                           "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "valxel-sdlc"})
+    try:
+        with (opener or build_opener()).open(req, timeout=10) as resp:
+            return resp.status == 204
+    except Exception as exc:  # noqa: BLE001 - 401: already expired or revoked; either way it's dead
+        return getattr(exc, "code", 0) == 401
+
+
+def end_session(spec: dict, *, now: float | None = None, revoke=None) -> dict:
+    """At a session's end, however it ended: its pass is refused from the next proxy poll, and the
+    GitHub tokens in it are revoked. Returns {"ended": session, "revoked": n, "failed": n}."""
+    sid = str(spec.get("id") or "")
+    tokens = {str(item.get("token", "")) for item in [spec.get("checkout") or {}, *(spec.get("read_checkouts") or [])]}
+    tokens.discard("")
+    if sid:
+        until = int((time.time() if now is None else now) + int(spec.get("timeout_s", 3600)) + MARGIN_S)
+        ended_store().add(sid, until)
+    revoke = revoke or revoke_github_token
+    done = [revoke(t) for t in sorted(tokens)]
+    return {"ended": sid, "revoked": sum(done), "failed": len(done) - sum(done)}
 
 
 def remote_url(repo: str, via: str = "") -> str:

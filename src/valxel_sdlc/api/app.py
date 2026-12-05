@@ -161,6 +161,9 @@ def prepare(engine: FeatureEngine, pool: Any, *, auth_mode: str) -> None:
         from ..web.sessions import PostgresSessions
 
         PostgresSessions(pool)  # revoked sessions: the platform's, not a workspace's
+        from ..git_broker import PostgresEndedSessions, use_ended_store
+
+        use_ended_store(PostgresEndedSessions(pool))  # sessions whose git passes the proxy refuses (fix 6)
         # Every table exists now: turn row-level security on (VALXEL_TENANCY=rls) or off.
         tenancy.apply(pool, engine.services.settings.registry)
         if tenancy.enforced():
@@ -203,11 +206,13 @@ def create_app(engine: FeatureEngine | None = None, auth: AuthConfig | None = No
             if state["pool"] is not None:
                 from ..intake import PostgresIntakeStore
                 from ..tenancy import PLATFORM, bound
+                from ..web.assistant_grants import PostgresGrants
                 from ..web.sessions import PostgresSessions
 
                 with bound(PLATFORM):
                     stores["intakes"] = PostgresIntakeStore(state["pool"])
                     stores["sessions"] = PostgresSessions(state["pool"])
+                    stores["assistant_grants"] = PostgresGrants(state["pool"])
                     from ..web.oidc_provider import PostgresCodes, PostgresRefresh
 
                     stores["oidc_codes"] = PostgresCodes(state["pool"])  # Grafana's and MLflow's sign-ins
@@ -276,6 +281,26 @@ def create_app(engine: FeatureEngine | None = None, auth: AuthConfig | None = No
             metrics.request(request.method, route if route.startswith("/api/") or route == "unmatched"
                             else "/api" + route, status, time.monotonic() - started)
 
+    @app.get("/internal/sessions/ended", include_in_schema=False)
+    def ended_sessions(request: Request, since: int = 0):
+        """Sessions that ended before their git passes expired, for the egress proxy (git_broker,
+        fix 6). The bearer is derived from the broker key, which only the tool and the proxy hold;
+        without the broker there is nothing here. Network policy lets only the proxy reach it."""
+        import hmac
+
+        from fastapi.responses import JSONResponse, Response
+
+        from ..git_broker import ended_store, ended_token, key
+
+        k = key()
+        got = request.headers.get("authorization", "").removeprefix("Bearer ").strip()
+        if not k:
+            return Response(status_code=404)
+        if not hmac.compare_digest(got.encode(), ended_token(k).encode()):
+            return Response(status_code=401)
+        rows, cursor = ended_store().since(max(0, int(since)))
+        return JSONResponse({"ended": rows, "cursor": cursor})
+
     @app.get("/metrics", include_in_schema=False)
     def prometheus_metrics(request: Request):
         """Prometheus text for this replica (valxel_sdlc.metrics), with VALXEL_METRICS_TOKEN as a
@@ -339,7 +364,8 @@ def create_app(engine: FeatureEngine | None = None, auth: AuthConfig | None = No
             actor_type="user" if who else "service", resource=(rtype, list(params.values()) or [route]),
             outcome=outcome, workspace=params.get("workspace", ""), product=params.get("product_id", ""),
             client=str(session.get("client") or "") if via else "",
-            details={"route": route, "status": status, "via": via})
+            details={"route": route, "status": status, "via": via,
+                     **({"scope": str(session.get("scope") or "")} if via else {})})
 
     @app.middleware("http")
     async def trace_requests(request: Request, call_next):
@@ -394,7 +420,8 @@ def create_app(engine: FeatureEngine | None = None, auth: AuthConfig | None = No
                                           kind=mcp_settings["kind"], profile=mcp_settings["profile"],
                                           audience=mcp_settings["audience"])
         mcp_server = mcp_api.build(app, ctx.signer, verifier, mcp_settings["resource"],
-                                   refused=lambda why: _refused_token("mcp", why))
+                                   refused=lambda why: _refused_token("mcp", why),
+                                   grants=lambda: ctx.stores["assistant_grants"])
         mcp_app = mcp_server.streamable_http_app(streamable_http_path="/mcp", stateless_http=True, json_response=True,
                                                  host=urlparse(auth.public_url).hostname or "127.0.0.1")
         # Its own routes (with its bearer-token middleware), ahead of the web app's catch-all.
@@ -410,7 +437,8 @@ def create_app(engine: FeatureEngine | None = None, auth: AuthConfig | None = No
                                               a2a_settings["client_ids"], kind=a2a_settings["kind"],
                                               profile=a2a_settings["profile"], audience=a2a_settings["audience"])
         app.router.routes[:0] = a2a.build(app, ctx.signer, a2a_verifier, auth.public_url, app.version,
-                                          refused=lambda why: _refused_token("a2a", why))
+                                          refused=lambda why: _refused_token("a2a", why),
+                                          grants=lambda: ctx.stores["assistant_grants"])
 
     # --- web app ---
     if web_dist and (web_dist / "index.html").is_file():

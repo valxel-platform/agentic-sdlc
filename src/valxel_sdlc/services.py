@@ -126,8 +126,10 @@ class Services:
 
             runtime = TracedRuntime(runtime, self.telemetry)
         from .metrics import MeteredRuntime
+        from .pause import PausableRuntime
 
-        return MeteredRuntime(runtime)  # each session counted, by role and how it ended
+        # Each session counted, by role and how it ended; none for a paused workspace (fix 8).
+        return PausableRuntime(MeteredRuntime(runtime), getattr(self.workspaces, "paused", None))
 
     def roles_for(self, role: str, data_class: str, variant: str = "") -> list[str]:
         """The role, then its fallbacks for when its provider is unavailable."""

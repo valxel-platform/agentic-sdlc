@@ -628,6 +628,14 @@ class FeatureEngine(WatchingMixin, RoadmapMixin, OperationsMixin, CostsMixin, Re
                update: dict | None = None) -> dict:
         if self.is_running(feature_id):
             raise RuntimeError(f"{feature_id} is still running; decide once it is waiting")
+        ws = self.services.workspaces
+        paused, workspace_of = getattr(ws, "paused", None), getattr(ws, "workspace_of", None)
+        held = paused(workspace_of(self.view(feature_id)["product_id"])) if paused and workspace_of else None
+        if held:  # the kill switch (fix 8): decisions wait until it's resumed
+            from .pause import WorkspacePaused
+
+            raise WorkspacePaused(f"the workspace is paused ({held.get('reason', '')}): decisions wait until it's "
+                                  "resumed")
         item = self.item(feature_id, interrupt_id)
         if item["type"] == "external":
             raise RuntimeError(f"{feature_id} is waiting on {item.get('label', 'an external system')}, not a person")
