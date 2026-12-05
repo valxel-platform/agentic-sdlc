@@ -36,6 +36,12 @@ variable "valxel_service_account" {
   type        = string
 }
 
+variable "valxel_grafana_service_account" {
+  description = "Optional: the tools cluster's Grafana service account (from Valxel's connections page). With it, Grafana may read this project's metrics (Monitoring Viewer) and nothing else, for your products' dashboards."
+  type        = string
+  default     = ""
+}
+
 variable "billing_dataset" {
   description = "Make the BigQuery dataset for the Cloud Billing export (once per billing account: set false in your other projects)."
   type        = bool

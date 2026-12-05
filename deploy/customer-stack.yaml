@@ -30,10 +30,18 @@ Parameters:
     Type: String
     AllowedValues: [lite, full]
     Description: "lite: your products run on VMs; full: on EKS clusters with managed services"
+  GrafanaPrincipalArn:
+    Type: String
+    Default: ""
+    Description: >-
+      Optional: the tools cluster's Grafana role (from Valxel's connections page). With it, that role
+      may read your products' CloudWatch metrics and nothing else, for their dashboards.
+    AllowedPattern: "^(arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+)?$"
 
 Conditions:
   Lite: !Equals [!Ref Mode, lite]
   Full: !Equals [!Ref Mode, full]
+  Grafana: !Not [!Equals [!Ref GrafanaPrincipalArn, ""]]
 
 Resources:
   # What agents read: resource metadata (never data in buckets, tables or queues), tags and costs.
@@ -280,8 +288,42 @@ Resources:
       Tags:
         - { Key: "valxel:workspace", Value: !Ref WorkspaceId }
 
+  # Products' dashboards: the tools cluster's Grafana reads metrics here through CloudWatch's PromQL
+  # API, and nothing else (not logs, traces, or any resource). It trusts that one role in Valxel's
+  # account. No external ID: Grafana's request signer can't send one, and the role reads only
+  # metrics, which Grafana's proxy then limits to each product's own (project=).
+  GrafanaReaderRole:
+    Type: AWS::IAM::Role
+    Condition: Grafana
+    Properties:
+      RoleName: !Sub "valxel-${WorkspaceId}-grafana-reader"
+      Path: /valxel/
+      Description: Valxel's Grafana reads your products' CloudWatch metrics; nothing else
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { AWS: !Sub "arn:${AWS::Partition}:iam::${ValxelAccountId}:root" }
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals: { "aws:PrincipalArn": !Ref GrafanaPrincipalArn }
+      Policies:
+        - PolicyName: promql
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [cloudwatch:GetMetricData, cloudwatch:ListMetrics]
+                Resource: "*"
+      Tags:
+        - { Key: "valxel:workspace", Value: !Ref WorkspaceId }
+
 Outputs:
   DeployRoleArn:
     Value: !If [Lite, !GetAtt DeployRoleLite.Arn, !GetAtt DeployRoleFull.Arn]
   AgentsRoleArn:
     Value: !GetAtt AgentsRole.Arn
+  GrafanaReaderRoleArn:
+    Condition: Grafana
+    Value: !GetAtt GrafanaReaderRole.Arn

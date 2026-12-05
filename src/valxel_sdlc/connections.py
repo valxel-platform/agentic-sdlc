@@ -196,6 +196,7 @@ class AwsConnect:
             raise RuntimeError(f"VALXEL_AWS_PRINCIPAL_ARN must be a role in Valxel's account {valxel_account}, "
                                f"not {principal_arn!r}")
         self.valxel_account, self.template_url, self.principal_arn = valxel_account, template_url, principal_arn
+        self.grafana_arn = ""
         if assume is None or stack_version is None:
             from .cloud.aws.accounts import stack_version as read_version
             from .cloud.aws.accounts import sts_assume
@@ -214,7 +215,14 @@ class AwsConnect:
         if not principal:
             raise RuntimeError("VALXEL_AWS_PRINCIPAL_ARN is not set: the connect stack's roles trust only the tool's "
                                "own role, so name it (arn:aws:iam::<Valxel account>:role/<the tool's role>)")
-        return cls(valxel_account=acct, template_url=url, principal_arn=principal)
+        made = cls(valxel_account=acct, template_url=url, principal_arn=principal)
+        # The tools cluster's Grafana role, which the stack may let read products' metrics (optional).
+        grafana = env.get("VALXEL_GRAFANA_AWS_ROLE_ARN", "").strip()
+        if grafana and f":iam::{acct}:role/" not in grafana:
+            raise RuntimeError(f"VALXEL_GRAFANA_AWS_ROLE_ARN must be a role in Valxel's account {acct}, "
+                               f"not {grafana!r}")
+        made.grafana_arn = grafana
+        return made
 
     @staticmethod
     def roles(workspace: str, account: str) -> dict[str, str]:
@@ -225,7 +233,8 @@ class AwsConnect:
         q = urlencode({"templateURL": self.template_url, "stackName": f"valxel-{workspace}",
                        "param_ValxelAccountId": self.valxel_account, "param_ValxelPrincipalArn": self.principal_arn,
                        "param_ExternalId": external_id,
-                       "param_WorkspaceId": workspace, "param_Mode": mode})
+                       "param_WorkspaceId": workspace, "param_Mode": mode,
+                       **({"param_GrafanaPrincipalArn": self.grafana_arn} if self.grafana_arn else {})})
         return f"https://console.aws.amazon.com/cloudformation/home?region={quote(region)}#/stacks/quickcreate?{q}"
 
     def check(self, workspace: str, *, account: str, external_id: str) -> dict:

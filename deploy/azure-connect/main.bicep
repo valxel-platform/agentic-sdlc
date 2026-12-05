@@ -53,6 +53,12 @@ param valxelIssuer string
 @description('Valxel\'s service account, as that issuer names it')
 param valxelSubject string
 
+@description('Optional: the tools cluster\'s OIDC issuer, for its Grafana (from Valxel\'s connections page). With it and grafanaSubject, Grafana may read your Azure Monitor workspaces\' metrics and nothing else.')
+param grafanaIssuer string = ''
+
+@description('Optional: Grafana\'s service account in the tools cluster, e.g. system:serviceaccount:grafana:grafana.')
+param grafanaSubject string = ''
+
 param location string = deployment().location
 
 var tags = {
@@ -142,6 +148,22 @@ module identities 'identities.bicep' = {
     tags: tags
     valxelIssuer: valxelIssuer
     valxelSubject: valxelSubject
+    grafanaIssuer: grafanaIssuer
+    grafanaSubject: grafanaSubject
+  }
+}
+
+var grafana = !empty(grafanaIssuer) && !empty(grafanaSubject)
+
+// Products' dashboards: the tools cluster's Grafana reads your Azure Monitor workspaces' metrics
+// (PromQL) as valxel-grafana, and nothing else. Optional.
+resource grafanaRoleAssignment 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (grafana) {
+  name: guid(subscription().id, 'valxel-grafana', role.monitoringDataReader)
+  properties: {
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', role.monitoringDataReader)
+    principalId: identities.outputs.grafanaPrincipalId
+    principalType: 'ServicePrincipal'
+    description: 'Valxel Grafana (metrics only) for workspace ${workspace}'
   }
 }
 
@@ -224,6 +246,7 @@ output connection object = {
   tenant: tenant().tenantId
   deployClientId: identities.outputs.deployClientId
   agentsClientId: identities.outputs.agentsClientId
+  grafanaClientId: identities.outputs.grafanaClientId
 }
 
 @description('Full mode: the data plane\'s identities and its state account (Valxel reads these when it checks the connection)')

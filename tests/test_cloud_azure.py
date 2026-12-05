@@ -579,3 +579,16 @@ def test_a_known_subscription_is_selected_and_its_output_comes_back_by_itself(cl
         assert anon.post(path, content=b"not json", headers={"Content-Type": "application/json"}).status_code == 400
     page = client.get(poll, params={"account": SUB}).json()
     assert page["status"] == "connected" and page["connection"]["reach"]["mode"] == "full"
+
+
+def test_the_command_lets_grafana_read_metrics_only_when_it_is_named():
+    env = {"VALXEL_AZURE_FEDERATION_ISSUER": "https://issuer.example", "VALXEL_AZURE_FEDERATION_SUBJECT": "sub"}
+    plain = AzureConnect.from_env(env).command("wrkspc", external_id="x" * 20, mode="full", region="eastus2")
+    assert "grafanaIssuer" not in plain
+    named = AzureConnect.from_env(env | {"VALXEL_GRAFANA_AZURE_ISSUER": "https://aks.example/oidc",
+                                         "VALXEL_GRAFANA_AZURE_SUBJECT": "system:serviceaccount:grafana:grafana"}
+                                  ).command("wrkspc", external_id="x" * 20, mode="full", region="eastus2")
+    assert "grafanaIssuer=https://aks.example/oidc grafanaSubject=system:serviceaccount:grafana:grafana" in named
+    bicep = (Path(__file__).parent.parent / "deploy" / "azure-connect" / "main.bicep").read_text()
+    grant = bicep[bicep.index("resource grafanaRoleAssignment"):]
+    assert "if (grafana)" in grant.split("\n", 1)[0] and "role.monitoringDataReader" in grant.split("}\n}", 1)[0]

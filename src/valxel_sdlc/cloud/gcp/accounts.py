@@ -118,6 +118,7 @@ class GcpConnect:
                  create: Callable[[str, str, str, str], dict] | None = None,
                  own: Callable[[], str] | None = None) -> None:
         self.valxel_service_account, self.repo = valxel_service_account, repo
+        self.grafana_service_account = ""  # the tools cluster's Grafana, which may read metrics (optional)
         # Where the workspaces' own accounts live (ADR 0014); "" = not yet: the old single-account path.
         self.workspace_project = workspace_project
         self._impersonate = impersonate or impersonated_token
@@ -129,8 +130,12 @@ class GcpConnect:
     def from_env(cls, env: Any = None) -> GcpConnect | None:
         env = env if env is not None else os.environ
         sa = env.get("VALXEL_GCP_SERVICE_ACCOUNT", "")
-        return cls(valxel_service_account=sa, repo=env.get("VALXEL_GCP_CONNECT_REPO") or REPO,
-                   workspace_project=env.get("VALXEL_GCP_WORKSPACE_PROJECT", "").strip()) if sa else None
+        if not sa:
+            return None
+        made = cls(valxel_service_account=sa, repo=env.get("VALXEL_GCP_CONNECT_REPO") or REPO,
+                   workspace_project=env.get("VALXEL_GCP_WORKSPACE_PROJECT", "").strip())
+        made.grafana_service_account = env.get("VALXEL_GRAFANA_GCP_SERVICE_ACCOUNT", "").strip()
+        return made
 
     @staticmethod
     def roles(workspace: str, account: str) -> dict[str, str]:
@@ -174,6 +179,8 @@ class GcpConnect:
         args = {"project": project or "YOUR_PROJECT_ID", "workspace": workspace,
                 "connect_label": connect_label(external_id),
                 "mode": mode, "region": region, "valxel_service_account": self.for_workspace(workspace)}
+        if self.grafana_service_account:
+            args["valxel_grafana_service_account"] = self.grafana_service_account
         return "terraform init && terraform apply " + " ".join(f"-var {k}={v}" for k, v in args.items())
 
     def _token_for(self, workspace: str, target: str) -> tuple[str, bool]:
