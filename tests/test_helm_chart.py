@@ -83,6 +83,31 @@ def test_every_process_is_hardened_and_runs_images_by_digest(sets):
     assert session["runtimeClassName"] == "gvisor" and session["automountServiceAccountToken"] is False
 
 
+def test_a_secret_can_be_built_from_single_values_in_the_store(tmp_path):
+    values = tmp_path / "es.yaml"
+    values.write_text(Path(CI_VALUES).read_text() + """
+externalSecrets:
+  enabled: true
+  items:
+    - secret: valxel-tool
+      key: valxel/tools/sdlc/env
+      data:
+        - {secretKey: password, remoteRef: {key: "rds!db-1", property: password}}
+      template:
+        DATABASE_URL: "postgresql://admin:{{ .password | urlquery }}@db:5432/valxel_sdlc"
+    - secret: valxel-provisioner
+      key: valxel/tools/provisioner
+""")
+    docs = [d for d in _render(values=values) if d["kind"] == "ExternalSecret"]
+    tool = next(d for d in docs if d["metadata"]["name"] == "valxel-tool")
+    assert tool["spec"]["dataFrom"] == [{"extract": {"key": "valxel/tools/sdlc/env"}}]
+    assert tool["spec"]["data"][0]["remoteRef"] == {"key": "rds!db-1", "property": "password"}
+    assert tool["spec"]["target"]["template"]["mergePolicy"] == "Merge"
+    assert "{{ .password | urlquery }}" in tool["spec"]["target"]["template"]["data"]["DATABASE_URL"]
+    plain = next(d for d in docs if d["metadata"]["name"] == "valxel-provisioner")
+    assert "template" not in plain["spec"]["target"] and "data" not in plain["spec"]
+
+
 PINNED = "ghcr.io/valxel-platform/agentic-sdlc:main@sha256:" + "5" * 64
 
 
