@@ -639,6 +639,8 @@ def _main(argv: list[str] | None = None, *, github=None) -> int:
                                          "someone who left")
     se.add_argument("action", choices=["revoke"])
     se.add_argument("login", help="Their GitHub login, or the email they sign in with")
+    authz_p = sub.add_parser("authz", help="Who may do what (ADR 0015): the rules, and where each is decided today")
+    authz_p.add_argument("action", choices=["rules"])
     asg = sub.add_parser("assistants", help="Cut off one assistant (an MCP or A2A client) for someone (DATABASE_URL)")
     asg.add_argument("action", choices=["revoke"])
     asg.add_argument("login", help="The email they sign in with")
@@ -867,6 +869,12 @@ def _main(argv: list[str] | None = None, *, github=None) -> int:
         return _revoke_sessions(args.login)
     if args.cmd == "assistants":
         return _revoke_assistant(args.login, args.client)
+    if args.cmd == "authz":
+        from .authz.rules import table
+
+        for row in table():
+            print(f"{row['action']}\n  {row['says']}\n  today: {row['today']}")
+        return 0
     if args.cmd == "glitchtip-token":
         from .ops.error_tracking import token_for
 

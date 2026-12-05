@@ -21,7 +21,7 @@ dates are when the decision took effect.
 | [0012](0012-every-release-rolls-back-one-image.md) | Every release can be rolled back to the image before it: the schema expands, then contracts | Accepted |
 | [0013](0013-observability-plan-at-g4.md) | Each component's targets, alerts and dashboard are decided at G4, from a template catalog | Accepted |
 | [0014](0014-a-google-service-account-per-workspace.md) | On Google Cloud, the tool reaches each workspace's projects as that workspace's own service account | Accepted |
-| [0015](0015-one-policy-decision-point.md) | Who may do what is decided in one function, written as plain Python rules | Proposed |
+| [0015](0015-one-policy-decision-point.md) | Who may do what is decided in one function, written as plain Python rules | Accepted |
 
 Write a new one from [the template](template.md): the context (what forces the choice), the
 decision, what else was considered, and what follows from it, good and bad. Link it from here.
