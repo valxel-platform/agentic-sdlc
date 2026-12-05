@@ -57,6 +57,12 @@ capabilities:
     roles: [mcp-server]
     says: "every call needs the workload's identity and a person's token for this server, with refusal tests for no token, another audience, a missing scope and another tenant's records"
     marker: "require_caller"
+  # Fix 13 (ADR 0008): who may call a product's API is drawn up at G4 and checked in the API itself.
+  access-model:
+    area: security
+    roles: [provider, bff, mcp-server]
+    says: "every endpoint needs the permission access.yaml names for it (or `public`), from the token's own client roles for this audience; an endpoint missing from access.yaml is refused, with refusal tests for no permission, another audience and an unlisted endpoint"
+    marker: "access.yaml"
   supply-chain-pins:
     area: security
     roles: deployed

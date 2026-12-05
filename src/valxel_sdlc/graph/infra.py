@@ -147,12 +147,28 @@ def aws_plan(services, state: FeatureState, snap, ref) -> list[dict]:
                  if r.role == CODE_SANDBOX]
     reporting = [r.name.split("/", 1)[-1] for lane in snap.lanes().values() for r in lane.repos
                  if r.role == "reporting"]
-    if not snap.aws_catalog and not sandboxes:
+    hld = services.artifacts.load(ref)
+    out = [] if not snap.aws_catalog and not sandboxes else resources.plan(
+        hld, snap.aws_catalog or {}, _resource_owner(snap), product_id=state["product_id"],
+        feature_id=state["feature_id"], data_class=snap.product.data_class, code_sandboxes=sandboxes,
+        existing=_existing_types(services, snap), reporting=reporting)
+    return out + realm_plan(services, state, snap, hld)
+
+
+def realm_plan(services, state: FeatureState, snap, hld: str) -> list[dict]:
+    """The product's Keycloak realm, when the design names who may call its APIs (access_model.py):
+    one keycloak-realm Resource for the whole product, bound like any other Resource."""
+    from .. import access_model
+    from .phase import access_record
+
+    if not access_model.parse(hld)["apis"]:
         return []
-    return resources.plan(services.artifacts.load(ref), snap.aws_catalog or {}, _resource_owner(snap),
-                          product_id=state["product_id"], feature_id=state["feature_id"],
-                          data_class=snap.product.data_class, code_sandboxes=sandboxes,
-                          existing=_existing_types(services, snap), reporting=reporting)
+    params = access_model.realm_parameters(state["product_id"], access_record(services, state["product_id"]), hld)
+    owner = next((a["audience"] for a in params["apis"]), "")
+    project, namespace = _resource_owner(snap)(owner)
+    return [{"name": f"{params['realm']}-realm", "type": access_model.RESOURCE_TYPE, "project": project,
+             "namespace": namespace, "owner": owner, "stateful": True, "parameters": params, "sizes": {},
+             "outputs": {"issuer": "the realm's issuer URL, which every API's token check is set to"}}]
 
 
 def _existing_types(services, snap) -> dict[str, str]:

@@ -297,7 +297,7 @@ CAPS = [
             "pipelines",
             "store",
             "sandboxes",
-            "agent_tools",
+            "agent_tools", "access_model",
             "resources",
             "capacity",
             "environments",
