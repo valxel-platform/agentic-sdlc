@@ -74,6 +74,7 @@ class GcpConnect:
                  impersonate: Callable[[str, str], str] | None = None,
                  read: Callable[[str, str], dict] | None = None) -> None:
         self.valxel_service_account, self.repo = valxel_service_account, repo
+        self.grafana_service_account = ""  # the tools cluster's Grafana, which may read metrics (optional)
         self._impersonate = impersonate or impersonated_token
         self._read = read or read_account
 
@@ -81,7 +82,11 @@ class GcpConnect:
     def from_env(cls, env: Any = None) -> GcpConnect | None:
         env = env if env is not None else os.environ
         sa = env.get("VALXEL_GCP_SERVICE_ACCOUNT", "")
-        return cls(valxel_service_account=sa, repo=env.get("VALXEL_GCP_CONNECT_REPO") or REPO) if sa else None
+        if not sa:
+            return None
+        made = cls(valxel_service_account=sa, repo=env.get("VALXEL_GCP_CONNECT_REPO") or REPO)
+        made.grafana_service_account = env.get("VALXEL_GRAFANA_GCP_SERVICE_ACCOUNT", "").strip()
+        return made
 
     @staticmethod
     def roles(workspace: str, account: str) -> dict[str, str]:
@@ -100,6 +105,8 @@ class GcpConnect:
         args = {"project": project or "YOUR_PROJECT_ID", "workspace": workspace,
                 "connect_label": connect_label(external_id),
                 "mode": mode, "region": region, "valxel_service_account": self.valxel_service_account}
+        if self.grafana_service_account:
+            args["valxel_grafana_service_account"] = self.grafana_service_account
         return "terraform init && terraform apply " + " ".join(f"-var {k}={v}" for k, v in args.items())
 
     def token(self, account: str, job: str) -> str:

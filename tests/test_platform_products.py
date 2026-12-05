@@ -30,6 +30,8 @@ def test_the_file_takes_the_registry_data_class_and_the_runtime_accounts():
     assert f == {"product": "FARM", "project": "farm", "data_class": "general",
                  "planes": {"nonprod": {"account": "111111111111", "region": "us-east-1"},
                             "prod": {"account": "222222222222", "region": "us-east-1"}}}
+    # A workspace's product names its workspace on AWS: Grafana reads as valxel-<it>-grafana-reader there.
+    assert pp.product_file("FARM", "general", AWS, "acme")["workspace"] == "acme"
     gcp = pp.product_file("CLN", "phi", {"provider": "gcp",
                                          "accounts": {"staging": "acme-cln-np", "production": "acme-cln-p"}})
     assert gcp["planes"] == {"nonprod": {"project": "acme-cln-np"}, "prod": {"project": "acme-cln-p"}}

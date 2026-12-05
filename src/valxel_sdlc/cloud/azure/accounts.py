@@ -114,6 +114,7 @@ class AzureConnect:
         # connections store, for the cost and inventory reads.
         # Late-bound: set_reach may run after this connect is made.
         self.reach_of = reach_of or (lambda subscription: _reach(subscription))  # noqa: PLW0108
+        self.grafana: tuple[str, str] = ("", "")
 
     @classmethod
     def from_env(cls, env: Any = None) -> AzureConnect | None:
@@ -121,8 +122,13 @@ class AzureConnect:
         issuer, subject = env.get("VALXEL_AZURE_FEDERATION_ISSUER", ""), env.get("VALXEL_AZURE_FEDERATION_SUBJECT", "")
         if not (issuer and subject):
             return None
-        return cls(issuer=issuer, subject=subject, token_file=env.get("AZURE_FEDERATED_TOKEN_FILE", ""),
+        made = cls(issuer=issuer, subject=subject, token_file=env.get("AZURE_FEDERATED_TOKEN_FILE", ""),
                    repo=env.get("VALXEL_AZURE_CONNECT_REPO") or REPO)
+        # The tools cluster's Grafana, which the template may let read metrics (optional): its cluster's
+        # OIDC issuer and its service account there.
+        made.grafana = (env.get("VALXEL_GRAFANA_AZURE_ISSUER", "").strip(),
+                        env.get("VALXEL_GRAFANA_AZURE_SUBJECT", "").strip())
+        return made
 
     @staticmethod
     def roles(workspace: str, account: str) -> dict[str, str]:
@@ -139,6 +145,9 @@ class AzureConnect:
         template's output back, so the subscription is checked and connected with nothing pasted."""
         params = {"workspace": workspace, "connectLabel": connect_label(external_id), "mode": mode,
                   "valxelIssuer": self.issuer, "valxelSubject": self.subject}
+        issuer, subject = self.grafana
+        if issuer and subject:
+            params.update(grafanaIssuer=issuer, grafanaSubject=subject)
         select = f"az account set --subscription {subscription} && " if subscription else ""
         send = (f" | curl -fsS -X POST -H 'Content-Type: application/json' --data @- '{callback}'"
                 if callback else "")

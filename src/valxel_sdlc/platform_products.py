@@ -39,8 +39,10 @@ class NotPossible(Exception):
     """The product's file can't be written yet; the message says why."""
 
 
-def product_file(product_id: str, data_class: str, cloud: dict | None) -> dict:
-    """The file for a product, from product.yaml's runtime.cloud (where each plane's account is)."""
+def product_file(product_id: str, data_class: str, cloud: dict | None, workspace: str = "") -> dict:
+    """The file for a product, from product.yaml's runtime.cloud (where each plane's account is). On
+    AWS the workspace names the role Grafana reads metrics as there (valxel-<workspace>-grafana-reader,
+    deploy/customer-stack.yaml); the platform's own products have none."""
     from .cloud import onboarding
     from .environments import names
 
@@ -69,8 +71,11 @@ def product_file(product_id: str, data_class: str, cloud: dict | None) -> dict:
             raise NotPossible(f"{product_id}'s runtime.cloud has no provider")
     if not planes:
         raise NotPossible(f"{product_id}'s runtime.cloud has no accounts yet")
-    return {"product": product_id, "project": names(product_id)["project"], "data_class": data_class,
-            "planes": planes}
+    out = {"product": product_id, "project": names(product_id)["project"], "data_class": data_class,
+           "planes": planes}
+    if workspace and provider == "aws":
+        out["workspace"] = workspace
+    return out
 
 
 def render(gh, repo: str, mine: dict, *, timeout: int = 60) -> dict[str, str]:
@@ -112,7 +117,8 @@ def propose(services, *, product_id: str, cloud: dict | None, infra_repo: str, t
     if not infra_repo:
         return {"skipped": True, "why": "VALXEL_INFRA_REPO isn't set: add the product's file by hand (docs/grafana.md)"}
     try:
-        files = render(services.github, infra_repo, product_file(product_id, data_class, cloud))
+        files = render(services.github, infra_repo,
+                       product_file(product_id, data_class, cloud, getattr(entry, "workspace", "") or ""))
     except NotPossible as exc:
         return {"skipped": True, "why": str(exc)}
     gh, branch = services.github, f"valxel/observability-{product_id.lower()}"

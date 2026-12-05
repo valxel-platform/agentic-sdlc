@@ -125,6 +125,15 @@ resource "google_project_iam_member" "agents" {
 
 # Billing data (CostSource on GCP): the export's dataset, readable by the agents account and by
 # Valxel's own identity. Turn the export on in the console afterwards (the output says how).
+# Products' dashboards: the tools cluster's Grafana reads this project's metrics (Managed Service for
+# Prometheus) as its own service account, and nothing else. Optional.
+resource "google_project_iam_member" "grafana" {
+  count   = var.valxel_grafana_service_account == "" ? 0 : 1
+  project = var.project
+  role    = "roles/monitoring.viewer"
+  member  = "serviceAccount:${var.valxel_grafana_service_account}"
+}
+
 resource "google_bigquery_dataset" "billing" {
   count                      = var.billing_dataset ? 1 : 0
   dataset_id                 = "valxel_billing"
