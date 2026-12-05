@@ -125,6 +125,9 @@ class GitHub(Protocol):
     def checks(self, *, repo: str, sha: str) -> dict: ...  # {"state": pending|success|failure, "checks": [...]}
     def set_status(self, *, repo: str, sha: str, context: str, state: str, description: str,
                    url: str = "") -> None: ...
+    # The status checks a branch's rules require before merging (rulesets and branch protection, as
+    # GitHub merges them); None when GitHub won't say, or the branch requires none.
+    def required_checks(self, *, repo: str, branch: str) -> list[str] | None: ...
     # Security results; None means the feature is not enabled on the repo.
     def code_scanning_alerts(self, *, repo: str, pr: int | None = None, ref: str | None = None) -> list | None: ...
     def dependency_diff(self, *, repo: str, base: str, head: str) -> list | None: ...
@@ -171,6 +174,7 @@ class StubGitHub:
         self.files: dict[tuple[str, str, str], str] = {}  # (repo, branch, path) -> content
         self.ci: dict[tuple[str, str], str] = {}  # (repo, sha) -> pending | success | failure
         self.ci_default = "success"
+        self.required: dict[tuple[str, str], list[str]] = {}  # (repo, base branch) -> required checks
         self.statuses: list[dict] = []
         self.code_alerts: dict[str, list] = {}  # repo -> code-scanning alerts
         self.dep_diffs: dict[str, list] = {}  # repo -> dependency-review diff
@@ -339,10 +343,13 @@ class StubGitHub:
                     return
             comments.append(body)
 
+    def required_checks(self, *, repo, branch) -> list[str] | None:
+        return self.required.get((repo, branch))
+
     def open_pull_requests(self, *, repo):
         with self._lock:
             return [{"number": p["number"], "title": p["title"], "body": p["body"], "author": p.get("author", "valxel[bot]"),
-                     "branch": p["branch"], "head_sha": p["head_sha"]}
+                     "branch": p["branch"], "base": p.get("base", "main"), "head_sha": p["head_sha"]}
                     for p in self.prs.values() if p["repo"] == repo and p["state"] == "open"]
 
     def workflow_runs(self, *, repo, branch=None, head_sha=None, event=None) -> list[dict]:
@@ -655,6 +662,20 @@ class GitHubRest:
             body["target_url"] = url
         self._call("POST", repo, f"/statuses/{sha}", body)
 
+    def required_checks(self, *, repo, branch) -> list[str] | None:
+        """The status checks the branch's active rules require (rulesets and legacy protection, which
+        GitHub merges for this endpoint). None when GitHub won't say (no rules, 403/404, an error), so
+        the caller falls back to the checks it can see."""
+        try:
+            rules = self._call("GET", repo, f"/rules/branches/{quote(branch, safe='')}", ok404=True)
+        except GitHubError:
+            return None
+        contexts = [c["context"] for r in rules or []
+                    if isinstance(r, dict) and r.get("type") == "required_status_checks"
+                    for c in (r.get("parameters") or {}).get("required_status_checks") or []
+                    if isinstance(c, dict) and c.get("context")]
+        return contexts or None
+
     def _maybe(self, repo: str, path: str) -> list | None:
         """GitHub answers 404 or 403 when a security feature is off for the repo."""
         try:
@@ -729,6 +750,7 @@ class GitHubRest:
         rows = self._call("GET", repo, "/pulls?state=open&per_page=100") or []
         return [{"number": p["number"], "title": p.get("title", ""), "body": p.get("body") or "",
                  "author": (p.get("user") or {}).get("login", ""), "branch": (p.get("head") or {}).get("ref", ""),
+                 "base": (p.get("base") or {}).get("ref", ""),
                  "head_sha": (p.get("head") or {}).get("sha", "")} for p in rows]
 
     # -- provisioning
