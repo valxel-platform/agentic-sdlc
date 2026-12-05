@@ -434,6 +434,19 @@ class Upkeep:
 
     # ------------------------------------------------------------------ Dependabot
 
+    def _green(self, repo: str, pr: dict) -> bool:
+        """Every check on the head commit passed, and so did every check the base branch's rules
+        require: one that hasn't reported yet (a queued workflow) counts as not passed. valxel/gates is
+        ours to set, so it is never waited on. The rules are the base branch's (main), not the
+        Dependabot branch's, which has none."""
+        gh = self.services.github
+        seen = {c.get("name"): c.get("state") for c in gh.checks(repo=repo, sha=pr["head_sha"]).get("checks", [])
+                if c.get("name") != "valxel/gates"}
+        if not seen or any(state != "success" for state in seen.values()):
+            return False
+        required = gh.required_checks(repo=repo, branch=pr["base"]) if pr.get("base") else None
+        return all(seen.get(c) == "success" for c in required or [] if not c.startswith("valxel/"))
+
     def dependabot(self, product_id: str, repo: str | None = None) -> list[str]:
         """Dependabot's version updates merge by themselves when they are patch or minor (the
         policy's auto_merge) and every check is green: the tool posts the gates status and merges.
@@ -473,9 +486,7 @@ class Upkeep:
                 kind = max(kinds, key=lambda k: ("patch", "minor", "major").index(k))
                 if kind not in allowed:
                     continue
-                res = gh.checks(repo=name, sha=pr["head_sha"])
-                mine = [c for c in res.get("checks", []) if c.get("name") != "valxel/gates"]
-                if not mine or any(c.get("state") != "success" for c in mine):
+                if not self._green(name, pr):
                     continue
                 try:
                     gh.set_status(repo=name, sha=pr["head_sha"], context="valxel/gates", state="success",
