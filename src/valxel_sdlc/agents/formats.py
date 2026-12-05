@@ -132,6 +132,14 @@ sequenceDiagram
                                (read tools run at once; proposed ones wait for a person to approve each
                                 call. Read tools are named exactly, never a wildcard, and only tools
                                 that change nothing.)
+## Access                      (with an API repo (provider, bff, mcp-server): who may call it; approved at G4,
+                                applied to the product's Keycloak realm)
+- <org>/<repo>: permissions <area>.<verb>, ...; calls <org>/<repo>, ...|none
+- role <Name>: <area>.<verb>, ...
+                               (every API repo has a line; an agent that calls APIs on a person's behalf has
+                                one with only calls. A role is the set of permissions a person is given: reuse
+                                the product's roles where one fits, a new role with the same permissions as an
+                                existing one is refused.)
 ## Documents                   (only with a document-intake repo: what people upload and what's read from it; approved at G4)
 - <org>/<repo>: <type>; formats <pdf, png, jpeg, tiff>; max <N> MB; keep <N> days; dataset <name>; fields <name>*, <name>
                                (* marks a required field. The repo also needs two object-buckets in Resources it reads,

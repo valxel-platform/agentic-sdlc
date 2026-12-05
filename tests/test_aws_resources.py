@@ -162,11 +162,14 @@ def test_g4_approves_the_services_and_the_pipeline_creates_them_in_every_environ
     assert [r["type"] for r in g4["resources"]] == ["key-value-table"] and g4["region"] == "us-east-2"
     assert g4["monthly_usd"]["production"] == 60.0
 
-    assert set(oc.resources) == {"farm-field-api-identity", "field-log-dynamodb"}
+    # The product's Keycloak realm comes with the design's Access section (access_model.py).
+    assert set(oc.resources) == {"farm-field-api-identity", "field-log-dynamodb", "farm-realm"}
+    assert oc.resources["farm-realm"]["type"] == "keycloak-realm"
     assert oc.resources["field-log-dynamodb"]["parameters"]["consumers"][0]["component"] == "farm-field-api"
     binds = [(b["name"], b["env"], b["size"], b["actor_type"]) for b in oc.resource_bindings]
     assert ("field-log-dynamodb", "dev", "small", "agent") in binds
     assert ("field-log-dynamodb", "production", "medium", "human") in binds
+    assert any(b[0] == "farm-realm" and b[1] == "production" and b[3] == "human" for b in binds)
     # In each environment the resources are bound before any component is deployed.
     for env in ("dev", "staging", "production"):
         steps = [kind for kind, _, e in order if e == env]

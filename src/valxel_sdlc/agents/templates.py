@@ -272,6 +272,13 @@ def architecture(ctx: dict, defective: bool) -> str:
     if agents:
         lines += ["", "## Agent tools"] + [f"- {r['name']}: read care__find_patient; propose care__create_task"
                                            for r in agents]
+    apis = [r for r in repos if r["role"] in ("provider", "bff", "mcp-server")]
+    if apis:
+        area = (re.findall(r"[a-z]+", ctx["title"].lower()) or ["record"])[0]
+        lines += ["", "## Access"] + [
+            f"- {r['name']}: permissions {area}.read, {area}.write; calls none" for r in apis] + [
+            f"- role {area.capitalize()} reader: {area}.read",
+            f"- role {area.capitalize()} editor: {area}.read, {area}.write"]
     intakes = [r for r in repos if r["role"] == "document-intake"]
     if intakes:
         lines += ["", "## Documents"] + [
