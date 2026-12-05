@@ -1,0 +1,32 @@
+# ADR 0015, stage 1: API routes that still decide who may do what on their own (an inline 401 or
+# 403), to move into authz/rules.py. This list may only shrink (tests/test_authz.py).
+auth.callback
+auth.oidc_callback
+evals.start_eval_run
+features.agent_steps
+features.decision_brief
+features.mockup
+features.prototype_page
+features.resume
+features.screen_shot
+features.sketch_page
+features.sync
+features.today_shot
+intake.feature_attachment
+intake.intake_draft
+intake.intake_message
+intake.intake_submit
+reports.record_reading
+reports.review_observability_now
+reports.tool_health
+signals.unmatched_signals
+support.open_
+support.product
+support.set_settings
+threads.change_request
+threads.change_ship
+threads.first_feature
+threads.merge_record
+threads.resize
+traces.trace
+workspaces.cloud_accounts

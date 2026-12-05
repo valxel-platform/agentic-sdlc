@@ -107,9 +107,13 @@ def build(ctx: SimpleNamespace) -> APIRouter:
         """Stop the tool's agents in the workspace and keep them stopped: no new session, running
         ones end within seconds, gate decisions wait. People keep reading. Any admin, from any
         sign-in (or their assistant with the decide scope): stopping should never be hard."""
+        from ... import authz
         from ...workspaces import rank
 
-        if rank(role_in(user, workspace)) < rank("admin"):
+        today = rank(role_in(user, workspace)) >= rank("admin")
+        authz.shadow("workspace.pause", authz.Subject.of(user, frozenset({"decide"}) if user.idp == "mcp" else None),
+                     authz.Resource("workspace", workspace, workspace), None, today)
+        if not today:
             raise HTTPException(403, f"Only {workspace}'s admins can pause it")
         ws = ws_call(wsx().pause, workspace, actor=user.login, reason=body.reason)
         eng().services.audit.record("workspace.pause", actor=user.login, resource=("workspace", [workspace]),
@@ -123,8 +127,14 @@ def build(ctx: SimpleNamespace) -> APIRouter:
         """Let the workspace's agents run again: an admin who signed in within the last hour, with a reason."""
         import time as _time
 
+        from ... import authz
+        from ...workspaces import rank
+
+        recent = user.idp != "mcp" and _time.time() - (user.signed_in_at or 0) <= RESUME_SIGNIN_S
+        authz.shadow("workspace.resume", authz.Subject.of(user), authz.Resource("workspace", workspace, workspace),
+                     None, rank(role_in(user, workspace)) >= rank("admin") and bool(user.strong) and recent)
         admin_of(user, workspace)
-        if user.idp == "mcp" or _time.time() - (user.signed_in_at or 0) > RESUME_SIGNIN_S:
+        if not recent:
             raise HTTPException(403, "Resuming a paused workspace needs a sign-in within the last hour, in the web app")
         ws_call(wsx().resume, workspace, actor=user.login, reason=body.reason)
         eng().services.audit.record("workspace.resume", actor=user.login, resource=("workspace", [workspace]),

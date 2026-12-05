@@ -10,6 +10,7 @@ from typing import Any
 
 from fastapi import HTTPException, Request
 
+from .. import authz
 from ..engine import FeatureEngine
 from ..intake import IntakeStore
 from ..web.auth import (
@@ -98,9 +99,12 @@ def make_context(engine: FeatureEngine | None, auth: AuthConfig | None, oauth: G
           cookie, so GitHub is asked now. A "yes" holds for TEAM_RECHECK_S; a "no" isn't kept, so
           being added back works at once. If GitHub can't say, the decision waits (fail closed).
         Deciding through their own login or a workspace group (read on every request) needs no call."""
-        if time.time() - (user.signed_in_at or 0) > PRIVILEGED_TTL:
-            raise HTTPException(401, "Deciding needs a sign-in from the last 4 hours: sign in again")
+        recent = time.time() - (user.signed_in_at or 0) <= PRIVILEGED_TTL
         via = [a.strip().lstrip("@") for a in approvers if user.matches(a)]
+        authz.shadow("feature.decide.signin", authz.Subject.of(user), authz.Resource("gate", ",".join(approvers)[:200]),
+                     {"via_team": any("/" in a and not a.lower().startswith("group:") for a in via)}, recent)
+        if not recent:
+            raise HTTPException(401, "Deciding needs a sign-in from the last 4 hours: sign in again")
         if not via or any(not a.lower().startswith("group:") and "/" not in a for a in via):
             return  # their own login
         if any(a.lower().startswith("group:") for a in via) and user.strong:
@@ -144,19 +148,31 @@ def make_context(engine: FeatureEngine | None, auth: AuthConfig | None, oauth: G
     def may_start(user: User, product_id: str) -> None:
         """Viewers see a product but don't start work on it."""
         ws = eng().services.settings.registry[product_id].workspace
-        if role_in(user, ws) == "viewer":
+        today = role_in(user, ws) != "viewer"
+        authz.shadow("product.start", authz.Subject.of(user), authz.Resource("product", product_id, ws), None, today)
+        if not today:
             raise HTTPException(403, "Viewers can't start features; ask an admin for the member role")
 
     def founder_of(user: User, workspace: str) -> None:
         """An admin of a self-serve workspace may start its products: their Product group approves
         the product gate, not the platform's council."""
+        self_serve = bool((wsx().get(workspace) or {}).get("self_serve"))
+        authz.shadow("workspace.found", authz.Subject.of(user), authz.Resource("workspace", workspace, workspace),
+                     {"self_serve": self_serve}, _admin_ok(user, workspace) and self_serve)
         admin_of(user, workspace)
-        if not (wsx().get(workspace) or {}).get("self_serve"):
+        if not self_serve:
             raise HTTPException(403, f"{workspace}'s products are started by the product council")
+
+    def _admin_ok(user: User, workspace: str) -> bool:
+        from ..workspaces import rank
+
+        return rank(role_in(user, workspace)) >= rank("admin") and bool(user.strong)
 
     def admin_of(user: User, workspace: str) -> str:
         from ..workspaces import rank
 
+        authz.shadow("workspace.admin", authz.Subject.of(user), authz.Resource("workspace", workspace, workspace),
+                     None, _admin_ok(user, workspace))
         role = role_in(user, workspace)
         if rank(role) < rank("admin"):
             raise HTTPException(403, f"Only {workspace}'s admins can do that")

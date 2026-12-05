@@ -221,6 +221,9 @@ def create_app(engine: FeatureEngine | None = None, auth: AuthConfig | None = No
             # run queue, API processes leave that to the workers (valxel worker): they run no agents.
             if os.environ.get("VALXEL_PROCESS", "").lower() != "api":
                 state["engine"].start_watcher(float(os.environ.get("VALXEL_WATCH_INTERVAL_S", "30")))
+        from .. import authz
+
+        authz.record_to(state["engine"].services.audit)  # shadow-mode disagreements (ADR 0015)
         if mcp_server is not None:  # the MCP sessions live as long as the app
             async with mcp_server.session_manager.run():
                 yield

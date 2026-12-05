@@ -1,7 +1,7 @@
 # 0015. Who may do what is decided in one function, written as plain Python rules
 
 Date: 2026-12-04
-Status: Proposed
+Status: Accepted
 Deciders: Sunil Vallabhaneni
 
 ## Context
