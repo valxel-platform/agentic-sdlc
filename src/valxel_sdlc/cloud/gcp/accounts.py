@@ -136,7 +136,7 @@ class GcpConnect:
                    workspace_project=env.get("VALXEL_GCP_WORKSPACE_PROJECT", "").strip())
         made.grafana_service_account = env.get("VALXEL_GRAFANA_GCP_SERVICE_ACCOUNT", "").strip()
         return made
-        
+
     @staticmethod
     def roles(workspace: str, account: str) -> dict[str, str]:
         return {job: f"valxel-{job}@{account}.iam.gserviceaccount.com" for job in JOBS}
