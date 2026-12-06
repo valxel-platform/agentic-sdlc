@@ -406,5 +406,5 @@ def test_a_built_planes_mlflow_answers_under_the_plane_domain(monkeypatch):
     monkeypatch.setenv("VALXEL_PLANE_DOMAIN", "planes.acme.example")
     gcp = {"cloud": {"provider": "gcp"}}
     assert support.mlflow_url("cln-prod", gcp) == "https://mlflow.cln-prod.planes.acme.example"
-    assert support.mlflow_url("shop-prod", {"cloud": {"provider": "aws"}}) == "https://mlflow.shop-prod.aws.example.com"
+    assert support.mlflow_url("shop-prod", {"cloud": {"provider": "aws"}}) == "https://mlflow.shop-prod.planes.acme.example"
     assert support.mlflow_url("shop-prod") == "https://mlflow.shop-prod.aws.example.com"

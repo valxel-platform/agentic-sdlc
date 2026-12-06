@@ -18,6 +18,8 @@ GCP = {"provider": "gcp", "region": "us-central1",
        "accounts": {"dev": "acme-cln-nonprod", "staging": "acme-cln-nonprod", "production": "acme-cln-prod"}}
 SUB_NP, SUB_P = "1b2c3d4e-0000-4000-8000-000000000001", "1b2c3d4e-0000-4000-8000-000000000002"
 AZURE = {"provider": "azure", "region": "eastus2", "accounts": {"dev": SUB_NP, "staging": SUB_NP, "production": SUB_P}}
+AWS = {"provider": "aws", "region": "us-east-1",
+       "accounts": {"dev": "111111111111", "staging": "111111111111", "production": "222222222222"}}
 SETTINGS = {"image": "ghcr.io/valxel-platform/plane-builder:main@sha256:" + "a" * 64, "namespace": "valxel",
             "service_account": "valxel", "domain": "planes.example.com", "control_plane_domain": "cp.example.com",
             "acme_email": "ops@example.com", "admin_cidrs": {"valxel-0": "203.0.113.10/32"}, "gitops_branch": "main",
@@ -140,12 +142,23 @@ def test_plane_vars_follow_the_stacks_variables():
     p = dataplanes.plane_vars("CLN", "production", AZURE, SETTINGS, zones=3)
     assert p["location"] == "eastus2" and p["zones"] == ["1", "2", "3"] and not p["nodes"]["spot"]
     with pytest.raises(ValueError):
-        dataplanes.plane_vars("CLN", "production", {"provider": "aws", "accounts": {}}, SETTINGS)
+        dataplanes.plane_vars("CLN", "production", {"provider": "oci", "accounts": {}}, SETTINGS)
+    # AWS: the connect stack's roles by ARN, under the workspace it was made for; no external ID here.
+    a = dataplanes.plane_vars("CLN", "non_production", AWS, SETTINGS, workspace="Acme")
+    assert a["region"] == "us-east-1" and a["workspace"] == "acme" and a["nodes"]["spot"]
+    assert a["roles"]["deploy"] == "arn:aws:iam::111111111111:role/valxel/valxel-acme-deploy"
+    assert a["roles"]["cluster"].endswith("valxel-acme-eks-cluster") and len(a["roles"]) == 11
+    assert a["workload_boundary_arn"] == "arn:aws:iam::111111111111:policy/valxel/valxel-acme-workload-boundary"
+    assert "external_id" not in json.dumps(a)
+    with pytest.raises(ValueError):
+        dataplanes.plane_vars("CLN", "production", AWS, SETTINGS)  # whose connect stack?
 
 
 def test_state_stays_in_the_customers_account_where_the_connect_template_put_it():
     assert dataplanes.state_location("gcp", "acme-cln-prod") == {"STATE_BUCKET": "acme-cln-prod-valxel-state"}
     assert dataplanes.state_location("azure", SUB_P) == {"STATE_ACCOUNT": "vxst1b2c3d4e000040008000"}
+    assert dataplanes.state_location("aws", "111111111111", "Acme") == {
+        "STATE_BUCKET": "valxel-acme-state-111111111111"}  # the connect stack's StateBucket
 
 
 class FakeRunner:
@@ -242,6 +255,30 @@ def test_an_azure_job_signs_in_through_the_tools_federated_token():
     assert env["ARM_SUBSCRIPTION_ID"] == SUB_NP and env["STATE_ACCOUNT"].startswith("vxst")
 
 
+def test_an_aws_job_assumes_the_deploy_role_with_the_external_id_from_a_secret():
+    runner = FakeRunner()
+    rows = [{**_conn("aws", a), "workspace": "acme"} for a in ("111111111111", "222222222222")]
+    svc = _services(rows)
+    svc.connections.external_id = lambda ws: f"xid-of-{ws}"
+    dataplanes.build(svc, product_id="CLN", cloud=AWS, approver="maria", runner=runner, s=SETTINGS,
+                     infra_repo="acme/infra")
+    job = runner.started["plane-apply-cln-prod"]
+    assert job["args"] == ["aws", "apply"]
+    assert job["env"]["DEPLOY_ROLE_ARN"] == "arn:aws:iam::222222222222:role/valxel/valxel-acme-deploy"
+    assert job["env"]["AWS_REGION"] == "us-east-1"
+    assert job["env"]["STATE_BUCKET"] == "valxel-acme-state-222222222222"
+    # The external ID reaches the Job only from its own Secret: never its spec, never the variables.
+    assert job["secrets"]["EXTERNAL_ID"] == job["secrets"]["TF_VAR_external_id"] == ("cln-prod-aws-external-id",
+                                                                                       "external_id")
+    assert runner.secrets["cln-prod-aws-external-id"] == {"external_id": "xid-of-acme"}
+    assert "xid-of-acme" not in json.dumps({k: v for k, v in job.items() if k != "secrets"})
+    # Once the Job has finished, its Secret goes.
+    runner.states["plane-apply-cln-prod"] = {"state": "failed", "log": "boom"}
+    dataplanes.build(svc, product_id="CLN", cloud=AWS, approver="maria", runner=runner, s=SETTINGS,
+                     infra_repo="acme/infra")
+    assert "cln-prod-aws-external-id" in runner.deleted and "cln-prod-aws-external-id" not in runner.secrets
+
+
 def test_a_built_plane_is_registered_by_a_pull_request_and_a_failed_one_says_where_to_look(monkeypatch):
     out_np = {"name": "cln-nonprod", "domain": "cln-nonprod.planes.example.com", "endpoint": "1.2.3.4",
               "name_servers": ["ns1.example."]}
@@ -290,7 +327,7 @@ def test_the_job_log_gives_the_output_or_its_tail():
     assert dataplanes.parse_log("Error: nope\n")["log"] == "Error: nope"
 
 
-def test_the_product_gate_builds_planes_on_gcp_and_proposes_cluster_files_on_aws(monkeypatch):
+def test_the_product_gate_builds_planes_on_its_cloud_and_proposes_cluster_files_on_an_unknown_one(monkeypatch):
     calls = []
     monkeypatch.setattr(dataplanes, "build",
                         lambda services, **kw: calls.append(kw) or {"waiting": ["x"], "planes": {}})
@@ -301,8 +338,11 @@ def test_the_product_gate_builds_planes_on_gcp_and_proposes_cluster_files_on_aws
     steps = environments.setup(svc, product_id="CLN", tier=2, approver="maria", infra_repo="acme/infra", cloud=GCP)
     assert [s["step"] for s in steps] == ["data_planes", "telemetry_pr", "environments"] and calls[0]["cloud"] == GCP
     monkeypatch.setenv("VALXEL_CLOUD", "aws")
+    steps = environments.setup(svc, product_id="CLN", tier=2, approver="maria", infra_repo="acme/infra", cloud=AWS)
+    assert steps[0]["step"] == "data_planes" and calls[1]["cloud"] == AWS
+    monkeypatch.setenv("VALXEL_CLOUD", "oci")  # not a cloud this tool knows
     steps = environments.setup(svc, product_id="CLN", tier=2, approver="maria", infra_repo="acme/infra")
-    assert [s["step"] for s in steps] == ["clusters_pr", "telemetry_pr", "environments"] and len(calls) == 1
+    assert [s["step"] for s in steps] == ["clusters_pr", "telemetry_pr", "environments"] and len(calls) == 2
 
 
 def test_each_planes_mlflow_sign_in_secret_reaches_it_through_a_secret(monkeypatch):

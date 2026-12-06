@@ -76,7 +76,7 @@ Resources:
                 Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/valxel/valxel-${WorkspaceId}-*"
       Tags:
         - { Key: "valxel:workspace", Value: !Ref WorkspaceId }
-        - { Key: "valxel:stack-version", Value: "2" }  # connections.py STACK_VERSION
+        - { Key: "valxel:stack-version", Value: "3" }  # connections.py STACK_VERSION
 
   # Lite: the VMs the products run on, created and managed only with the workspace's tag, reached
   # over SSH with a key EC2 Instance Connect accepts for 60 seconds (no key is stored anywhere).
@@ -154,7 +154,7 @@ Resources:
                     "ec2:osuser": valxel
       Tags:
         - { Key: "valxel:workspace", Value: !Ref WorkspaceId }
-        - { Key: "valxel:stack-version", Value: "2" }  # connections.py STACK_VERSION
+        - { Key: "valxel:stack-version", Value: "3" }  # connections.py STACK_VERSION
 
   # Full: EKS clusters with the workspace's tag, and only the roles this stack makes for them.
   DeployRoleFull:
@@ -210,9 +210,143 @@ Resources:
                   - !GetAtt ClusterRole.Arn
                   - !GetAtt NodeRole.Arn
                   - !GetAtt CrossplaneRole.Arn
+                  - !GetAtt FlowLogsRole.Arn
+                  - !GetAtt EbsCsiRole.Arn
+                  - !GetAtt DbLoginsRole.Arn
+                  - !GetAtt CertManagerRole.Arn
+                  - !GetAtt ExternalSecretsRole.Arn
+                  - !GetAtt ObservabilityRole.Arn
+                  - !GetAtt TelemetryRole.Arn
+              # The planes' network: made only with the workspace's tag, changed only when tagged.
+              - Sid: NetworkCreateTagged
+                Effect: Allow
+                Action:
+                  - ec2:CreateVpc
+                  - ec2:CreateSubnet
+                  - ec2:CreateInternetGateway
+                  - ec2:CreateNatGateway
+                  - ec2:CreateRouteTable
+                  - ec2:CreateSecurityGroup
+                  - ec2:CreateLaunchTemplate
+                  - ec2:CreateFlowLogs
+                  - ec2:CreateVpcEndpoint
+                  - ec2:AllocateAddress
+                Resource: "*"
+                Condition: { StringEquals: { "aws:RequestTag/valxel:workspace": !Ref WorkspaceId } }
+              - Sid: NetworkTagOnlyWhenCreating
+                Effect: Allow
+                Action: ec2:CreateTags
+                Resource: "*"
+                Condition:
+                  StringEquals:
+                    "ec2:CreateAction": [CreateVpc, CreateSubnet, CreateInternetGateway, CreateNatGateway,
+                                         CreateRouteTable, CreateSecurityGroup, CreateLaunchTemplate,
+                                         CreateFlowLogs, CreateVpcEndpoint, AllocateAddress]
+              - Sid: NetworkRunTagged
+                Effect: Allow
+                Action:
+                  - ec2:ModifyVpcAttribute
+                  - ec2:ModifySubnetAttribute
+                  - ec2:AttachInternetGateway
+                  - ec2:DetachInternetGateway
+                  - ec2:CreateRoute
+                  - ec2:ReplaceRoute
+                  - ec2:DeleteRoute
+                  - ec2:AssociateRouteTable
+                  - ec2:DisassociateRouteTable
+                  - ec2:AuthorizeSecurityGroupIngress
+                  - ec2:AuthorizeSecurityGroupEgress
+                  - ec2:RevokeSecurityGroupIngress
+                  - ec2:RevokeSecurityGroupEgress
+                  - ec2:ModifyVpcEndpoint
+                  - ec2:CreateLaunchTemplateVersion
+                  - ec2:ModifyLaunchTemplate
+                  - ec2:DeleteLaunchTemplate
+                  - ec2:DeleteVpc
+                  - ec2:DeleteSubnet
+                  - ec2:DeleteInternetGateway
+                  - ec2:DeleteNatGateway
+                  - ec2:DeleteRouteTable
+                  - ec2:DeleteSecurityGroup
+                  - ec2:DeleteFlowLogs
+                  - ec2:DeleteVpcEndpoints
+                  - ec2:ReleaseAddress
+                  - ec2:DisassociateAddress
+                  - ec2:DeleteTags
+                Resource: "*"
+                Condition: { StringEquals: { "aws:ResourceTag/valxel:workspace": !Ref WorkspaceId } }
+              # The planes' keys, secrets and logs, each only with the workspace's tag.
+              - Sid: KeysCreateTagged
+                Effect: Allow
+                Action: [kms:CreateKey, kms:TagResource]
+                Resource: "*"
+                Condition: { StringEquals: { "aws:RequestTag/valxel:workspace": !Ref WorkspaceId } }
+              - Sid: KeysRunTagged
+                Effect: Allow
+                Action: [kms:DescribeKey, kms:GetKeyPolicy, kms:PutKeyPolicy, kms:GetKeyRotationStatus, kms:EnableKeyRotation,
+                         kms:ListResourceTags, kms:ScheduleKeyDeletion, kms:CreateGrant, kms:Encrypt, kms:Decrypt,
+                         kms:GenerateDataKey*, kms:UntagResource]
+                Resource: "*"
+                Condition: { StringEquals: { "aws:ResourceTag/valxel:workspace": !Ref WorkspaceId } }
+              - Sid: KeyAliases
+                Effect: Allow
+                Action: [kms:CreateAlias, kms:DeleteAlias, kms:UpdateAlias, kms:ListAliases]
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:kms:*:${AWS::AccountId}:alias/valxel-*"
+                  - !Sub "arn:${AWS::Partition}:kms:*:${AWS::AccountId}:key/*"
+              - Sid: SecretsCreateTagged
+                Effect: Allow
+                Action: [secretsmanager:CreateSecret, secretsmanager:TagResource]
+                Resource: !Sub "arn:${AWS::Partition}:secretsmanager:*:${AWS::AccountId}:secret:valxel/*"
+                Condition: { StringEquals: { "aws:RequestTag/valxel:workspace": !Ref WorkspaceId } }
+              - Sid: SecretsRunTagged
+                Effect: Allow
+                Action: [secretsmanager:DescribeSecret, secretsmanager:PutSecretValue, secretsmanager:GetSecretValue,
+                         secretsmanager:GetResourcePolicy, secretsmanager:DeleteSecret, secretsmanager:UntagResource]
+                Resource: !Sub "arn:${AWS::Partition}:secretsmanager:*:${AWS::AccountId}:secret:valxel/*"
+                Condition: { StringEquals: { "aws:ResourceTag/valxel:workspace": !Ref WorkspaceId } }
+              - Sid: ClusterAndFlowLogs
+                Effect: Allow
+                Action: [logs:CreateLogGroup, logs:PutRetentionPolicy, logs:AssociateKmsKey, logs:TagResource,
+                         logs:TagLogGroup, logs:ListTagsForResource, logs:DescribeLogGroups, logs:DeleteLogGroup]
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:logs:*:${AWS::AccountId}:log-group:/aws/eks/*"
+                  - !Sub "arn:${AWS::Partition}:logs:*:${AWS::AccountId}:log-group:/aws/vpc-flow-log/*"
+              - Sid: LogGroupsList
+                Effect: Allow
+                Action: logs:DescribeLogGroups
+                Resource: "*"
+              # Route 53 has no tag conditions: hosted zones by name only. The plane's zone is the
+              # subdomain the workspace chose (<plane>.<its domain>); the role never touches records.
+              - Sid: PlaneZones
+                Effect: Allow
+                Action: [route53:CreateHostedZone, route53:GetHostedZone, route53:DeleteHostedZone,
+                         route53:ChangeTagsForResource, route53:ListTagsForResource, route53:GetChange,
+                         route53:ListHostedZones, route53:ListResourceRecordSets]
+                Resource: "*"
+              - Sid: PlaneState
+                Effect: Allow
+                Action: [s3:ListBucket, s3:GetObject, s3:PutObject, s3:DeleteObject]
+                Resource: [!GetAtt StateBucket.Arn, !Sub "${StateBucket.Arn}/*"]
+              - Sid: ServiceLinkedRolesForPlanes
+                Effect: Allow
+                Action: iam:CreateServiceLinkedRole
+                Resource: "*"
+                Condition:
+                  StringEquals:
+                    "iam:AWSServiceName": [eks.amazonaws.com, eks-nodegroup.amazonaws.com, autoscaling.amazonaws.com,
+                                           elasticloadbalancing.amazonaws.com, spot.amazonaws.com]
+              - Sid: TheClustersAddOnsAndAccess
+                Effect: Allow
+                Action: [eks:DescribeAddon, eks:DescribeAddonVersions, eks:DescribeAddonConfiguration, eks:DeleteAddon,
+                         eks:DescribeAccessEntry, eks:ListAssociatedAccessPolicies, eks:DeleteAccessEntry,
+                         eks:DisassociateAccessPolicy, eks:DeletePodIdentityAssociation, eks:ListTagsForResource,
+                         eks:AccessKubernetesApi]
+                Resource: "*"
+                Condition: { StringEquals: { "aws:ResourceTag/valxel:workspace": !Ref WorkspaceId } }
       Tags:
         - { Key: "valxel:workspace", Value: !Ref WorkspaceId }
-        - { Key: "valxel:stack-version", Value: "2" }  # connections.py STACK_VERSION
+        - { Key: "valxel:stack-version", Value: "3" }  # connections.py STACK_VERSION
 
   ClusterRole:
     Type: AWS::IAM::Role
@@ -226,6 +360,16 @@ Resources:
           - { Effect: Allow, Principal: { Service: eks.amazonaws.com }, Action: ["sts:AssumeRole", "sts:TagSession"] }
       ManagedPolicyArns:
         - !Sub "arn:${AWS::Partition}:iam::aws:policy/AmazonEKSClusterPolicy"
+      Policies:
+        # Kubernetes secrets are encrypted with the plane's own key (the workspace's tag).
+        - PolicyName: secrets-encryption
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [kms:Encrypt, kms:Decrypt, kms:DescribeKey, kms:CreateGrant, kms:ListGrants]
+                Resource: "*"
+                Condition: { StringEquals: { "aws:ResourceTag/valxel:workspace": !Ref WorkspaceId } }
       Tags:
         - { Key: "valxel:workspace", Value: !Ref WorkspaceId }
 
@@ -285,6 +429,296 @@ Resources:
                          dynamodb:TagResource, kinesis:AddTagsToStream, kinesis:DeleteStream, kinesis:UpdateShardCount]
                 Resource: "*"
                 Condition: { StringEquals: { "aws:ResourceTag/valxel:workspace": !Ref WorkspaceId } }
+              # A component's own role (the catalog's workload-identity type): vx-* only, always under
+              # the workload boundary, passed only to EKS Pod Identity.
+              - Sid: ComponentRolesUnderTheBoundary
+                Effect: Allow
+                Action: [iam:CreateRole, iam:PutRolePermissionsBoundary]
+                Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/vx-*"
+                Condition: { StringEquals: { "iam:PermissionsBoundary": !Ref WorkloadBoundary } }
+              - Sid: ManageComponentRoles
+                Effect: Allow
+                Action: [iam:GetRole, iam:DeleteRole, iam:TagRole, iam:UntagRole, iam:UpdateRole, iam:UpdateAssumeRolePolicy,
+                         iam:ListRolePolicies, iam:ListAttachedRolePolicies, iam:GetRolePolicy, iam:PutRolePolicy,
+                         iam:DeleteRolePolicy, iam:ListInstanceProfilesForRole]
+                Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/vx-*"
+              - Sid: PassComponentRolesToPods
+                Effect: Allow
+                Action: iam:PassRole
+                Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/vx-*"
+                Condition: { StringEquals: { "iam:PassedToService": pods.eks.amazonaws.com } }
+              - Sid: NoBoundaryEscape
+                Effect: Deny
+                Action: [iam:DeleteRolePermissionsBoundary, iam:CreatePolicyVersion, iam:DeletePolicy,
+                         iam:SetDefaultPolicyVersion]
+                Resource: "*"
+              - Sid: ComponentPodIdentities
+                Effect: Allow
+                Action: [eks:CreatePodIdentityAssociation, eks:DeletePodIdentityAssociation, eks:DescribePodIdentityAssociation,
+                         eks:UpdatePodIdentityAssociation, eks:ListPodIdentityAssociations, eks:TagResource]
+                Resource: "*"
+                Condition: { StringEquals: { "aws:ResourceTag/valxel:workspace": !Ref WorkspaceId } }
+      Tags:
+        - { Key: "valxel:workspace", Value: !Ref WorkspaceId }
+
+  # ---------------------------------------------------------------------------------------------
+  # Full: what the workspace's data planes need (platform-foundation tofu/stacks/product-plane-aws).
+  # The deploy role makes no IAM: every role a plane uses is made here, and the deploy role may
+  # pass only these. Each trusts EKS Pod Identity (or the AWS service named), never a person.
+
+  # The planes' OpenTofu state, in your account: versioned, encrypted, TLS only, never public.
+  StateBucket:
+    Type: AWS::S3::Bucket
+    Condition: Full
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Sub "valxel-${WorkspaceId}-state-${AWS::AccountId}"
+      VersioningConfiguration: { Status: Enabled }
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - { ServerSideEncryptionByDefault: { SSEAlgorithm: "aws:kms" }, BucketKeyEnabled: true }
+      PublicAccessBlockConfiguration:
+        { BlockPublicAcls: true, IgnorePublicAcls: true, BlockPublicPolicy: true, RestrictPublicBuckets: true }
+      LifecycleConfiguration:
+        Rules: [{ Id: old-versions, Status: Enabled, NoncurrentVersionExpiration: { NoncurrentDays: 365 } }]
+      Tags:
+        - { Key: "valxel:workspace", Value: !Ref WorkspaceId }
+
+  StateBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Condition: Full
+    Properties:
+      Bucket: !Ref StateBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: TLSOnly
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource: [!GetAtt StateBucket.Arn, !Sub "${StateBucket.Arn}/*"]
+            Condition: { Bool: { "aws:SecureTransport": "false" } }
+
+  # What any role Crossplane makes for a product's component may ever do: its data services in this
+  # account, never IAM.
+  WorkloadBoundary:
+    Type: AWS::IAM::ManagedPolicy
+    Condition: Full
+    Properties:
+      ManagedPolicyName: !Sub "valxel-${WorkspaceId}-workload-boundary"
+      Path: /valxel/
+      Description: Permissions boundary for component roles Crossplane makes in your data planes
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: DataServices
+            Effect: Allow
+            Action: ["dynamodb:*", "kinesis:*", "sqs:*", "s3:*", "sns:*", "kms:Decrypt", "kms:Encrypt",
+                     "kms:GenerateDataKey*", "kms:DescribeKey", "rds-db:connect", "elasticache:Connect"]
+            Resource: "*"
+            Condition: { StringEquals: { "aws:ResourceAccount": !Ref "AWS::AccountId" } }
+          - Sid: NoIam
+            Effect: Deny
+            Action: ["iam:*", "sts:AssumeRole", "organizations:*"]
+            Resource: "*"
+
+  FlowLogsRole:
+    Type: AWS::IAM::Role
+    Condition: Full
+    Properties:
+      RoleName: !Sub "valxel-${WorkspaceId}-flow-logs"
+      Path: /valxel/
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: vpc-flow-logs.amazonaws.com }
+            Action: sts:AssumeRole
+            Condition: { StringEquals: { "aws:SourceAccount": !Ref "AWS::AccountId" } }
+      Policies:
+        - PolicyName: write-flow-logs
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents, logs:DescribeLogGroups, logs:DescribeLogStreams]
+                Resource: !Sub "arn:${AWS::Partition}:logs:*:${AWS::AccountId}:log-group:/aws/vpc-flow-log/*"
+      Tags:
+        - { Key: "valxel:workspace", Value: !Ref WorkspaceId }
+
+  EbsCsiRole:
+    Type: AWS::IAM::Role
+    Condition: Full
+    Properties:
+      RoleName: !Sub "valxel-${WorkspaceId}-ebs-csi"
+      Path: /valxel/
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - { Effect: Allow, Principal: { Service: pods.eks.amazonaws.com }, Action: ["sts:AssumeRole", "sts:TagSession"] }
+      ManagedPolicyArns:
+        - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AmazonEBSCSIDriverPolicy"
+      Tags:
+        - { Key: "valxel:workspace", Value: !Ref WorkspaceId }
+
+  # The db-logins controller: signs in to the catalog's databases as its own role, and reads an
+  # instance's RDS-managed master secret only to make that role.
+  DbLoginsRole:
+    Type: AWS::IAM::Role
+    Condition: Full
+    Properties:
+      RoleName: !Sub "valxel-${WorkspaceId}-db-logins"
+      Path: /valxel/
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - { Effect: Allow, Principal: { Service: pods.eks.amazonaws.com }, Action: ["sts:AssumeRole", "sts:TagSession"] }
+      Policies:
+        - PolicyName: db-logins
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - { Sid: SignIn, Effect: Allow, Action: "rds-db:connect",
+                  Resource: !Sub "arn:${AWS::Partition}:rds-db:*:${AWS::AccountId}:dbuser:*/valxel_db_logins" }
+              - { Sid: Bootstrap, Effect: Allow, Action: "secretsmanager:GetSecretValue",
+                  Resource: !Sub "arn:${AWS::Partition}:secretsmanager:*:${AWS::AccountId}:secret:rds!db-*" }
+              - Sid: BootstrapKey
+                Effect: Allow
+                Action: kms:Decrypt
+                Resource: "*"
+                Condition:
+                  StringLike: { "kms:ViaService": "secretsmanager.*.amazonaws.com" }
+                  StringEquals: { "aws:ResourceTag/valxel:workspace": !Ref WorkspaceId }
+      Tags:
+        - { Key: "valxel:workspace", Value: !Ref WorkspaceId }
+
+  # cert-manager (DNS-01) and external-dns: records in the planes' zones. Route 53 has no tag
+  # conditions, so this names every zone in the account (hostedzone/*): records only, no zone made,
+  # changed or deleted. Keep other zones in another account if that is too wide.
+  CertManagerRole:
+    Type: AWS::IAM::Role
+    Condition: Full
+    Properties:
+      RoleName: !Sub "valxel-${WorkspaceId}-cert-manager"
+      Path: /valxel/
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - { Effect: Allow, Principal: { Service: pods.eks.amazonaws.com }, Action: ["sts:AssumeRole", "sts:TagSession"] }
+      Policies:
+        - PolicyName: plane-records
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [route53:ChangeResourceRecordSets, route53:ListResourceRecordSets, route53:GetHostedZone]
+                Resource: !Sub "arn:${AWS::Partition}:route53:::hostedzone/*"
+              - Effect: Allow
+                Action: [route53:ListHostedZones, route53:ListHostedZonesByName, route53:GetChange]
+                Resource: "*"
+      Tags:
+        - { Key: "valxel:workspace", Value: !Ref WorkspaceId }
+
+  # External Secrets: the planes' own secrets (valxel/<plane>/...) and RDS's managed ones, nothing else.
+  ExternalSecretsRole:
+    Type: AWS::IAM::Role
+    Condition: Full
+    Properties:
+      RoleName: !Sub "valxel-${WorkspaceId}-external-secrets"
+      Path: /valxel/
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - { Effect: Allow, Principal: { Service: pods.eks.amazonaws.com }, Action: ["sts:AssumeRole", "sts:TagSession"] }
+      Policies:
+        - PolicyName: plane-secrets
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [secretsmanager:GetSecretValue, secretsmanager:DescribeSecret, secretsmanager:ListSecretVersionIds]
+                Resource: !Sub "arn:${AWS::Partition}:secretsmanager:*:${AWS::AccountId}:secret:valxel/*"
+                Condition: { StringEquals: { "aws:ResourceTag/valxel:workspace": !Ref WorkspaceId } }
+              - Effect: Allow
+                Action: [secretsmanager:GetSecretValue, secretsmanager:DescribeSecret]
+                Resource: !Sub "arn:${AWS::Partition}:secretsmanager:*:${AWS::AccountId}:secret:rds!*"
+              - Effect: Allow
+                Action: kms:Decrypt
+                Resource: "*"
+                Condition:
+                  StringLike: { "kms:ViaService": "secretsmanager.*.amazonaws.com" }
+                  StringEquals: { "aws:ResourceTag/valxel:workspace": !Ref WorkspaceId }
+      Tags:
+        - { Key: "valxel:workspace", Value: !Ref WorkspaceId }
+
+  # OpenChoreo's observability plane: logs and metrics in CloudWatch, traces in X-Ray, its alarms.
+  ObservabilityRole:
+    Type: AWS::IAM::Role
+    Condition: Full
+    Properties:
+      RoleName: !Sub "valxel-${WorkspaceId}-observability"
+      Path: /valxel/
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - { Effect: Allow, Principal: { Service: pods.eks.amazonaws.com }, Action: ["sts:AssumeRole", "sts:TagSession"] }
+      ManagedPolicyArns:
+        - !Sub "arn:${AWS::Partition}:iam::aws:policy/CloudWatchAgentServerPolicy"
+        - !Sub "arn:${AWS::Partition}:iam::aws:policy/AWSXrayWriteOnlyAccess"
+      Policies:
+        - PolicyName: observability
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogGroup
+                  - logs:PutRetentionPolicy
+                  - logs:StartQuery
+                  - logs:StopQuery
+                  - logs:GetQueryResults
+                  - logs:FilterLogEvents
+                  - logs:GetLogEvents
+                  - logs:DescribeLogGroups
+                  - logs:DescribeLogStreams
+                  - logs:PutMetricFilter
+                  - logs:DescribeMetricFilters
+                  - logs:DeleteMetricFilter
+                  - cloudwatch:GetMetricData
+                  - cloudwatch:ListMetrics
+                  - cloudwatch:PutMetricAlarm
+                  - cloudwatch:DeleteAlarms
+                  - cloudwatch:DescribeAlarms
+                  - events:PutRule
+                  - events:PutTargets
+                  - events:DeleteRule
+                  - events:RemoveTargets
+                  - events:DescribeRule
+                  - xray:GetTraceSummaries
+                  - xray:BatchGetTraces
+                  - xray:GetTraceGraph
+                Resource: "*"
+      Tags:
+        - { Key: "valxel:workspace", Value: !Ref WorkspaceId }
+
+  # Products' own metrics, sent to CloudWatch by the plane's collector.
+  TelemetryRole:
+    Type: AWS::IAM::Role
+    Condition: Full
+    Properties:
+      RoleName: !Sub "valxel-${WorkspaceId}-telemetry"
+      Path: /valxel/
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - { Effect: Allow, Principal: { Service: pods.eks.amazonaws.com }, Action: ["sts:AssumeRole", "sts:TagSession"] }
+      Policies:
+        - PolicyName: put-metrics
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - { Effect: Allow, Action: cloudwatch:PutMetricData, Resource: "*" }
       Tags:
         - { Key: "valxel:workspace", Value: !Ref WorkspaceId }
 
@@ -327,3 +761,10 @@ Outputs:
   GrafanaReaderRoleArn:
     Condition: Grafana
     Value: !GetAtt GrafanaReaderRole.Arn
+  # What the tool's data plane builds take (platform-foundation tofu/stacks/product-plane-aws).
+  StateBucketName:
+    Condition: Full
+    Value: !Ref StateBucket
+  WorkloadBoundaryArn:
+    Condition: Full
+    Value: !Ref WorkloadBoundary

@@ -71,7 +71,9 @@ def test_a_full_product_still_gets_its_clusters():
     steps = environments.setup(SimpleNamespace(github=gh, openchoreo=oc), product_id="EMR", tier=2,
                                approver="sunil", infra_repo="acme/infra")
     by = {s["step"]: s for s in steps}
-    assert "url" in by["clusters_pr"] and by["environments"]["waiting"] == ["emr-nonprod", "emr-prod"]
+    # On AWS (the default) the tool builds them, once product.yaml names the accounts.
+    assert "set runtime.cloud" in by["data_planes"]["waiting"][0]
+    assert by["environments"]["waiting"] == ["emr-nonprod", "emr-prod"]
     assert by["telemetry_pr"]["skipped"]  # no registry entry, so no reviewed data class to write
 
 

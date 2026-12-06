@@ -174,11 +174,28 @@ def test_every_role_trusts_only_valxel_with_the_external_id_and_acts_only_on_tag
         assert roles[k]["Path"] == "/valxel/" and roles[k]["MaxSessionDuration"] == 3600
     # Agents see metadata, never data: ViewOnlyAccess, not ReadOnlyAccess.
     assert [a.rsplit("/", 1)[-1] for a in roles["AgentsRole"]["ManagedPolicyArns"]] == ["ViewOnlyAccess"]
+    # What can't carry a tag condition is narrowed another way, and each is named here with how.
+    narrowed = {
+        "Look": None, "WhatANewVmUses": None, "LogGroupsList": None,
+        "TagOnlyWhenCreating": "ec2:CreateAction", "NetworkTagOnlyWhenCreating": "ec2:CreateAction",
+        "PassOnlyThisStacksRoles": "Role.Arn",                     # this stack's roles, by ARN
+        "KeyAliases": "alias/valxel-",                             # aliases named valxel-*
+        "ClusterAndFlowLogs": "log-group:/aws/",                   # EKS's and flow logs' groups only
+        "PlaneZones": "route53:CreateHostedZone",                  # Route 53 has no tag conditions
+        "PlaneState": "StateBucket",                               # this stack's bucket only
+        "ServiceLinkedRolesForPlanes": "iam:AWSServiceName",       # named AWS services only
+        "ComponentRolesUnderTheBoundary": "iam:PermissionsBoundary",
+        "ManageComponentRoles": "role/vx-*", "PassComponentRolesToPods": "iam:PassedToService",
+        "NoBoundaryEscape": "Deny",
+    }
     for k in ("DeployRoleLite", "DeployRoleFull", "CrossplaneRole"):
         stmts = [s for p in roles[k]["Policies"] for s in p["PolicyDocument"]["Statement"]]
-        changing = [s for s in stmts if s.get("Sid") not in ("Look", "WhatANewVmUses", "TagOnlyWhenCreating",
-                                                                   "PassOnlyThisStacksRoles")]
+        changing = [s for s in stmts if s.get("Sid") not in narrowed]
         assert changing and all("valxel:workspace" in str(s.get("Condition")) for s in changing), k
+        for s in stmts:
+            how = narrowed.get(s.get("Sid"))
+            if how:
+                assert how in str(s), (k, s.get("Sid"))
     assert t["Parameters"]["ExternalId"]["NoEcho"] is True
 
 
@@ -230,7 +247,20 @@ def test_an_old_stack_is_flagged_but_keeps_working(conns, sts):
     assert conns.check(WS) == []
     sts.version = 0
     [c] = conns.check(WS)
-    assert c["status"] == "needs_attention" and "Connect stack out of date" in c["last_error"]
+    assert c["status"] == "needs_attention" and "any role in Valxel's account" in c["last_error"]
+
+
+def test_a_full_mode_stack_without_the_data_plane_roles_is_asked_to_update(conns, sts):
+    """Version 2 trusts only the tool's role but has no roles for data planes: a full-mode
+    connection says so; a lite one, which builds no planes, doesn't."""
+    sts.create_stack(conns, WS, ACCOUNT)
+    conns.aws_check(WS, account=ACCOUNT, mode="full", actor="asha")
+    conns.health_checks["aws"] = aws_health(conns)
+    sts.version = 2
+    [c] = conns.check(WS)
+    assert c["status"] == "needs_attention" and "build your data planes" in c["last_error"]
+    conns.aws_check(WS, account=ACCOUNT, mode="lite", actor="asha")
+    assert conns.check(WS) == []
 
 
 def test_the_tools_role_must_be_named_and_in_valxels_account():
@@ -243,3 +273,32 @@ def test_the_tools_role_must_be_named_and_in_valxels_account():
         AwsConnect.from_env(env | {"VALXEL_AWS_PRINCIPAL_ARN": "arn:aws:iam::999999999999:root"})
     assert AwsConnect.from_env(env | {"VALXEL_AWS_PRINCIPAL_ARN": TOOL}).principal_arn == TOOL
     assert AwsConnect.from_env({}) is None
+
+
+def test_full_mode_gives_the_planes_their_roles_and_the_deploy_role_makes_no_iam():
+    """Data planes (platform-foundation tofu/stacks/product-plane-aws): every role a plane uses is made
+    here, trusting Pod Identity or one AWS service; the deploy role may pass only these, and creates no
+    IAM role or policy itself."""
+    t = _stack()
+    res = t["Resources"]
+    plane_roles = ["FlowLogsRole", "EbsCsiRole", "DbLoginsRole", "CertManagerRole", "ExternalSecretsRole",
+                   "ObservabilityRole", "TelemetryRole"]
+    for k in plane_roles:
+        r = res[k]
+        assert r["Condition"] == "Full" and r["Properties"]["Path"] == "/valxel/", k
+        principals = [s["Principal"] for s in r["Properties"]["AssumeRolePolicyDocument"]["Statement"]]
+        assert all(set(p) == {"Service"} for p in principals), k  # never a person, never Valxel's account
+    deploy = [s for p in res["DeployRoleFull"]["Properties"]["Policies"] for s in p["PolicyDocument"]["Statement"]]
+    actions = [a for s in deploy if s["Effect"] == "Allow" for a in (s["Action"] if isinstance(s["Action"], list)
+                                                                     else [s["Action"]])]
+    assert not [a for a in actions if a.startswith("iam:") and a not in ("iam:PassRole", "iam:CreateServiceLinkedRole")]
+    passed = next(s for s in deploy if s.get("Sid") == "PassOnlyThisStacksRoles")["Resource"]
+    assert {f"{k}.Arn" for k in plane_roles} <= set(passed)
+    # Component roles: vx-* only, always under the workload boundary, which denies IAM.
+    boundary = res["WorkloadBoundary"]["Properties"]["PolicyDocument"]["Statement"]
+    assert any(s["Effect"] == "Deny" and "iam:*" in s["Action"] for s in boundary)
+    # The state bucket: versioned, encrypted, never public, TLS only, kept if the stack goes.
+    b = res["StateBucket"]
+    assert b["DeletionPolicy"] == "Retain" and b["Properties"]["VersioningConfiguration"] == {"Status": "Enabled"}
+    assert all(b["Properties"]["PublicAccessBlockConfiguration"].values())
+    assert res["StateBucketPolicy"]["Properties"]["PolicyDocument"]["Statement"][0]["Effect"] == "Deny"

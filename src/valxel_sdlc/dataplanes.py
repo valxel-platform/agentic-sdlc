@@ -42,7 +42,7 @@ from typing import Any, Protocol
 
 from .cloud import onboarding
 
-CLOUDS = ("gcp", "azure")
+CLOUDS = ("gcp", "azure", "aws")
 KINDS = {"non_production": "nonprod", "production": "prod"}
 STATE_CONTAINER = "tfstate"
 AKS_SERVER_APP = "6dae42f8-4368-4678-94ff-3960e28e3630"  # AKS's Entra server app: every AKS token's audience
@@ -112,8 +112,22 @@ def missing_settings(s: dict) -> list[str]:
     return [env for key, env in names.items() if not s.get(key)]
 
 
-def plane_vars(product_id: str, kind: str, cloud: dict, s: dict, *, zones: int = 3) -> dict:
-    """terraform.tfvars.json for tofu/stacks/product-plane-<cloud>."""
+# What the AWS connect stack (deploy/customer-stack.yaml, full mode) makes for a workspace's planes.
+AWS_PLANE_ROLES = {"deploy": "deploy", "cluster": "eks-cluster", "nodes": "eks-node", "flow_logs": "flow-logs",
+                   "ebs_csi": "ebs-csi", "crossplane": "crossplane", "db_logins": "db-logins",
+                   "cert_manager": "cert-manager", "external_secrets": "external-secrets",
+                   "observability": "observability", "telemetry": "telemetry"}
+
+
+def aws_plane_roles(workspace: str, account: str) -> dict[str, str]:
+    """The connect stack's roles, by ARN: the deploy role creates no IAM, so a plane uses only these."""
+    base = f"arn:aws:iam::{account}:role/valxel/valxel-{workspace}"
+    return {k: f"{base}-{v}" for k, v in AWS_PLANE_ROLES.items()}
+
+
+def plane_vars(product_id: str, kind: str, cloud: dict, s: dict, *, zones: int = 3, workspace: str = "") -> dict:
+    """terraform.tfvars.json for tofu/stacks/product-plane-<cloud>. On AWS, `workspace` is the one the
+    account's connect stack was made for (its roles are named after it)."""
     provider = cloud["provider"]
     name = plane_name(product_id, kind, cloud)
     prod = kind == "production"
@@ -134,15 +148,25 @@ def plane_vars(product_id: str, kind: str, cloud: dict, s: dict, *, zones: int =
     elif provider == "azure":
         count = min(zones, 3) if prod else 1
         out.update({"location": cloud["region"], "zones": [str(z) for z in range(1, count + 1)]})
+    elif provider == "aws":
+        if not workspace:
+            raise ValueError("an AWS plane needs the workspace its account's connect stack was made for")
+        # The external ID isn't here: the Job reads it from a Secret (TF_VAR_external_id).
+        out.update({"region": cloud["region"], "workspace": workspace.lower(),
+                    "roles": aws_plane_roles(workspace.lower(), account),
+                    "workload_boundary_arn": (f"arn:aws:iam::{account}:policy/valxel/"
+                                              f"valxel-{workspace.lower()}-workload-boundary")})
     else:
         raise ValueError(f"the tool builds data planes on {', '.join(CLOUDS)}, not {provider}")
     return out
 
 
-def state_location(provider: str, account: str) -> dict:
+def state_location(provider: str, account: str, workspace: str = "") -> dict:
     """Where the connect template put the plane's OpenTofu state, in the customer's account."""
     if provider == "gcp":
         return {"STATE_BUCKET": f"{account}-valxel-state"}
+    if provider == "aws":
+        return {"STATE_BUCKET": f"valxel-{workspace.lower()}-state-{account}"}
     return {"STATE_ACCOUNT": "vxst" + account.replace("-", "")[:20]}
 
 
@@ -315,18 +339,11 @@ def build(services, *, product_id: str, cloud: dict | None, approver: str, zones
     """Build (or report on) the product's two data planes. Returns {"planes": {name: status},
     "waiting": [why]}; a plane's status is one of waiting, building, built, registered, failed."""
     provider = (cloud or {}).get("provider", "")
-    if provider not in CLOUDS:
-        return {"skipped": True, "why": f"the tool builds data planes on {', '.join(CLOUDS)}; "
-                                        f"{provider or 'this cloud'} products get cluster files for the platform team"}
-    accounts = onboarding.plane_accounts(cloud or {})
-    if not all(accounts.values()) or not (cloud or {}).get("region"):
-        n = onboarding.noun(provider)
-        return {"waiting": [f"the product's {onboarding.name(provider)} {n}s: set runtime.cloud in product.yaml "
-                            f"(a non-production and a production {n}, and the region)"], "planes": {}}
     s = s or settings()
-    unset = missing_settings(s)
-    if unset:
-        return {"waiting": [f"this Valxel isn't set up to build data planes: set {', '.join(unset)}"], "planes": {}}
+    not_yet = _not_ready(provider, cloud or {}, s)
+    if not_yet:
+        return not_yet
+    accounts = onboarding.plane_accounts(cloud or {})
     runner = runner or KubernetesJobs(s)
     infra_repo = infra_repo if infra_repo is not None else os.environ.get("VALXEL_INFRA_REPO", "")
     conns = getattr(services, "connections", None)
@@ -345,10 +362,8 @@ def build(services, *, product_id: str, cloud: dict | None, approver: str, zones
         job = job_name(name)
         st = runner.status(job)
         if st["state"] == "absent":
-            vars_ = plane_vars(product_id, kind, cloud or {}, s, zones=zones)
-            runner.start(job, args=[provider, "apply"], env=_job_env(provider, account, name, rec),
-                         files={"terraform.tfvars.json": json.dumps(vars_, indent=2)},
-                         secrets=_job_secrets(runner, name, s))
+            _start(services, runner, job, plane=name, kind=kind, account=account, rec=rec, cloud=cloud or {},
+                   product_id=product_id, s=s, zones=zones)
             planes[name] = {"state": "building", "account": account, "job": job}
             waiting.append(f"{name} is being built (about 30 minutes)")
             continue
@@ -356,8 +371,9 @@ def build(services, *, product_id: str, cloud: dict | None, approver: str, zones
             planes[name] = {"state": "building", "account": account, "job": job, "since": st.get("started", "")}
             waiting.append(f"{name} is being built")
             continue
-        # The Job has read its sign-in secret: it only exists while a Job runs (a retry puts it back).
-        runner.delete_secret(signin_secret_name(name))
+        # The Job has read its secrets: they only exist while a Job runs (a retry puts them back).
+        for secret in (signin_secret_name(name), external_secret_name(name)):
+            runner.delete_secret(secret)  # an AWS plane's external ID; gone already is fine
         if st["state"] == "failed":
             planes[name] = {"state": "failed", "account": account, "job": job, "log": st.get("log", "")}
             waiting.append(f"building {name} failed: see the Job {job}'s log; delete the Job to try again")
@@ -375,6 +391,33 @@ def build(services, *, product_id: str, cloud: dict | None, approver: str, zones
     return {"planes": planes, "waiting": waiting}
 
 
+def _not_ready(provider: str, cloud: dict, s: dict) -> dict | None:
+    """Why no plane can be built yet (the cloud, the product's accounts, this Valxel's settings)."""
+    if provider not in CLOUDS:
+        return {"skipped": True, "why": f"the tool builds data planes on {', '.join(CLOUDS)}; "
+                                        f"{provider or 'this cloud'} products get cluster files for the platform team"}
+    accounts = onboarding.plane_accounts(cloud)
+    if not all(accounts.values()) or not cloud.get("region"):
+        n = onboarding.noun(provider)
+        return {"waiting": [f"the product's {onboarding.name(provider)} {n}s: set runtime.cloud in product.yaml "
+                            f"(a non-production and a production {n}, and the region)"], "planes": {}}
+    unset = missing_settings(s)
+    if unset:
+        return {"waiting": [f"this Valxel isn't set up to build data planes: set {', '.join(unset)}"], "planes": {}}
+    return None
+
+
+def _start(services, runner: Runner, job: str, *, plane: str, kind: str, account: str, rec: dict, cloud: dict,
+           product_id: str, s: dict, zones: int) -> None:
+    provider = cloud["provider"]
+    vars_ = plane_vars(product_id, kind, cloud, s, zones=zones, workspace=str(rec.get("workspace", "")))
+    secrets = _job_secrets(runner, plane, s)
+    if provider == "aws":
+        secrets.update(_aws_job_secrets(services, runner, plane, rec))
+    runner.start(job, args=[provider, "apply"], env=_job_env(provider, account, plane, rec, region=cloud["region"]),
+                 files={"terraform.tfvars.json": json.dumps(vars_, indent=2)}, secrets=secrets)
+
+
 def _job_secrets(runner: Runner, plane: str, s: dict) -> dict[str, tuple[str, str]]:
     """What the plane's Job reads from Secrets: the observer's client secret, and its MLflow sign-in's
     (put in its own Secret here; without a provider MLflow's sign-in refuses everyone until an apply
@@ -387,6 +430,19 @@ def _job_secrets(runner: Runner, plane: str, s: dict) -> dict[str, tuple[str, st
     return secrets
 
 
+def external_secret_name(plane: str) -> str:
+    return f"{plane}-aws-external-id"
+
+
+def _aws_job_secrets(services, runner: Runner, plane: str, rec: dict) -> dict[str, tuple[str, str]]:
+    """The workspace's external ID, which the deploy role's trust requires: in a Secret of its own
+    (deleted with the sign-in secret once the Job has run), never in the Job's spec or its files."""
+    ext = services.connections.external_id(rec["workspace"])
+    runner.put_secret(external_secret_name(plane), {"external_id": ext})
+    ref = (external_secret_name(plane), "external_id")
+    return {"EXTERNAL_ID": ref, "TF_VAR_external_id": ref}
+
+
 def _connection(conns, provider: str, account: str) -> dict | None:
     if conns is None:
         return None
@@ -396,10 +452,14 @@ def _connection(conns, provider: str, account: str) -> dict | None:
     return None
 
 
-def _job_env(provider: str, account: str, plane: str, rec: dict) -> dict[str, str]:
+def _job_env(provider: str, account: str, plane: str, rec: dict, *, region: str = "") -> dict[str, str]:
     """The Job acts as the account's valxel-deploy identity, from the tool's own workload identity."""
-    env = {"PLANE": plane, **state_location(provider, account)}
-    if provider == "gcp":
+    env = {"PLANE": plane, **state_location(provider, account, str(rec.get("workspace", "")))}
+    if provider == "aws":
+        # The tool's own role (its pod identity) assumes the deploy role with the external ID.
+        env.update({"DEPLOY_ROLE_ARN": aws_plane_roles(str(rec["workspace"]).lower(), account)["deploy"],
+                    "AWS_REGION": region})
+    elif provider == "gcp":
         env["GOOGLE_IMPERSONATE_SERVICE_ACCOUNT"] = f"valxel-deploy@{account}.iam.gserviceaccount.com"
         env["GOOGLE_BACKEND_IMPERSONATE_SERVICE_ACCOUNT"] = env["GOOGLE_IMPERSONATE_SERVICE_ACCOUNT"]
     else:
@@ -427,7 +487,8 @@ def _register(services, provider: str, account: str, plane: str, out: dict, rec:
             return {"state": "registered"}
     try:
         tok = (token(provider, account, rec) if token else
-               cluster_token(services, provider, account, rec, workspace=workspace))
+               cluster_token(services, provider, account, rec, workspace=workspace,
+                             cluster=str(out.get("name", "")), region=str(out.get("region", ""))))
         ca = read_agent_ca(provider, out, tok)
         obs_ca = read_agent_ca(provider, out, tok, secret_ref=OBSERVABILITY_SECRET) if ca else ""
     except Exception as exc:  # noqa: BLE001 - token, network or TLS: all mean "not reachable yet", retried later
@@ -452,9 +513,17 @@ def _register(services, provider: str, account: str, plane: str, out: dict, rec:
     return {"state": "registering", "pr": pr.get("url"), "why": f"waiting for the pull request registering {plane}"}
 
 
-def cluster_token(services, provider: str, account: str, rec: dict, *, workspace: str = "") -> str:
+def cluster_token(services, provider: str, account: str, rec: dict, *, workspace: str = "", cluster: str = "",
+                  region: str = "") -> str:
     """A short-lived token for valxel-deploy, good for the plane's Kubernetes API."""
     conns = services.connections
     if provider == "gcp":
         return str(conns.gcp.token(account, "deploy", workspace=workspace))
+    if provider == "aws":
+        from .cloud.aws.accounts import eks_token
+
+        ws = str(rec["workspace"])
+        return eks_token(aws_plane_roles(ws.lower(), account)["deploy"], external_id=conns.external_id(ws),
+                         cluster=cluster, region=region or None,
+                         session=f"valxel-{ws}-plane")
     return str(conns.azure.token(account, "deploy", rec.get("reach"), scope=f"{AKS_SERVER_APP}/.default"))

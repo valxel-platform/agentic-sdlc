@@ -80,11 +80,11 @@ def test_two_gates_then_setup_opens_the_pull_requests(client, engine, services, 
     registry = gh.files[("valxel-platform/sdlc-config", "valxel/register-aw", "config/registry.yaml")]
     assert "AW: { kind: product, org: acme-water, repo: aw-governance" in registry
     assert [st["step"] for st in s["steps"]] == ["governance_repo", "security_repo", "governance_pr", "registry_pr",
-                                                 "clusters_pr", "telemetry_pr",
+                                                 "data_planes", "telemetry_pr",
                                                  "environments", "teams"]
-    # The clusters wait for the platform's infrastructure repo; the environments for the data planes.
+    # The planes wait for the product's AWS accounts; the environments for the planes.
     by = {st["step"]: st for st in s["steps"]}
-    assert by["clusters_pr"]["skipped"] and by["environments"]["waiting"] == ["aw-nonprod", "aw-prod"]
+    assert by["data_planes"]["waiting"] and by["environments"]["waiting"] == ["aw-nonprod", "aw-prod"]
     assert by["telemetry_pr"]["skipped"]  # no infrastructure repo here either
     import yaml
 

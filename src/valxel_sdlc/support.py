@@ -77,7 +77,7 @@ def mlflow_scope(product_id: str, workspace: str, runtime: dict | None) -> str:
 
 def mlflow_url(cluster: str, runtime: dict | None = None) -> str:
     """A cluster's MLflow: the platform puts it at mlflow.<the cluster's domain>. A plane this tool
-    built (Google Cloud, Azure) answers at <plane>.<VALXEL_PLANE_DOMAIN>; any other cluster by
+    built (AWS, Google Cloud, Azure) answers at <plane>.<VALXEL_PLANE_DOMAIN>; any other cluster by
     VALXEL_MLFLOW_URL ("https://mlflow.{cluster}.example.com")."""
     from .dataplanes import CLOUDS
 
