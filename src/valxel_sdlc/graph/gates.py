@@ -494,6 +494,7 @@ def make_gate(gate: str, services):
                 image = deployed_image(services.openchoreo, t, rec)
                 update.setdefault("deployments", {})[repo] = {"repo": repo, **t, "env": env,
                                                               "release": rec.get("release", ""),
+                                                              "role": prior.get("role", ""),
                                                               "pipeline": list(t["pipeline"]),
                                                               "sha": prior.get("sha", ""),
                                                               **({"image": image} if image else {}),

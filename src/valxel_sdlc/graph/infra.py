@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import logging
 
 from ..integrations.openchoreo import PIPELINE
 from ..state import FeatureState
+
+log = logging.getLogger(__name__)
 
 
 def oc_target(lane, repo: str) -> dict:
@@ -163,7 +166,9 @@ def realm_plan(services, state: FeatureState, snap, hld: str) -> list[dict]:
 
     if not access_model.parse(hld)["apis"]:
         return []
-    params = access_model.realm_parameters(state["product_id"], access_record(services, state["product_id"]), hld)
+    roles = {r.name: r.role for r in snap.product.repos or []}
+    params = access_model.realm_parameters(state["product_id"], access_record(services, state["product_id"]), hld,
+                                           roles)
     owner = next((a["audience"] for a in params["apis"]), "")
     project, namespace = _resource_owner(snap)(owner)
     return [{"name": f"{params['realm']}-realm", "type": access_model.RESOURCE_TYPE, "project": project,
@@ -206,6 +211,39 @@ def bind_resource(services, state: FeatureState, res: dict, stage: str, *, actor
             "namespace": spec.get("namespace"), "pipeline": list(pipeline), "env": env, "size": size,
             "release": rec.get("release") or applied.get("release", ""), "change": applied.get("change", ""),
             "spec": spec, "bound_by": actor}
+
+
+def realm_redirects(services, state: FeatureState, stage: str) -> str:
+    """Once a stage's components are deployed: the realm's sign-in addresses there, from each web
+    app's BFF address (access_model.redirect_configs). Re-binding is idempotent, so a node that runs
+    again changes nothing. Production is re-bound on behalf of the person who bound it at G6."""
+    from .. import access_model
+
+    deps = list((state.get("deployments") or {}).values())
+    realm = next((d for d in deps if d.get("kind") == "resource"
+                  and (d.get("spec") or {}).get("type") == access_model.RESOURCE_TYPE), None)
+    if not realm:
+        return ""
+    env, spec = realm["env"], realm["spec"]
+    urls = {}
+    for d in deps:
+        if d.get("role") in access_model.EDGE and d.get("env") == env:
+            try:
+                urls[access_model.client_of(d["repo"])] = services.openchoreo.deployment(
+                    component=d["component"], env=env, project=d.get("project"),
+                    namespace=d.get("namespace")).get("url") or ""
+            except Exception:  # no address yet: no sign-in there yet
+                log.warning("no address for %s in %s", d["repo"], env, exc_info=True)
+    configs = access_model.redirect_configs(spec["parameters"], urls)
+    if not configs["apps"]:
+        return ""
+    production = stage == "production"
+    services.openchoreo.bind_resource(
+        name=spec["name"], env=env, size=realm.get("size") or "small", project=spec["project"],
+        namespace=spec.get("namespace"), pipeline=tuple(realm.get("pipeline") or PIPELINE), retain=True,
+        actor=realm.get("bound_by") or f"agent:{stage}", actor_type="human" if production else "agent",
+        configs=configs)
+    return f"{spec['name']}: sign-in at " + ", ".join(sorted(configs["apps"])) + f" in {env}"
 
 
 def env_for(stage: str, pipeline: tuple[str, ...]) -> str | None:

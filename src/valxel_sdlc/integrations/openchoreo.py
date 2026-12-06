@@ -105,7 +105,8 @@ class OpenChoreo(Protocol):
                        namespace: str | None = None) -> dict: ...  # {"name", "release", "change": created|updated|unchanged}
     def bind_resource(self, *, name: str, env: str, size: str, actor: str, actor_type: str, project: str,
                       namespace: str | None = None, pipeline: tuple[str, ...] = PIPELINE,
-                      retain: bool = False) -> dict: ...  # retain: keep the data if the binding goes
+                      retain: bool = False, configs: dict | None = None) -> dict: ...
+    # retain: keep the data if the binding goes; configs: the type's other per-environment settings
     def resource_status(self, *, name: str, env: str, project: str,
                         namespace: str | None = None) -> dict: ...  # {"state": ready|progressing|failed|absent, "message"}
     # A product's own environments (valxel_sdlc.environments): created at the product gate on the
@@ -347,14 +348,14 @@ class StubOpenChoreo:
             return {"name": name, "release": f"{name}-r{n}", "change": "updated" if prior else "created"}
 
     def bind_resource(self, *, name, env, size, actor, actor_type, project, namespace=None, pipeline=PIPELINE,
-                      retain=False) -> dict:
+                      retain=False, configs=None) -> dict:
         check_promotion(env, actor_type, pipeline)
         with self._lock:
             r = self.resources.get(name)
             if r is None:
                 raise ValueError(f"{name}: no such resource to bind")
             rec = {"name": name, "env": env, "size": size, "release": f"{name}-r{r['releases']}", "actor": actor,
-                   "actor_type": actor_type, "retain": retain}
+                   "actor_type": actor_type, "retain": retain, "configs": dict(configs or {})}
             self.resource_bindings.append(rec)
             return dict(rec)
 
@@ -1087,7 +1088,7 @@ class OpenChoreoMcp:
             return summary  # the summary will do
 
     def bind_resource(self, *, name, env, size, actor, actor_type, project, namespace=None, pipeline=PIPELINE,
-                      retain=False) -> dict:
+                      retain=False, configs=None) -> dict:
         check_promotion(env, actor_type, pipeline)
         bindings = self._resource_bindings(name, namespace)
         existing = next((b for b in bindings if self._env_of(b) == env), None)
@@ -1100,7 +1101,7 @@ class OpenChoreoMcp:
         if not release:
             raise ValueError(f"{name}: no release to bind to {env}")
         common = {**self._ns(namespace), ("resource_release",): release,
-                  ("resource_type_environment_configs",): {"size": size},
+                  ("resource_type_environment_configs",): {**(configs or {}), "size": size},
                   ("retain_policy",): "Retain" if retain else "Delete"}
         if existing:
             self._call(("update_resource_release_binding",),

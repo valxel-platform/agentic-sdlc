@@ -729,12 +729,12 @@ def agent_tools_findings(services, ctx: dict, results: dict) -> list[str]:
 
 
 def access_instruction(ctx: dict, task: dict) -> str:
-    """An API repo's access.yaml from the approved HLD (access_model.py)."""
-    from ..access_model import ROLES, coder_instruction
+    """An API repo's access.yaml, or a sign-in repo's client, from the approved HLD (access_model.py)."""
+    from ..access_model import EDGE, ROLES, coder_instruction
 
-    if task.get("role") not in ROLES:
+    if task.get("role") not in (*ROLES, *EDGE):
         return ""
-    return coder_instruction(ctx.get("hld_text") or "", task.get("repo", ""))
+    return coder_instruction(ctx.get("hld_text") or "", task.get("repo", ""), task.get("role", ""))
 
 
 def stub_access_file(services, ctx: dict, task: dict, branch: str) -> None:

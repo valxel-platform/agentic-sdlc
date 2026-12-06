@@ -480,7 +480,7 @@ class ComposeRuntime:
         return self._change(fn)
 
     def bind_resource(self, *, name, env, size, actor, actor_type, project, namespace=None, pipeline=PIPELINE,
-                      retain=False) -> dict:
+                      retain=False, configs=None) -> dict:
         check_promotion(env, actor_type, pipeline)
         raise LiteUnsupported(f"{name}: lite mode can't run managed services yet; Postgres and Kafka as "
                               "containers come with the resources step. Until then, use full mode for a "
