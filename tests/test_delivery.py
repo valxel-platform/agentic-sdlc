@@ -516,5 +516,8 @@ def test_github_adapter_reads_required_checks_from_the_branch_rules():
                          {"type": "required_status_checks", "parameters": {"required_status_checks": [
                              {"context": "unit"}, {"context": "CodeQL", "integration_id": 1}]}}]
     assert gh.required_checks(repo="o/r", branch="main") == ["unit", "CodeQL"]
+    assert gh.required_check_apps(repo="o/r", branch="main") == {"unit": 0, "CodeQL": 1}
+    api.rules["bare"] = [{"type": "pull_request", "parameters": {}}]
+    assert gh.required_check_apps(repo="o/r", branch="bare") == {}  # requires no checks: not "unknown"
     assert gh.required_checks(repo="o/r", branch="dependabot/npm/x") is None  # no rules: the caller falls back
     assert ("GET", "/repos/o/r/rules/branches/dependabot%2Fnpm%2Fx") in api.calls

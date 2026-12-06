@@ -17,8 +17,49 @@ from .routing import ESCALATION_DECISIONS, SECURITY_DECISIONS, _record, after_ci
 
 log = logging.getLogger(__name__)
 
+class MergeBlocked(RuntimeError):
+    """A pull request in the change set can't merge as the gates saw it: nothing was merged."""
+
+
+def _blocker(gh, pr: dict) -> str:
+    """Why this pull request can't merge as the gates saw it, or ''."""
+    name = f"{pr['repo']}#{pr['number']}"
+    now_ = gh.pull_request(repo=pr["repo"], number=pr["number"])
+    if now_ is None:
+        return f"{name} wasn't found"
+    if now_.get("merged"):
+        return ""  # merged outside the train since: nothing to do for it
+    if now_.get("state") != "open":
+        return f"{name} is {now_.get('state') or 'closed'}"
+    if pr.get("head_sha") and now_.get("head_sha") != pr["head_sha"]:
+        return (f"{name} has commits the gates didn't see "
+                f"({str(now_.get('head_sha'))[:7]}, approved {pr['head_sha'][:7]})")
+    if now_.get("mergeable") is False:
+        return f"{name} conflicts with its base branch"
+    return ""
+
+
+def blockers(services, state: FeatureState) -> list[str]:
+    """Why the change set can't merge as one, checked across every pull request before any of them
+    merges: each is still open, still at the commit the gates saw, and free of conflicts. CI isn't
+    re-judged here: ci_wait did that (a person may have vouched for a red check), and the branch's
+    required checks still apply when GitHub merges. A problem found here stops the train with nothing
+    merged, not half the feature on main."""
+    return [b for _key, pr in sorted((state.get("pull_requests") or {}).items())
+            if pr.get("state") != "merged" and (b := _blocker(services.github, pr))]
+
+
+def stop_if_blocked(services, state: FeatureState) -> None:
+    """Fail closed with nothing merged: the feature stops on this error until a person resumes it,
+    after fixing what's named (or sending the feature back to build)."""
+    if problems := blockers(services, state):
+        raise MergeBlocked(f"{state['feature_id']}: nothing merged, the change set can't merge as one: "
+                           + "; ".join(problems))
+
+
 def make_merge_train(services):
     def merge_train(state: FeatureState) -> dict:
+        stop_if_blocked(services, state)
         cs = dict(state.get("change_set") or {})
         teardown_events = []
         env = cs.get("env") or {}

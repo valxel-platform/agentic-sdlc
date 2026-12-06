@@ -407,6 +407,12 @@ Run as many replicas as you like behind one load balancer, all on the same Postg
   `watcher job <name> stale` at error level and posts to `VALXEL_NOTIFY_WEBHOOK`, then again daily
   while it stays stale, and once more when it recovers. `GET /api/healthz/watcher` lists stale jobs
   for monitoring (not for probes: it reads the shared notes).
+- **The gates rule stays in place.** Daily, `check_gates_rules` reads each lane repo's
+  default-branch rules and checks they still require `valxel/gates`, pinned to the platform's GitHub
+  App. A repo that drifted becomes a sev2 security signal for its product (resolved once the rule is
+  back): without the rule, anyone with write access can merge around the gates. The delivery App can
+  read rules but not change them, so put the rule back with `valxel repos apply --repo <org/repo>`,
+  which uses the provisioning App.
 - **Asked once.** Post-deploy, acceptance and rollout runs the tool asks GitHub for are claimed in
   a table first, so two replicas never both ask.
 - **Shared.** Live updates go through Postgres NOTIFY to every replica's browsers; intake chats,

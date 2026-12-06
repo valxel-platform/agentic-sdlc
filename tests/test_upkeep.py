@@ -490,3 +490,34 @@ def test_the_platform_policy_registers_semgrep_sonarqube_and_gitleaks(settings):
     assert q.sources["sonarqube"].endswith(":SonarQube")
     assert q.suites["secrets-history"]["match"]["checks"] == ["gitleaks*"]
     assert q.upkeep["fix_within_days"]["critical"] == 7 and q.upkeep["floors"]["phi"]["fix_within_days"]["high"] == 14
+
+
+# --------------------------------------------------------------------------- gates rule
+
+
+def test_a_lane_repo_that_stops_requiring_the_gates_check_is_raised_and_then_resolved(tmp_path, gov_root, monkeypatch):
+    monkeypatch.setenv("VALXEL_GITHUB_APP_ID", "77")
+    eng, svc = make(tmp_path, gov_root)
+    seen = []
+    monkeypatch.setattr(eng, "ingest", lambda signals, background=False: seen.extend(signals) or [])
+    assert eng.upkeep.gates_rules() == []  # the stub says nothing about rules: nothing raised
+    assert seen == []
+
+    svc.github.required_apps[(API, "main")] = {"ci": 0, "valxel/gates": 77}
+    assert eng.upkeep.gates_rules() == []
+
+    svc.github.required_apps[(API, "main")] = {"ci": 0}  # someone took it out of the ruleset
+    assert eng.upkeep.gates_rules() == [API]
+    assert [(s["status"], s["severity"], s["category"], s["fingerprint"]) for s in seen] == [
+        ("firing", "sev2", "security", f"upkeep:gates-rule:{API}")]
+    assert "valxel repos apply --repo" in seen[0]["detail"]
+
+    svc.github.required_apps[(API, "main")] = {"ci": 0, "valxel/gates": 0}  # back, but anyone may set it
+    assert eng.upkeep.gates_rules() == [API]
+    assert "isn't pinned" in seen[-1]["title"]
+
+    svc.github.required_apps[(API, "main")] = {"ci": 0, "valxel/gates": 77}
+    assert eng.upkeep.gates_rules() == []
+    assert seen[-1]["status"] == "resolved"
+    eng.upkeep.gates_rules()
+    assert len(seen) == 3  # resolved once, not every day

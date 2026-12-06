@@ -193,6 +193,7 @@ class WatchingMixin:
             Job("label_independent_reviews", self.label_independent_reviews, DAILY),  # type: ignore[attr-defined]
             Job("sweep_change_set_envs", self.sweep_change_set_envs, 900),  # environments left behind
             Job("upkeep_sweep", self.upkeep.sweep, DAILY),  # every repo's alerts, for missed webhooks
+            Job("check_gates_rules", self.upkeep.gates_rules, DAILY),  # type: ignore[attr-defined]
             Job("upkeep_tick", self.upkeep.tick, 900),  # deadlines, fixes, Dependabot updates
             Job("prune_cluster_notes", lambda: self.cluster.prune(30), 3600),
             Job("collect_costs", self.collect_costs, 3600),  # cost data moves daily; hourly is plenty
