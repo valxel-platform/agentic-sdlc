@@ -2,6 +2,9 @@
 {{- $name := printf "%s-otel-collector" (include "valxel.name" .) -}}
 {{- $cloud := include "valxel.cloud" . -}}
 {{- $t := .Values.agentTelemetry -}}
+{{- if .Values.tool.otelEndpoint }}
+{{- fail "agentTelemetry: the tool sends to tool.otelEndpoint, so this collector would get nothing (two collectors for one tool): turn one off. A tools cluster from platform-foundation has its own (gitops/apps/agent-observability)" }}
+{{- end }}
 {{- if eq $cloud "gcp" }}
 {{- if not $t.project }}{{ fail "agentTelemetry.project: the plane stack's helm_values.agentTelemetry.project" }}{{ end }}
 {{- else if eq $cloud "azure" }}

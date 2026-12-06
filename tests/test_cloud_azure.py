@@ -359,6 +359,30 @@ def test_a_check_that_fails_says_why(client, azure_conns, entra, setup, why):
     assert r.status_code == 422 and why in r.json()["detail"], r.text
 
 
+GRAFANA_ID = "00000000-0000-4000-8000-0000000000bb"
+
+
+def test_grafanas_identity_is_kept_only_when_it_is_the_templates_for_this_workspace(client, azure_conns, entra):
+    entra.apply_template(azure_conns, WS)
+    tags = entra.identities[DEPLOY]["tags"]
+    ids = {"subscription": SUB, "deploy_client_id": DEPLOY, "agents_client_id": AGENTS}
+    url = f"/api/workspaces/{WS}/connections/azure/check"
+    # Valxel can't sign in as it (it trusts only Grafana), so it is read as valxel-agents.
+    missing = client.post(url, json={**ids, "grafana_client_id": GRAFANA_ID})
+    assert missing.status_code == 422 and "Couldn't find valxel-grafana" in missing.json()["detail"]
+    entra.identities[GRAFANA_ID] = {"path": identity_path(SUB, "grafana"), "tags": {**tags, "valxel-workspace": "x"},
+                                    "tenant": TENANT, "issuer": "https://grafana.example/"}
+    other = client.post(url, json={**ids, "grafana_client_id": GRAFANA_ID})
+    assert other.status_code == 422 and "isn't valxel-grafana's" in other.json()["detail"]
+    entra.identities[GRAFANA_ID]["tags"] = tags
+    r = client.post(url, json={**ids, "grafana_client_id": GRAFANA_ID.upper()})
+    assert r.status_code == 200, r.text
+    assert r.json()["reach"]["grafana_client_id"] == GRAFANA_ID
+    assert (TENANT, GRAFANA_ID) not in entra.calls
+    # Without it the connection is as before.
+    assert "grafana_client_id" not in client.post(url, json=ids).json()["reach"]
+
+
 def test_azure_connect_conforms_to_the_cloud_accounts_port(azure_conns, entra):
     entra.apply_template(azure_conns, WS)
     azure_conns.azure_check(WS, subscription=SUB, deploy_client_id=DEPLOY, agents_client_id=AGENTS, mode="lite",

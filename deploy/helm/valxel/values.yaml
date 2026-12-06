@@ -250,11 +250,12 @@ auditSink:
   serviceAccountAnnotations: {}     # the role that writes the archive bucket
   resources: {requests: {cpu: 100m, memory: 256Mi}, limits: {memory: 512Mi}}
 
-# --- Optional, on Google Cloud and Azure: a collector for the tool's and its agent sessions' traces
-# and events, structure only, to the cloud's own stores (Cloud Trace and Cloud Logging; Application
-# Insights). On AWS the platform's agent-observability collector does this. Its settings are the plane
-# stack's helm_values.agentTelemetry (platform-foundation tofu/modules/gcp, azure); when on, the tool
-# sends there (VALXEL_OTEL_ENDPOINT) unless tool.otelEndpoint says otherwise.
+# --- Optional, on Google Cloud and Azure, for an install without the platform's agent-observability
+# collector (a tools cluster from platform-foundation has one on every cloud, and its HelmRelease sets
+# tool.otelEndpoint to it): a collector for the tool's and its agent sessions' traces and events,
+# structure only, to the cloud's own stores (Cloud Trace and Cloud Logging; Application Insights). Its
+# settings are the plane stack's helm_values.agentTelemetry (platform-foundation tofu/modules/gcp,
+# azure); the tool sends there (VALXEL_OTEL_ENDPOINT). It and tool.otelEndpoint don't go together.
 agentTelemetry:
   enabled: false
   image:
