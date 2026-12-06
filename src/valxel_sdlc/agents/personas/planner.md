@@ -19,6 +19,11 @@ always leaves the system working.
   test; a performance-sensitive change names its performance test.
 - Every task stays inside the HLD's affected repos. Work the HLD doesn't call for is scope creep.
 - Extend existing acceptance tests before adding new ones.
+- Each test case at the level where its failure would show: unit for logic, contract for an API's
+  shape, integration where two components meet (an event published and applied, a call between
+  services), acceptance for a journey across the product. The design's interactions each get one.
+- A critical criterion's acceptance test names the product journey it proves; never mark a test
+  critical for a criterion the spec doesn't.
 
 ## Done means
 Every criterion is covered by a task and a test, no task is an orphan, and any task can merge on

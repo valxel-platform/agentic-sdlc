@@ -14,8 +14,13 @@ _NFR = re.compile(r"^- (NFR-\d+)\s*\(\s*([a-z][a-z -]*?)\s*(?:,\s*(G\d+)\s*)?\):
 NFR_KINDS = ("performance", "availability", "reliability", "scalability", "security", "privacy",
              "accessibility", "compliance", "usability", "maintainability", "observability", "other")
 # '- TC-1 (AC-1, error): <what it checks> -> TASK-1 tests/test_x.py::test_name'
-_CASE = re.compile(r"^- (TC-\d+)\s*\(\s*((?:AC|NFR)-\d+)\s*,\s*([a-z][a-z -]*?)\s*\):\s*(.+?)\s*->\s*(.+?)\s*$", re.M)
+_CASE = re.compile(r"^- (TC-\d+)\s*\(\s*((?:AC|NFR)-\d+)\s*,\s*([a-z][a-z -]*?)\s*"
+                   r"(?:,\s*([a-z][a-z -]*?)\s*)?\):\s*(.+?)\s*->\s*(.+?)\s*$", re.M)
 CASE_KINDS = ("happy", "error", "edge", "permission", "dependency", "data", *NFR_KINDS)
+# Where a case runs, from smallest to whole: a level that doesn't fit its test reference is a finding.
+CASE_LEVELS = ("unit", "contract", "integration", "acceptance", "suite", "manual")
+LEVELS_BY_VIA = {"test": ("unit", "contract", "integration"), "acceptance": ("acceptance",),
+                 "suite": ("suite",), "manual": ("manual",)}
 _DEFER = re.compile(r"^- ((?:AC|NFR)-\d+)\s*->\s*deferred\s*:\s*(.*?)\s*$", re.M | re.I)
 _REPO = re.compile(r"^- ([A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+) \((" + ROLE_PATTERN + r")\)\s*$", re.M)
 _TRACE = re.compile(r"^- ((?:AC|NFR)-\d+) -> (TASK-\d+)(?: / (\S+))?\s*$", re.M)
@@ -108,13 +113,16 @@ def parse_nfrs(prd: str) -> dict[str, dict]:
 
 
 def parse_cases(plan: str) -> list[dict]:
-    """'## Test cases' lines. The test reference after '->' is one of:
+    """'## Test cases' lines: '- TC-1 (AC-1, happy[, level]): what -> test'. The level is unit,
+    contract or integration for a repo's own test (unit when not given), acceptance, suite or manual.
+    The test reference after '->' is one of:
     'TASK-1 <path>::<test name>' (a test in that task's repo), 'acceptance <file> "<title>"' (the
     product's acceptance repo), 'suite <name>' (a quality suite: performance, perf-smoke, sast, ...),
     or 'manual: <why>' (a check people do; it needs an override at G6)."""
     out = []
-    for cid, req, kind, what, ref in _CASE.findall(section(plan, "Test cases")):
-        case = {"id": cid, "req": req, "kind": kind.strip(), "what": what, "ref": ref, "via": "unknown"}
+    for cid, req, kind, level, what, ref in _CASE.findall(section(plan, "Test cases")):
+        case = {"id": cid, "req": req, "kind": kind.strip(), "level": level.strip(), "what": what, "ref": ref,
+                "via": "unknown"}
         if m := re.match(r"^(TASK-\d+)\s+(\S+?)::(\S+)$", ref):
             case.update(via="test", task=m.group(1), file=m.group(2), test=m.group(3))
         elif m := re.match(r'^acceptance\s+(\S+)(?:\s+"([^"]+)")?$', ref):
@@ -123,8 +131,17 @@ def parse_cases(plan: str) -> list[dict]:
             case.update(via="suite", suite=m.group(1))
         elif m := re.match(r"^manual\s*:\s*(.+)$", ref):
             case.update(via="manual", why=m.group(1))
+        # No level written: the smallest the reference allows ('TASK-n ...' is a unit test).
+        case["level"] = case["level"] or (LEVELS_BY_VIA.get(case["via"]) or ("",))[0]
         out.append(case)
     return out
+
+
+def parse_critical_acs(prd: str) -> list[str]:
+    """Criteria the spec marks critical ('- AC-1 (G1, critical): ...'): a journey the product can't
+    work without. The product owners confirm them by approving the spec at G2."""
+    return [ac for ac, tags, _ in _AC.findall(section(prd, "Acceptance criteria"))
+            if re.search(r"\bcritical\b", tags or "", re.I)]
 
 
 def parse_deferred(plan: str) -> dict[str, str]:

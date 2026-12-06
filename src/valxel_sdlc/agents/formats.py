@@ -34,6 +34,7 @@ Extends: CAP-<id> (<name>)        or        New capability: <why nothing existin
 - <what this feature won't do>
 ## Acceptance criteria
 - AC-1 (G1): Given <context>, when <action>, then <observable result>     (the goal it serves in brackets)
+- AC-2 (G1, critical): ...    (a journey the product can't work without; product owners confirm at G2)
 ## Non-functional requirements
 - NFR-1 (performance, G1): <a measurable target: a number, a percentile, a limit or a named standard>
                         kinds: performance, availability, reliability, scalability, security, privacy,
@@ -232,12 +233,18 @@ customProperties:
 - TC-1 (AC-1, happy): <what it checks> -> TASK-1 <test file>::<test name>
 - TC-2 (AC-1, error): <what it checks> -> TASK-1 <test file>::<test name>
 - TC-3 (NFR-1, performance): <what it checks> -> suite performance
+- TC-4 (AC-2, happy, integration): <components or event it joins> -> TASK-2 <file>::<name>
                         kinds: happy, error, edge, permission, dependency, data, or the NFR's kind
+                        level (optional, after the kind): unit (default), contract or integration for a
+                        repo's test; acceptance, suite, manual follow the test. Every event in the HLD
+                        and every call to or from a changed repo needs an integration or acceptance case
+                        naming it
                         test: 'TASK-n <file>::<name>' (that task's coder writes it under exactly that name),
                         'acceptance <file> "<title>"', 'suite <quality suite>', or 'manual: <why>' (needs
                         a person to override at release)
 ## Acceptance tests            (when the product has an acceptance repo and the feature spans repos)
-- AC-1: extend <file> "<test title>"      or      - AC-1: add <file> covers: <component> <route or page>""",
+- AC-1: extend <file> "<test title>"      or      - AC-1: add <file> covers: <component> <route or page>
+- AC-2: extend <file> "<test title>" critical: <journey id>   (a critical criterion names its journey)""",
     "release": """# Release: <title>
 ## Checklist
 - [x] <item>                   (every item checked: '- [ ]' fails)

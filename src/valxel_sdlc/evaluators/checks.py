@@ -7,6 +7,8 @@ import re
 
 from ..agents.parse import (
     CASE_KINDS,
+    CASE_LEVELS,
+    LEVELS_BY_VIA,
     NFR_KINDS,
     bullets,
     is_testable,
@@ -15,6 +17,8 @@ from ..agents.parse import (
     parse_affected_repos,
     parse_cases,
     parse_deferred,
+    parse_endpoints,
+    parse_events,
     parse_nfrs,
     parse_tasks,
     parse_trace,
@@ -656,7 +660,7 @@ def _plan(text: str, ctx: dict) -> list[str]:
         if not named and not str(t.get("why") or "").strip():
             out.append(f"{t.get('id')} implements no acceptance criterion and doesn't say why it's needed "
                        "(work the PRD doesn't ask for)")
-    out += _cases(text, reqs, deferred, tasks)
+    out += _cases(text, reqs, deferred, tasks) + _integration_cases(text, ctx)
     affected = {r["name"] for r in parse_affected_repos(ctx.get("parent_texts", {}).get("HLD", ""))}
     for t in tasks:
         if affected and t.get("repo") not in affected:
@@ -666,6 +670,33 @@ def _plan(text: str, ctx: dict) -> list[str]:
     from .. import acceptance
 
     out += acceptance.check_plan(text, {**ctx, "plan_tasks": tasks})
+    return out
+
+
+def _integration_cases(text: str, ctx: dict) -> list[str]:
+    """Each interaction the design adds between components is tested where they meet, not only in
+    each one's unit tests: every event the HLD names, and every call from or to a repo the feature
+    changes, needs a case at level integration or acceptance whose description or test names it
+    (the event type, or both components)."""
+    hld = ctx.get("parent_texts", {}).get("HLD", "")
+    if not hld:
+        return []
+    joined = [(c["what"] + " " + c["ref"]).lower() for c in parse_cases(text)
+              if c["level"] in ("integration", "acceptance")]
+    out = []
+    for e in parse_events(hld):
+        if not any(e["type"].lower() in j for j in joined):
+            out.append(f"No integration test for event {e['type']}: add a case at level integration or "
+                       "acceptance that names it (published, then applied by its readers)")
+    changed = {_short(r["name"]) for r in parse_affected_repos(hld)}
+    for ep in parse_endpoints(hld):
+        caller = _short(ep["repo"])
+        for callee in (_short(c) for c in ep["calls"]):
+            if changed and caller not in changed and callee not in changed:
+                continue  # neither side changes in this feature
+            if not any(caller.lower() in j and callee.lower() in j for j in joined):
+                out.append(f"No integration test for {caller} calling {callee}: add a case at level "
+                           "integration or acceptance whose description names both")
     return out
 
 
@@ -705,6 +736,16 @@ def _screens(tasks: list[dict], ctx: dict) -> list[str]:
     return out
 
 
+def _level(c: dict) -> list[str]:
+    """A case's level is a known one, and fits its test reference."""
+    if c["level"] and c["level"] not in CASE_LEVELS:
+        return [f"{c['id']}'s level {c['level']!r} is not one of: {', '.join(CASE_LEVELS)}"]
+    if c["level"] and c["via"] in LEVELS_BY_VIA and c["level"] not in LEVELS_BY_VIA[c["via"]]:
+        return [f"{c['id']} is at level {c['level']}, but its test '{c['ref']}' runs at "
+                f"{' or '.join(LEVELS_BY_VIA[c['via']])}"]
+    return []
+
+
 def _cases(text: str, reqs: list[str], deferred: dict, tasks: list[dict]) -> list[str]:
     """The plan's test cases: every requirement not deferred has one, each names a requirement the
     PRD has, a known kind and a test reference the pipeline can check."""
@@ -720,6 +761,7 @@ def _cases(text: str, reqs: list[str], deferred: dict, tasks: list[dict]) -> lis
             out.append(f"{c['id']} tests {c['req']}, which the PRD doesn't have")
         if c["kind"] not in CASE_KINDS:
             out.append(f"{c['id']}'s kind {c['kind']!r} is not one of: {', '.join(CASE_KINDS)}")
+        out += _level(c)
         if c["via"] == "unknown":
             out.append(f"{c['id']}'s test '{c['ref']}' is not 'TASK-n <file>::<name>', 'acceptance <file> \"<title>\"', "
                        "'suite <name>' or 'manual: <why>'")

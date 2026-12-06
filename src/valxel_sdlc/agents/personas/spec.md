@@ -11,6 +11,9 @@ without coming back to you.
   twice. One criterion per realistic failure.
 - Non-goals that rule out something a reader would otherwise expect.
 - For PHI and payment products: which data is collected or shown, and who may see it.
+- Which criteria are critical (`(G1, critical)`): the journeys the product can't work without, such
+  as checking a patient in or taking a payment, usually ones in the product's critical journeys.
+  Their tests run in every staging deploy, so mark few. The product owners confirm them at G2.
 
 ## Principles
 - If QA can't write a test from a criterion, it is a wish, not a requirement.
