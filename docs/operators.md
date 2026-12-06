@@ -301,8 +301,13 @@ How it behaves:
   learns the external ID:
   - **Deploy, lite mode:** the products' VMs, reached over SSH with one-minute EC2 Instance Connect
     keys.
-  - **Deploy, full mode:** EKS clusters, passing only the roles the stack makes. Crossplane's own
-    Pod Identity role builds the catalog services.
+  - **Deploy, full mode:** the workspace's data planes (platform-foundation
+    `tofu/stacks/product-plane-aws`): their network, keys, secrets, logs, DNS zone and EKS cluster,
+    passing only the roles the stack makes. It creates no IAM: full mode also makes the planes' roles
+    (cluster, nodes, flow logs, EBS CSI, DB logins, cert-manager, External Secrets, observability,
+    telemetry), each trusting one AWS service or EKS Pod Identity, the planes' state bucket
+    (`valxel-<workspace>-state-<account>`) and the workload boundary. Crossplane's own Pod Identity
+    role builds the catalog services and a component's own role (`vx-*`, always under the boundary).
   - **Agents:** AWS's `ViewOnlyAccess` (metadata, never data), tags and costs.
   - **Grafana, optional:** with `VALXEL_GRAFANA_AWS_ROLE_ARN` set (the tools cluster's Grafana role, in
     `VALXEL_AWS_ACCOUNT_ID`), the link also fills in `GrafanaPrincipalArn`, and the stack makes
@@ -314,8 +319,10 @@ How it behaves:
 
   Valxel stores no AWS secret; sessions last 15 minutes. The hourly health check assumes the
   roles again, so a deleted stack shows within the hour, and reads the stack's version from its
-  roles' tags: a stack made before the roles trusted only the tool's role shows "connect stack out
-  of date" until the customer updates it (it keeps working meanwhile). Host the template where the
+  roles' tags: a stack made before the roles trusted only the tool's role, or a full-mode stack made
+  before version 3 (no roles for data planes), shows "connect stack out of date" until the customer
+  updates it (it keeps working meanwhile). A plane's build Job assumes the deploy role with the
+  external ID from a Secret made for that run and deleted after it. Host the template where the
   console can read it and set `VALXEL_AWS_STACK_TEMPLATE_URL`.
 - **Jira, Lucid, Sentry and PagerDuty** connect through the vendor's own consent screen
   (`src/valxel_sdlc/oauth_connections.py`). Whoever runs Valxel registers one OAuth client with

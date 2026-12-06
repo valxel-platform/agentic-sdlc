@@ -205,8 +205,8 @@ def test_settings_say_what_is_missing():
         "oc-clients", "observer-secret")
 
 
-def test_aws_products_are_left_to_cluster_files_and_unconnected_tools_wait():
-    out = dataplanes.build(SimpleNamespace(), product_id="CLN", cloud={"provider": "aws"}, approver="m")
+def test_other_clouds_are_left_to_cluster_files_and_unconnected_tools_wait():
+    out = dataplanes.build(SimpleNamespace(), product_id="CLN", cloud={"provider": "oci"}, approver="m")
     assert out["skipped"] and "cluster files" in out["why"]
     assert dataplanes._connection(None, "gcp", "p") is None
 

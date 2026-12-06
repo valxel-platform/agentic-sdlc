@@ -181,7 +181,8 @@ class GitHubInstalls:
                 "suspended": bool(inst.get("suspended_at"))}
 
 
-STACK_VERSION = 2  # deploy/customer-stack.yaml's valxel:stack-version tag; 2 = trusts only the tool's role
+# deploy/customer-stack.yaml's valxel:stack-version tag: 2 = trusts only the tool's role; 3 = data planes.
+STACK_VERSION = 3
 
 
 class AwsConnect:
@@ -279,9 +280,13 @@ def aws_health(conns: Connections) -> Callable[[dict], str]:
             conns.aws.check(c["workspace"], account=c["account"], external_id=ext)
         except ConnectionError_ as exc:
             return str(exc)
-        if conns.aws.version(c["workspace"], account=c["account"], external_id=ext) < STACK_VERSION:
+        version = conns.aws.version(c["workspace"], account=c["account"], external_id=ext)
+        if version < 2:
             return ("Connect stack out of date: it lets any role in Valxel's account use your external ID. Update the "
                     f"valxel-{c['workspace']} stack from the connections page; until then it keeps working")
+        if version < STACK_VERSION and (c.get("reach") or {}).get("mode") == "full":
+            return (f"Connect stack out of date: update the valxel-{c['workspace']} stack from the connections page "
+                    "so Valxel can build your data planes in this account; everything else keeps working")
         return ""
 
     return check

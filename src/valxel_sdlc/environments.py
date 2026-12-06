@@ -126,9 +126,9 @@ def setup(services, *, product_id: str, tier: int, approver: str, infra_repo: st
           template: str = "", zones: int = 2, thread_id: str = "", awake: str = AWAKE,
           mode: str = "full", cloud: dict | None = None, planes: dict | None = None) -> list[dict]:
     """The product's clusters and its OpenChoreo project, environments and pipeline (when its data
-    planes are registered). Returns the steps, like inception setup. On Google Cloud and Azure the
-    tool builds the two data planes itself in the product's accounts (dataplanes.py); elsewhere the
-    clusters are a pull request to the platform's infrastructure repo."""
+    planes are registered). Returns the steps, like inception setup. On AWS, Google Cloud and Azure
+    the tool builds the two data planes itself in the product's accounts (dataplanes.py); on an
+    installation whose cloud isn't known the clusters are a pull request to the infrastructure repo."""
     steps: list[dict] = []
     gh = services.github
     infra_repo = infra_repo if infra_repo is not None else os.environ.get("VALXEL_INFRA_REPO", "")
@@ -168,9 +168,10 @@ def setup(services, *, product_id: str, tier: int, approver: str, infra_repo: st
     try:
         here = installation_cloud()
     except UnknownCloud:
-        here = "aws"
-    if mode != "lite" and here in ("gcp", "azure"):
-        from . import dataplanes
+        here = ""
+    from . import dataplanes
+
+    if mode != "lite" and here in dataplanes.CLOUDS:
 
         step("data_planes", lambda: dataplanes.build(services, product_id=product_id, cloud=cloud or {"provider": here},
                                                      approver=approver, zones=zones, thread_id=thread_id,

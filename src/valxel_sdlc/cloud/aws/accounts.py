@@ -23,3 +23,26 @@ def stack_version(agents_role_arn: str, *, external_id: str, session: str, role_
                        aws_session_token=creds["SessionToken"])
     tags = {t["Key"]: t["Value"] for t in iam.list_role_tags(RoleName=role_name).get("Tags", [])}
     return int(tags.get("valxel:stack-version") or 0)
+
+
+def eks_token(deploy_role_arn: str, *, external_id: str, cluster: str, session: str, region: str | None = None) -> str:
+    """A token for an EKS cluster's API as the deploy role (an access entry on the plane's cluster):
+    a presigned sts:GetCallerIdentity naming the cluster, good for 15 minutes (how `aws eks get-token`
+    makes one). The role's own credentials last 15 minutes and are never kept."""
+    import base64
+
+    import boto3  # the 'aws' extra
+
+    if not cluster:
+        raise ValueError("which cluster: the token names it")
+    creds = boto3.client("sts").assume_role(RoleArn=deploy_role_arn, RoleSessionName=session[:64],
+                                            ExternalId=external_id, DurationSeconds=900)["Credentials"]
+    sts = boto3.client("sts", region_name=region or "us-east-1", aws_access_key_id=creds["AccessKeyId"],
+                       aws_secret_access_key=creds["SecretAccessKey"], aws_session_token=creds["SessionToken"])
+
+    def name_the_cluster(request, **_kw):
+        request.headers["x-k8s-aws-id"] = cluster
+
+    sts.meta.events.register("before-sign.sts.GetCallerIdentity", name_the_cluster)
+    url = sts.generate_presigned_url("get_caller_identity", Params={}, ExpiresIn=60, HttpMethod="GET")
+    return "k8s-aws-v1." + base64.urlsafe_b64encode(url.encode()).decode().rstrip("=")
