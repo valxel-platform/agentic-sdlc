@@ -7,6 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import yaml
 
 from valxel_sdlc import platform_products as pp
 from valxel_sdlc.integrations.github import StubGitHub
@@ -100,7 +101,10 @@ def test_an_azure_plane_is_read_by_its_monitor_workspace_as_the_connections_graf
     assert ("agents" + "@" + SUB_P) in {t for _, _, t in seen}  # read as valxel-agents, never Grafana
     # The platform's generator takes it as it is: Grafana reads that workspace as that identity.
     files = pp.render(gh_with(), INFRA, f)
-    assert "farm-prod.eastus2.prometheus.monitor.azure.com" in files["gitops/apps/grafana/products.yaml"]
+    synced = next(d for d in yaml.safe_load_all(files["gitops/apps/grafana/products.yaml"])
+                  if d and d["metadata"]["name"] == "grafana-products")
+    [farm] = [x for x in json.loads(synced["data"]["products.json"]) if x["product"] == "FARM"]
+    assert farm["planes"]["prod"] == f["planes"]["prod"]
     # A subscription connected without Grafana's identity: the endpoint alone (Grafana's own identity).
     svc.connections.azure.reach_of = lambda account: {"tenant": TENANT}
     plain = pp.product_file("FARM", "general", AZURE, azure_plane=pp.azure_plane(svc, "FARM", AZURE))
