@@ -113,7 +113,8 @@ def load_quality(path: Path) -> QualityConfig:
 
 
 _KEYS = {"kind", "stage", "source", "match", "required", "block_on", "min_coverage", "min_repos", "budget_s",
-         "applies_to", "level", "min_pass_rate"}
+         "applies_to", "level", "min_pass_rate",
+         "critical_journeys"}  # acceptance: the product owners' journeys, read by the plan (acceptance.journeys)
 PERF_LEVELS = ("none", "smoke", "full")
 
 

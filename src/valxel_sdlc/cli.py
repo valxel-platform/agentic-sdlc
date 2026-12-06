@@ -117,6 +117,7 @@ def _acceptance(args: argparse.Namespace, github=None) -> int:
 
     from . import acceptance
 
+    quality = None
     if args.catalog:
         text = Path(args.catalog).read_text()
     else:
@@ -127,15 +128,19 @@ def _acceptance(args: argparse.Namespace, github=None) -> int:
         if not repo:
             raise SystemExit(f"{args.product} has no acceptance repo (role: acceptance in its product.yaml)")
         text = (github or _admin_github(settings)).get_file(repo=repo, path="catalog.json", ref="")
+        quality = product.quality
     catalog = acceptance.load_catalog(text)
     pairs = acceptance.overlaps_in(catalog)
+    gaps = acceptance.journey_gaps(catalog, quality)  # the product owners' critical journeys, each proven
     if args.json:
-        print(json.dumps({"tests": len(catalog), "overlaps": pairs}, indent=2))
+        print(json.dumps({"tests": len(catalog), "overlaps": pairs, "journeys": gaps}, indent=2))
     else:
         print(f"{len(catalog)} acceptance tests, {len(pairs)} covered by another test")
         for p in pairs:
             print(f"  {p['test']}\n    is within {p['within']}\n    covers {', '.join(p['covers'])}")
-    return 1 if pairs else 0
+        for g in gaps:
+            print(f"  {g}")
+    return 1 if pairs or gaps else 0
 
 
 def _admin_github(settings):

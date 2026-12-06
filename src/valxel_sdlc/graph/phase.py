@@ -166,6 +166,8 @@ def feature_ctx(services, state: FeatureState, phase: str) -> dict:
         # Product acceptance tests: what exists (so plans extend rather than duplicate) and when needed.
         "acceptance_catalog": _acceptance_catalog(services, product) if phase in ("plan", "build") else [],
         "acceptance_min_repos": int(((product.quality or {}).get("acceptance") or {}).get("min_repos", 2)),
+        # The product owners' critical journeys (product.yaml quality.acceptance.critical_journeys).
+        "critical_journeys": list(((product.quality or {}).get("acceptance") or {}).get("critical_journeys") or []),
         # AWS services (VX-19): what the platform offers, where the product runs them, what exists.
         "aws_catalog": dict(snap.aws_catalog or {}),
         "aws": (product.runtime or {}).get("aws"),
@@ -648,7 +650,8 @@ def acceptance_instruction(ctx: dict, task: dict) -> str:
             " on extended tests), its capability, and covers for every route, event and page it reaches (the"
             " fixtures fail a test that reaches more). Browser tests only when a web app changes (*.ui.spec.ts)."
             " Test through the components' APIs, events and pages, never their databases, with synthetic data"
-            " only. Run npm run catalog. List the criteria after 'Acceptance:' in the patch summary.")
+            " only. A line marked 'critical: <journey>' tags its test @critical and @journey-<journey>; no other"
+            " test gets @critical. Run npm run catalog. List the criteria after 'Acceptance:' in the patch summary.")
 
 
 # Kafka first (VX-16): providers publish what changed, event workers keep the stores.

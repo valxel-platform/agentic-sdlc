@@ -32,6 +32,7 @@ _LINE = re.compile(
     r"^- (AC-\d+):\s*(extend|replace|add)\s+(\S+\.spec\.ts)"
     r"(?:\s+\"([^\"]+)\")?"
     r"(?:\s+covers:\s*(.+?))?"
+    r"(?:\s+critical:\s*([A-Za-z0-9][A-Za-z0-9-]*))?"
     r"(?:\s+because:\s*(.+?))?\s*$", re.M)
 
 
@@ -43,6 +44,7 @@ class PlannedTest:
     title: str = ""
     covers: list[str] = field(default_factory=list)
     because: str = ""
+    journey: str = ""  # the critical journey it proves: the test is tagged @critical @journey-<id>
 
 
 def parse_plan(plan: str) -> list[PlannedTest]:
@@ -50,10 +52,11 @@ def parse_plan(plan: str) -> list[PlannedTest]:
     - AC-2: extend consent/capture.spec.ts "records consent"
     - AC-3: replace consent/expiry.spec.ts "expires after a year"
     - AC-4: add consent/withdraw.spec.ts covers: cln-intake-api PUT /api/v1/consents/{id}, event valxel.consent.withdrawn.v1
+    - AC-5: extend intake/checkin.spec.ts "checks a patient in" critical: checkin
     """
     out = []
-    for ac, action, file, title, covers, because in _LINE.findall(section(plan, "Acceptance tests")):
-        out.append(PlannedTest(ac, action, file, title or "", split_covers(covers), because or ""))
+    for ac, action, file, title, covers, journey, because in _LINE.findall(section(plan, "Acceptance tests")):
+        out.append(PlannedTest(ac, action, file, title or "", split_covers(covers), because or "", journey or ""))
     return out
 
 
@@ -160,6 +163,7 @@ def check_plan(plan: str, ctx: dict) -> list[str]:
                 "'- AC-n: extend|replace|add <file>.spec.ts [\"<title>\"] [covers: ...] [because: ...]'"]
     have = {p.ac for p in planned}
     out += [f"{ac} has no acceptance test in {component(acc)}" for ac in acs if ac not in have]
+    out += critical_findings(planned, ctx)
     catalog = ctx.get("acceptance_catalog") or []
     files = {t["file"] for t in catalog}
     titled = {(t["file"], t["title"]) for t in catalog}
@@ -180,6 +184,64 @@ def check_plan(plan: str, ctx: dict) -> list[str]:
                 names = ", ".join(f"{t['file']} \"{t['title']}\"" for t in dup[:3])
                 out.append(f"{p.ac}: the new test in {p.file} covers nothing {names} doesn't already; "
                            "extend it, or say 'because:' why a separate test is needed")
+    return out
+
+
+def journeys(quality: dict | None) -> dict[str, str]:
+    """The product's critical journeys (product.yaml quality.acceptance.critical_journeys, or a
+    bare {"critical_journeys": [...]}): id -> name. The product owners own the list; it changes by a
+    pull request to the governance repo."""
+    quality = quality or {}
+    listed = quality.get("critical_journeys") or (quality.get("acceptance") or {}).get("critical_journeys")
+    out = {}
+    for j in listed or []:
+        if isinstance(j, dict) and j.get("id"):
+            out[str(j["id"])] = str(j.get("name") or j["id"])
+        elif isinstance(j, str) and j:
+            out[j] = j
+    return out
+
+
+def critical_findings(planned: list[PlannedTest], ctx: dict) -> list[str]:
+    """Critical criteria (marked in the spec, confirmed at G2) each get an acceptance test for a
+    journey the product lists; a plan can't make a test critical for a criterion that isn't."""
+    from .agents.parse import parse_critical_acs
+
+    critical = parse_critical_acs(ctx.get("parent_texts", {}).get("PRD", ""))
+    listed = journeys({"critical_journeys": ctx.get("critical_journeys")})
+    out = []
+    by_ac: dict[str, list[PlannedTest]] = {}
+    for p in planned:
+        by_ac.setdefault(p.ac, []).append(p)
+        if p.journey and p.ac not in critical:
+            out.append(f"{p.ac}: 'critical: {p.journey}', but the spec doesn't mark {p.ac} critical "
+                       "(critical tests run in every staging deploy; the product owners decide which at G2)")
+        elif p.journey and listed and p.journey not in listed:
+            out.append(f"{p.ac}: journey {p.journey!r} isn't one of the product's critical journeys "
+                       f"({', '.join(sorted(listed))}); use one, or ask the product owners to add it to "
+                       "product.yaml quality.critical_journeys")
+    for ac in critical:
+        if not any(p.journey for p in by_ac.get(ac, [])):
+            out.append(f"{ac} is critical: its acceptance line names the journey it proves "
+                       "('critical: <journey id>')")
+    return out
+
+
+def journey_gaps(catalog: list[dict], quality: dict | None) -> list[str]:
+    """For a review: listed journeys no @critical test proves, and @critical tests that name no
+    listed journey (the tag spreads otherwise, and every staging run grows)."""
+    listed = journeys(quality)
+    if not listed:
+        return []
+    proven = {tag[len("@journey-"):] for t in catalog if "@critical" in t["tags"]
+              for tag in t["tags"] if tag.startswith("@journey-")}
+    out = [f"Critical journey {j} ({name}) has no @critical test" for j, name in sorted(listed.items())
+           if j not in proven]
+    for t in catalog:
+        if "@critical" in t["tags"]:
+            named = [tag[len("@journey-"):] for tag in t["tags"] if tag.startswith("@journey-")]
+            if not any(j in listed for j in named):
+                out.append(f"{t['file']} \"{t['title']}\" is @critical but proves no listed journey")
     return out
 
 
