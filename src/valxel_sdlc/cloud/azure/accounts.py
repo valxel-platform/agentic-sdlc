@@ -167,7 +167,10 @@ class AzureConnect:
         return self._exchange(reach["tenant"], reach[f"{job}_client_id"])
 
     def check(self, workspace: str, *, account: str, external_id: str, deploy_client_id: str = "",
-              agents_client_id: str = "", tenant: str = "") -> dict:
+              agents_client_id: str = "", tenant: str = "", grafana_client_id: str = "") -> dict:
+        """Sign in as each of the template's identities and check they were made for this workspace.
+        `grafana_client_id`: the valxel-grafana identity the template made when asked (Grafana reads
+        the products' metrics as it); kept only once it is checked like the others."""
         from ...connections import ConnectionError_
 
         account = (account or "").strip().lower()
@@ -195,5 +198,28 @@ class AzureConnect:
                 raise ConnectionError_(f"The {job} client ID isn't valxel-{job}'s in {account}: copy it from the "
                                        "template's output")
         roles = self.roles(workspace, account)
-        return {"account_id": account, "tenant": tenant, "deploy_role": roles["deploy"], "agents_role": roles["agents"],
-                "deploy_client_id": given["deploy"], "agents_client_id": given["agents"]}
+        out = {"account_id": account, "tenant": tenant, "deploy_role": roles["deploy"], "agents_role": roles["agents"],
+               "deploy_client_id": given["deploy"], "agents_client_id": given["agents"]}
+        grafana = (grafana_client_id or "").strip().lower()
+        if grafana:
+            self._check_grafana(account, tenant, given["agents"], grafana, want)
+            out["grafana_client_id"] = grafana
+        return out
+
+    def _check_grafana(self, account: str, tenant: str, agents: str, grafana: str, want: dict) -> None:
+        """Grafana's identity is the template's, for this workspace. Valxel can't sign in as it (it
+        trusts only Grafana), so it reads it as valxel-agents, which may read the subscription."""
+        from ...connections import ConnectionError_
+
+        if not GUID.match(grafana):
+            raise ConnectionError_("The grafana client ID the template printed is a GUID, like 1b2c3d4e-...")
+        try:
+            got = self._read(identity_path(account, "grafana"), self._exchange(tenant, agents))
+        except Exception as exc:
+            raise ConnectionError_(f"Couldn't find valxel-grafana in {account}: deploy the connect template "
+                                   "again from this workspace's page") from exc
+        tags = got.get("tags") or {}
+        if any(tags.get(k) != v for k, v in want.items()) or \
+                str((got.get("properties") or {}).get("clientId") or "").lower() != grafana:
+            raise ConnectionError_(f"The grafana client ID isn't valxel-grafana's in {account}, for this "
+                                   "workspace: copy it from the template's output")
