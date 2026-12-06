@@ -128,6 +128,8 @@ class GitHub(Protocol):
     # The status checks a branch's rules require before merging (rulesets and branch protection, as
     # GitHub merges them); None when GitHub won't say, or the branch requires none.
     def required_checks(self, *, repo: str, branch: str) -> list[str] | None: ...
+    # The same, with the GitHub App each check is pinned to (0 when any app may set it).
+    def required_check_apps(self, *, repo: str, branch: str) -> dict[str, int] | None: ...
     # Security results; None means the feature is not enabled on the repo.
     def code_scanning_alerts(self, *, repo: str, pr: int | None = None, ref: str | None = None) -> list | None: ...
     def dependency_diff(self, *, repo: str, base: str, head: str) -> list | None: ...
@@ -175,6 +177,7 @@ class StubGitHub:
         self.ci: dict[tuple[str, str], str] = {}  # (repo, sha) -> pending | success | failure
         self.ci_default = "success"
         self.required: dict[tuple[str, str], list[str]] = {}  # (repo, base branch) -> required checks
+        self.required_apps: dict[tuple[str, str], dict[str, int]] = {}  # ... with the app each is pinned to
         self.statuses: list[dict] = []
         self.code_alerts: dict[str, list] = {}  # repo -> code-scanning alerts
         self.dep_diffs: dict[str, list] = {}  # repo -> dependency-review diff
@@ -320,7 +323,7 @@ class StubGitHub:
                 "author": pr.get("author", "valxel[bot]"),
                 "branch": pr["branch"], "head_sha": pr["head_sha"], "base_sha": pr.get("base_sha", "base"),
                 "draft": bool(pr.get("draft")), "state": pr["state"], "fork": bool(pr.get("fork")),
-                "merged": pr["state"] == "merged"}
+                "merged": pr["state"] == "merged", "mergeable": pr.get("mergeable", True)}
 
     def pr_patches(self, *, repo, number):
         pr = self.prs.get(f"{repo}#{number}")
@@ -345,6 +348,12 @@ class StubGitHub:
 
     def required_checks(self, *, repo, branch) -> list[str] | None:
         return self.required.get((repo, branch))
+
+    def required_check_apps(self, *, repo, branch) -> dict[str, int] | None:
+        if (repo, branch) in self.required_apps:
+            return dict(self.required_apps[(repo, branch)])
+        names = self.required.get((repo, branch))
+        return {n: 0 for n in names} if names else None
 
     def open_pull_requests(self, *, repo):
         with self._lock:
@@ -666,15 +675,24 @@ class GitHubRest:
         """The status checks the branch's active rules require (rulesets and legacy protection, which
         GitHub merges for this endpoint). None when GitHub won't say (no rules, 403/404, an error), so
         the caller falls back to the checks it can see."""
+        apps = self.required_check_apps(repo=repo, branch=branch)
+        return list(apps) if apps else None
+
+    def required_check_apps(self, *, repo, branch) -> dict[str, int] | None:
+        """Each required check with the GitHub App it is pinned to (0: any app may set it); {} when
+        the branch requires none, None when GitHub won't say. Reading a branch's rules needs only
+        read access, so the delivery App can do it."""
         try:
             rules = self._call("GET", repo, f"/rules/branches/{quote(branch, safe='')}", ok404=True)
         except GitHubError:
             return None
-        contexts = [c["context"] for r in rules or []
-                    if isinstance(r, dict) and r.get("type") == "required_status_checks"
-                    for c in (r.get("parameters") or {}).get("required_status_checks") or []
-                    if isinstance(c, dict) and c.get("context")]
-        return contexts or None
+        if not isinstance(rules, list):
+            return None  # no such repo or branch (404): unknown, not "no rules"
+        out = {c["context"]: int(c.get("integration_id") or 0) for r in rules or []
+               if isinstance(r, dict) and r.get("type") == "required_status_checks"
+               for c in (r.get("parameters") or {}).get("required_status_checks") or []
+               if isinstance(c, dict) and c.get("context")}
+        return out  # {} when the branch requires no checks at all
 
     def _maybe(self, repo: str, path: str) -> list | None:
         """GitHub answers 404 or 403 when a security feature is off for the repo."""
@@ -708,6 +726,7 @@ class GitHubRest:
                 "author": (p.get("user") or {}).get("login", ""), "branch": head.get("ref", ""),
                 "head_sha": head.get("sha", ""), "base_sha": base.get("sha", ""), "draft": bool(p.get("draft")),
                 "state": p.get("state", ""), "merged": bool(p.get("merged_at")),
+                "mergeable": p.get("mergeable"),  # None while GitHub is still working it out
                 "fork": (head.get("repo") or {}).get("full_name", repo) != repo}
 
     def pr_patches(self, *, repo, number):

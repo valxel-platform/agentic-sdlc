@@ -434,6 +434,63 @@ class Upkeep:
 
     # ------------------------------------------------------------------ Dependabot
 
+    GATES_RULE_NOTE = "upkeep:gates-rule"
+
+    def gates_rules(self) -> list[str]:
+        """Each lane repo's default branch still requires valxel/gates, pinned to the platform's
+        GitHub App: without that rule anyone with write access can merge around the pipeline's gates.
+        The delivery App can read rules but not change them (security S4), so a repo that drifted is
+        raised to the product's people as a security signal, and resolved once the rule is back;
+        `valxel repos apply` (the provisioning App) puts it back. Returns the repos that drifted."""
+        import os
+
+        from ..repo_policy import targets
+
+        gh, registry = self.services.github, self.services.settings.registry
+        app = int(os.environ.get("VALXEL_GITHUB_APP_ID") or 0)
+        cluster = getattr(self.services, "cluster", None)
+        before = set((cluster.get(self.GATES_RULE_NOTE) if cluster is not None else None) or [])
+        drifted, signals = [], []
+        for t in targets(self.services):
+            context = t.plan["ruleset"].get("gates_check")
+            if t.kind != "lane" or not context or t.product not in registry:
+                continue
+            branch = t.plan.get("default_branch") or "main"
+            try:
+                apps = gh.required_check_apps(repo=t.repo, branch=branch)
+            except Exception as exc:  # noqa: BLE001 - one repo's error doesn't stop the others
+                log.warning("gates rule: %s: %s", t.repo, exc)
+                continue
+            if apps is None:
+                continue  # GitHub won't say (no repo yet, no access): nothing to report either way
+            problem = (f"{branch} no longer requires {context}" if context not in apps else
+                       f"{context} on {branch} isn't pinned to the platform's GitHub App"
+                       if app and apps[context] != app else "")
+            rec = {"id": t.repo, "repo": t.repo, "product_id": t.product, "kind": "gates-rule", "url": ""}
+            if problem:
+                drifted.append(t.repo)
+                signals.append(self._rule_signal(rec, "firing", f"{t.repo}: {problem}",
+                    f"{problem}, so people with write access can merge into {t.repo} without the pipeline's "
+                    f"gates. Run `valxel repos apply --repo {t.repo}` (the provisioning App) to put the "
+                    "default-branch ruleset back, and check the repo's audit log for who changed it."))
+            elif t.repo in before:
+                signals.append(self._rule_signal(rec, "resolved", f"{t.repo}: {context} is required again",
+                                                 "The default-branch ruleset requires the gates check again."))
+        if cluster is not None:
+            cluster.put(self.GATES_RULE_NOTE, sorted(drifted))
+        if signals:
+            self.engine.ingest(signals, background=True)
+        return drifted
+
+    def _rule_signal(self, rec: dict, status: str, title: str, detail: str) -> dict:
+        from ..ops.signals import now
+
+        return {"source": "github-security", "category": "security", "status": status,
+                "product_id": rec["product_id"], "component": "", "env": "production", "severity": "sev2",
+                "title": title[:200], "detail": detail[:4000], "fingerprint": f"upkeep:gates-rule:{rec['repo']}",
+                "url": f"https://github.com/{rec['repo']}/rules", "at": now(), "no_correlate": True,
+                "labels": {"repo": rec["repo"], "kind": rec["kind"]}}
+
     def _green(self, repo: str, pr: dict) -> bool:
         """Every check on the head commit passed, and so did every check the base branch's rules
         require: one that hasn't reported yet (a queued workflow) counts as not passed. valxel/gates is
