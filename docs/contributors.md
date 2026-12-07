@@ -79,13 +79,13 @@ for every class. PHI and payments go above `none` only when `content_store_baa: 
 tool sets each content switch explicitly for every session, so nothing inherited from the container
 turns content on.
 
-**Where traces go.** The tool sends OTLP/HTTP to `VALXEL_OTEL_ENDPOINT`. On Google Cloud and Azure
-the chart can run that collector itself (`agentTelemetry`): structure only, to Cloud Trace and Cloud
-Logging, or to the plane's agents Application Insights. On AWS it is a collector the platform
-runs, which routes them: structure for every lane to OpenChoreo's observability plane (next to the
+**Where traces go.** The tool sends OTLP/HTTP to `VALXEL_OTEL_ENDPOINT`. On a tools cluster from
+platform-foundation, on every cloud, that is a collector the platform runs, which routes them: structure for every lane to OpenChoreo's observability plane (next to the
 product's own traces, in the portal's Traces tab), and to the platform's self-hosted Langfuse for
 session views, eval datasets and people's labels, with content only for the lanes allowed it (the
-collector, Langfuse and the routing live in platform-foundation). `VALXEL_TRACE_URL` is the link
+collector, Langfuse and the routing live in platform-foundation). An install without it can have
+the chart run a simpler collector on Google Cloud or Azure (`agentTelemetry`): structure only, to
+Cloud Trace and Cloud Logging, or to the plane's agents Application Insights. `VALXEL_TRACE_URL` is the link
 template, e.g. `https://langfuse.example.com/project/valxel/traces/{trace_id}`. Every span carries
 `deployment.environment.name`: `production` unless `VALXEL_TRACE_ENVIRONMENT` says otherwise, and
 `test` for eval replays, the platform's staging cluster and dev installs, which the collector sends

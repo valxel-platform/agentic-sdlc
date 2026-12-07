@@ -491,7 +491,7 @@ def build(ctx: SimpleNamespace) -> APIRouter:
             return conns().azure_check(workspace, subscription=body.subscription,
                                        deploy_client_id=body.deploy_client_id,
                                        agents_client_id=body.agents_client_id, tenant=body.tenant,
-                                       mode=mode, actor=user.login)
+                                       grafana_client_id=body.grafana_client_id, mode=mode, actor=user.login)
         except ConnectionError_ as exc:
             raise HTTPException(422, str(exc)) from exc
 

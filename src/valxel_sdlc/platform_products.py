@@ -24,6 +24,7 @@ import os
 import subprocess
 import sys
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 
 PRODUCTS_DIR = "gitops/apps/grafana/products"
@@ -39,10 +40,12 @@ class NotPossible(Exception):
     """The product's file can't be written yet; the message says why."""
 
 
-def product_file(product_id: str, data_class: str, cloud: dict | None, workspace: str = "") -> dict:
+def product_file(product_id: str, data_class: str, cloud: dict | None, workspace: str = "",
+                 azure_plane: Callable[[str, str], dict] | None = None) -> dict:
     """The file for a product, from product.yaml's runtime.cloud (where each plane's account is). On
     AWS the workspace names the role Grafana reads metrics as there (valxel-<workspace>-grafana-reader,
-    deploy/customer-stack.yaml); the platform's own products have none."""
+    deploy/customer-stack.yaml); the platform's own products have none. On Azure `azure_plane(account,
+    kind)` says where a plane's metrics are (azure_plane below); it raises NotPossible until they are."""
     from .cloud import onboarding
     from .environments import names
 
@@ -51,24 +54,8 @@ def product_file(product_id: str, data_class: str, cloud: dict | None, workspace
     accounts = onboarding.plane_accounts(c)
     if not data_class:
         raise NotPossible(f"{product_id} has no data class in the registry")
-    planes: dict[str, dict] = {}
-    for plane, key in PLANES.items():
-        account = accounts.get(key, "")
-        if not account:
-            continue
-        if provider == "aws":
-            if not region:
-                raise NotPossible(f"{product_id}'s runtime.cloud has no region")
-            planes[plane] = {"account": account, "region": region}
-        elif provider == "gcp":
-            planes[plane] = {"project": account}
-        elif provider == "azure":
-            # Grafana reads an Azure Monitor workspace by its query endpoint, which the tool doesn't
-            # learn when it builds the plane yet.
-            raise NotPossible("Azure planes need their Azure Monitor workspace's query endpoint: add the "
-                              "product's file by hand (docs/grafana.md)")
-        else:
-            raise NotPossible(f"{product_id}'s runtime.cloud has no provider")
+    planes = {plane: _plane(product_id, provider, region, account, key, azure_plane)
+              for plane, key in PLANES.items() if (account := accounts.get(key, ""))}
     if not planes:
         raise NotPossible(f"{product_id}'s runtime.cloud has no accounts yet")
     out = {"product": product_id, "project": names(product_id)["project"], "data_class": data_class,
@@ -76,6 +63,50 @@ def product_file(product_id: str, data_class: str, cloud: dict | None, workspace
     if workspace and provider == "aws":
         out["workspace"] = workspace
     return out
+
+
+def _plane(product_id: str, provider: str, region: str, account: str, key: str,
+           azure_plane: Callable[[str, str], dict] | None) -> dict:
+    """Where Grafana reads one plane's metrics."""
+    if provider == "aws":
+        if not region:
+            raise NotPossible(f"{product_id}'s runtime.cloud has no region")
+        return {"account": account, "region": region}
+    if provider == "gcp":
+        return {"project": account}
+    if provider == "azure":
+        if azure_plane is None:
+            raise NotPossible("Azure connections aren't set up on this Valxel: add the product's file by hand "
+                              "(platform-foundation docs/grafana.md)")
+        return azure_plane(account, key)
+    raise NotPossible(f"{product_id}'s runtime.cloud has no provider")
+
+
+def azure_plane(services, product_id: str, cloud: dict | None) -> Callable[[str, str], dict] | None:
+    """Where Grafana reads an Azure plane's metrics: its Azure Monitor workspace's query endpoint (the
+    workspace the plane's build made, named for the plane), and, when the subscription's connect
+    template made Grafana an identity there, the tenant and that identity's client ID."""
+    azure = getattr(getattr(services, "connections", None), "azure", None)
+    if azure is None:
+        return None
+    from .dataplanes import plane_name
+    from .product_metrics import NoStore, azure_query_endpoint
+
+    def where(account: str, kind: str) -> dict:
+        name = plane_name(product_id, kind, cloud)
+        try:
+            endpoint = azure_query_endpoint(account, name, azure.token(account, "agents"))
+        except NoStore as exc:
+            raise NotPossible(f"{name} isn't built yet ({exc}): the tool proposes the file once it is") from exc
+        except RuntimeError as exc:  # no connection for the subscription
+            raise NotPossible(str(exc)) from exc
+        reach = azure.reach_of(account) or {}
+        out = {"query_endpoint": endpoint}
+        if reach.get("grafana_client_id") and reach.get("tenant"):
+            out.update(tenant=reach["tenant"], client_id=reach["grafana_client_id"])
+        return out
+
+    return where
 
 
 def render(gh, repo: str, mine: dict, *, timeout: int = 60) -> dict[str, str]:
@@ -118,7 +149,8 @@ def propose(services, *, product_id: str, cloud: dict | None, infra_repo: str, t
         return {"skipped": True, "why": "VALXEL_INFRA_REPO isn't set: add the product's file by hand (docs/grafana.md)"}
     try:
         files = render(services.github, infra_repo,
-                       product_file(product_id, data_class, cloud, getattr(entry, "workspace", "") or ""))
+                       product_file(product_id, data_class, cloud, getattr(entry, "workspace", "") or "",
+                                    azure_plane=azure_plane(services, product_id, cloud)))
     except NotPossible as exc:
         return {"skipped": True, "why": str(exc)}
     gh, branch = services.github, f"valxel/observability-{product_id.lower()}"

@@ -551,13 +551,14 @@ class Connections:
         return out
 
     def azure_check(self, workspace: str, *, subscription: str, deploy_client_id: str, agents_client_id: str,
-                    tenant: str = "", mode: str, actor: str) -> dict:
+                    tenant: str = "", grafana_client_id: str = "", mode: str, actor: str) -> dict:
         """Sign in as each of the template's identities, and check they were made for this workspace."""
         if self.azure is None:
             raise ConnectionError_("Azure connections aren't set up on this Valxel")
         subscription = subscription.strip().lower()
         reach = self.azure.check(workspace, account=subscription, external_id=self.external_id(workspace, actor),
-                                 deploy_client_id=deploy_client_id, agents_client_id=agents_client_id, tenant=tenant)
+                                 deploy_client_id=deploy_client_id, agents_client_id=agents_client_id, tenant=tenant,
+                                 grafana_client_id=grafana_client_id)
         return self.record(workspace, "azure", subscription, actor=actor, reach={**reach, "mode": mode})
 
     # ------------------------------------------------------------------ one account, start to finish
@@ -594,7 +595,9 @@ class Connections:
         rec = self.azure_check(got["workspace"], subscription=sub,
                                deploy_client_id=str(body.get("deployClientId") or ""),
                                agents_client_id=str(body.get("agentsClientId") or ""),
-                               tenant=str(body.get("tenant") or ""), mode=got["mode"], actor=got["actor"])
+                               tenant=str(body.get("tenant") or ""),
+                               grafana_client_id=str(body.get("grafanaClientId") or ""),
+                               mode=got["mode"], actor=got["actor"])
         self.store.delete("connect_pending", got["workspace"], f"azure:{sub}")
         return {"connected": rec["account"], "workspace": got["workspace"]}
 
@@ -707,7 +710,8 @@ def azure_health(conns: Connections) -> Callable[[dict], str]:
         try:
             conns.azure.check(c["workspace"], account=c["account"], external_id=conns.external_id(c["workspace"]),
                               deploy_client_id=reach.get("deploy_client_id", ""),
-                              agents_client_id=reach.get("agents_client_id", ""), tenant=reach.get("tenant", ""))
+                              agents_client_id=reach.get("agents_client_id", ""), tenant=reach.get("tenant", ""),
+                              grafana_client_id=reach.get("grafana_client_id", ""))
         except ConnectionError_ as exc:
             return str(exc)
         return ""

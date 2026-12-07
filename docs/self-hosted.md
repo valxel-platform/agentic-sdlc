@@ -177,16 +177,19 @@ metrics from its plane's store as the account's `valxel-agents` identity. On Azu
 needs Monitoring Data Reader, which the connect template grants from this release: run it again in
 subscriptions connected before.
 
-### Agent traces on Google Cloud and Azure (optional)
+### Agent traces without the platform's collector (optional)
 
-On AWS the platform's collector takes the tool's and its sessions' traces. On the other clouds the
-chart can run one: `agentTelemetry.enabled=true`, the OpenTelemetry Collector contrib image by
-digest, and what the tools plane stack's `helm_values.agentTelemetry` says (platform-foundation
+A tools cluster from platform-foundation runs the agent-observability collector on every cloud, and
+its release sets `tool.otelEndpoint` to it: the tool's and its sessions' traces go there, and on to
+Langfuse and the cloud's own trace store. An install without it can have the chart run a collector
+on Google Cloud or Azure: `agentTelemetry.enabled=true`, the OpenTelemetry Collector contrib image
+by digest, and what the tools plane stack's `helm_values.agentTelemetry` says (platform-foundation
 `tofu/modules/gcp`, `azure`): on Google Cloud `agentTelemetry.project` and, for its service
 account, `helm_values.serviceAccountAnnotations.collector`; on Azure the agents Application
-Insights' `agentTelemetry.connectionString`. The tool then sends there unless `tool.otelEndpoint`
-says otherwise. Only structure reaches the cloud's store: prompts, completions and tool input and
-output are removed for every data class.
+Insights' `agentTelemetry.connectionString`. The tool then sends there. It and `tool.otelEndpoint`
+don't go together: the chart refuses both, since the tool would send to only one. Only structure
+reaches the cloud's store: prompts, completions and tool input and output are removed for every
+data class.
 
 ## 2. Install
 

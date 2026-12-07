@@ -363,10 +363,10 @@ def test_on_google_cloud_the_agent_collector_sends_structure_to_cloud_trace():
     pod = next(spec for name, spec in _pods(docs) if name == "valxel-otel-collector")
     assert "@sha256:" in pod["containers"][0]["image"]
     assert pod["containers"][0]["securityContext"]["readOnlyRootFilesystem"] is True
-    # A tool.otelEndpoint of the operator's own still wins.
-    own = _render(*GCP, *COLLECTOR, "agentTelemetry.project=acme-valxel", "tool.otelEndpoint=http://otel.example:4318")
-    data = next(d for d in own if d["kind"] == "ConfigMap" and d["metadata"]["name"] == "valxel-settings")["data"]
-    assert data["VALXEL_OTEL_ENDPOINT"] == "http://otel.example:4318"
+    # With a tool.otelEndpoint of its own the tool would never send to it: two collectors, one idle.
+    both = _render(*GCP, *COLLECTOR, "agentTelemetry.project=acme-valxel", "tool.otelEndpoint=http://otel.example:4318",
+                   ok=False)
+    assert "two collectors for one tool" in both
 
 
 def test_on_azure_the_agent_collector_sends_to_application_insights():

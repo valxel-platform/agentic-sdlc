@@ -7,6 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import yaml
 
 from valxel_sdlc import platform_products as pp
 from valxel_sdlc.integrations.github import StubGitHub
@@ -36,7 +37,7 @@ def test_the_file_takes_the_registry_data_class_and_the_runtime_accounts():
                                          "accounts": {"staging": "acme-cln-np", "production": "acme-cln-p"}})
     assert gcp["planes"] == {"nonprod": {"project": "acme-cln-np"}, "prod": {"project": "acme-cln-p"}}
     for bad, why in ((("FARM", "", AWS), "no data class"), (("FARM", "general", {"provider": "aws"}), "no accounts"),
-                     (("FARM", "general", {**AWS, "provider": "azure"}), "query endpoint")):
+                     (("FARM", "general", {**AWS, "provider": "azure"}), "Azure connections aren't set up")):
         with pytest.raises(pp.NotPossible, match=why):
             pp.product_file(*bad)
 
@@ -72,3 +73,43 @@ def test_the_product_gate_opens_one_pull_request_with_it():
     assert out["data_class"] == "general" and f"{pp.PRODUCTS_DIR}/FARM.json" in out["files"]
     assert gh.files[(INFRA, "valxel/observability-farm", f"{pp.PRODUCTS_DIR}/FARM.json")]
     assert pp.propose(services, product_id="FARM", cloud=AWS, infra_repo="")["skipped"]
+
+
+SUB_NP, SUB_P = "1b2c3d4e-0000-4000-8000-000000000001", "1b2c3d4e-0000-4000-8000-000000000002"
+TENANT, GRAFANA = "00000000-0000-4000-8000-0000000000aa", "00000000-0000-4000-8000-0000000000bb"
+AZURE = {"provider": "azure", "region": "eastus2", "accounts": {"staging": SUB_NP, "production": SUB_P}}
+
+
+def test_an_azure_plane_is_read_by_its_monitor_workspace_as_the_connections_grafana_identity(monkeypatch):
+    from valxel_sdlc import product_metrics
+
+    seen = []
+
+    def lookup(subscription, plane, token, arm=None):
+        seen.append((subscription, plane, token))
+        if plane not in ("farm-nonprod", "farm-prod"):
+            raise product_metrics.NoStore(f"no Azure Monitor workspace named {plane}")
+        return f"https://{plane}.eastus2.prometheus.monitor.azure.com"
+
+    monkeypatch.setattr(product_metrics, "azure_query_endpoint", lookup)
+    svc = SimpleNamespace(connections=SimpleNamespace(azure=SimpleNamespace(
+        token=lambda account, job: f"{job}@{account}",
+        reach_of=lambda account: {"tenant": TENANT, "grafana_client_id": GRAFANA})))
+    f = pp.product_file("FARM", "general", AZURE, azure_plane=pp.azure_plane(svc, "FARM", AZURE))
+    assert f["planes"]["prod"] == {"query_endpoint": "https://farm-prod.eastus2.prometheus.monitor.azure.com",
+                                   "tenant": TENANT, "client_id": GRAFANA}
+    assert ("agents" + "@" + SUB_P) in {t for _, _, t in seen}  # read as valxel-agents, never Grafana
+    # The platform's generator takes it as it is: Grafana reads that workspace as that identity.
+    files = pp.render(gh_with(), INFRA, f)
+    synced = next(d for d in yaml.safe_load_all(files["gitops/apps/grafana/products.yaml"])
+                  if d and d["metadata"]["name"] == "grafana-products")
+    [farm] = [x for x in json.loads(synced["data"]["products.json"]) if x["product"] == "FARM"]
+    assert farm["planes"]["prod"] == f["planes"]["prod"]
+    # A subscription connected without Grafana's identity: the endpoint alone (Grafana's own identity).
+    svc.connections.azure.reach_of = lambda account: {"tenant": TENANT}
+    plain = pp.product_file("FARM", "general", AZURE, azure_plane=pp.azure_plane(svc, "FARM", AZURE))
+    assert plain["planes"]["nonprod"] == {"query_endpoint": "https://farm-nonprod.eastus2.prometheus.monitor.azure.com"}
+    # Before the planes are built there is no workspace: the file waits, and says why.
+    with pytest.raises(pp.NotPossible, match="isn't built yet"):
+        pp.product_file("SHOP", "general", AZURE, azure_plane=pp.azure_plane(svc, "SHOP", AZURE))
+    assert pp.azure_plane(SimpleNamespace(), "FARM", AZURE) is None

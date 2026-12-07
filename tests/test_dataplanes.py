@@ -309,6 +309,26 @@ def test_a_built_plane_is_registered_by_a_pull_request_and_a_failed_one_says_whe
     assert done["planes"]["cln-nonprod"]["state"] == "registered"
 
 
+def test_azure_planes_propose_the_products_telemetry_file_once_both_are_built(monkeypatch):
+    from valxel_sdlc import platform_products
+
+    proposed = []
+    monkeypatch.setattr(platform_products, "propose", lambda services, **kw: proposed.append(kw) or {"url": "pr"})
+    monkeypatch.setattr(dataplanes, "read_agent_ca", lambda *a, **k: "-----BEGIN CERTIFICATE-----")
+    rows = [_conn("azure", SUB_NP, tenant="t-1", deploy_client_id="c-1"),
+            _conn("azure", SUB_P, tenant="t-1", deploy_client_id="c-1")]
+    built = {"state": "succeeded", "output": {"name": "x", "domain": "x.planes.example.com"}}
+    runner = FakeRunner({"plane-apply-cln-nonprod": built, "plane-apply-cln-prod": {"state": "running"}})
+    out = dataplanes.build(_services(rows), product_id="CLN", cloud=AZURE, approver="maria", runner=runner,
+                           s=SETTINGS, infra_repo="acme/infra", token=lambda *a: "tok")
+    assert "telemetry" not in out and not proposed  # its Azure Monitor workspace may not exist yet
+    runner.states["plane-apply-cln-prod"] = built
+    out = dataplanes.build(_services(rows), product_id="CLN", cloud=AZURE, approver="maria", runner=runner,
+                           s=SETTINGS, infra_repo="acme/infra", token=lambda *a: "tok")
+    assert out["telemetry"] == {"url": "pr"}
+    assert proposed[0]["product_id"] == "CLN" and proposed[0]["cloud"] == AZURE
+
+
 def test_a_plane_still_installing_waits_for_its_agent():
     runner = FakeRunner({"plane-apply-cln-nonprod": {"state": "succeeded", "output": {"name": "cln-nonprod"}}})
     svc = _services([_conn("gcp", "acme-cln-nonprod")])

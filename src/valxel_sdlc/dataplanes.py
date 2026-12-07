@@ -388,7 +388,15 @@ def build(services, *, product_id: str, cloud: dict | None, approver: str, zones
                                       workspace=ws))
         if planes[name]["state"] != "registered":
             waiting.append(planes[name].get("why", f"registering {name}"))
-    return {"planes": planes, "waiting": waiting}
+    result: dict = {"planes": planes, "waiting": waiting}
+    if provider == "azure" and planes and all(p["state"] in ("registering", "registered") for p in planes.values()):
+        # Grafana finds an Azure plane's metrics by its Azure Monitor workspace, which exists only now:
+        # the product's file for the platform (platform_products.py) waited for it.
+        from . import platform_products
+
+        result["telemetry"] = platform_products.propose(services, product_id=product_id, cloud=cloud,
+                                                        infra_repo=infra_repo, thread_id=thread_id)
+    return result
 
 
 def _not_ready(provider: str, cloud: dict, s: dict) -> dict | None:

@@ -517,8 +517,11 @@ reviewed with its architecture. That file gives the product its Grafana organiza
 whether its agents' prompts reach MLflow (only `general`). The tool runs the platform's own
 generator (`scripts/grafana-products.py`, from the repo's default branch, in a scratch directory
 with no credentials) and commits its outputs with the file, so the platform's CI passes as it is.
-On Azure the file needs the Azure Monitor workspace's query endpoint, which the tool doesn't learn
-yet: add it by hand there.
+On Azure Grafana reads each plane's Azure Monitor workspace, which the plane's build makes: the
+tool opens the pull request once both planes are built, with each workspace's query endpoint (found
+as `valxel-agents`) and, when the connect template made Grafana an identity there, the tenant and
+`valxel-grafana`'s client ID. The template prints that client ID (`grafanaClientId`) with the
+others, and the tool checks it is the template's for this workspace before keeping it.
 
 ## Support: Grafana and MLflow through the tool
 
