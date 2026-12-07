@@ -42,7 +42,7 @@ def test_only_components_that_run_code_get_a_plan():
 
 def test_a_fitting_template_is_reused_with_the_tiers_availability_and_the_kinds_latency():
     api = by_repo(recs())["acme-farm/farm-field-api"]
-    assert (api["choice"], api["template"], api["version"]) == ("reuse", "http-service", 1)
+    assert (api["choice"], api["template"], api["version"]) == ("reuse", "http-service", 2)
     assert api["availability_pct"] == 99.9 and api["latency_ms"] == 500
     worker = by_repo(recs())["acme-farm/farm-sync-worker"]
     assert worker["template"] == "event-worker" and worker["latency_ms"] == 5000
@@ -57,9 +57,18 @@ def test_a_role_no_template_fits_gets_a_new_draft():
 
 def test_an_approved_component_keeps_its_plan():
     product = {"components": {"acme-farm/farm-field-api": {"template": "http-service", "version": 1,
-                                                           "availability_pct": 99.95, "latency_ms": 300}}}
+                                                           "availability_pct": 99.95, "latency_ms": 250}}}
     api = by_repo(recs(product))["acme-farm/farm-field-api"]
-    assert api["choice"] == "keep" and api["availability_pct"] == 99.95 and api["latency_ms"] == 300
+    assert api["choice"] == "keep" and api["availability_pct"] == 99.95 and api["latency_ms"] == 250
+    assert api["version"] == 1  # the version it was approved with, until a G4 moves it
+
+
+def test_a_budget_approved_between_boundaries_moves_up_to_the_next():
+    product = {"components": {"acme-farm/farm-field-api": {"template": "http-service", "version": 1,
+                                                           "availability_pct": 99.9, "latency_ms": 300}}}
+    assert by_repo(recs(product))["acme-farm/farm-field-api"]["latency_ms"] == 500
+    assert [obs.bucket_ms(x) for x in (1, 5, 6, 999, 1000, 60000)] == [5, 5, 10, 1000, 1000, 10000]
+    assert [obs.le(x) for x in (5, 500, 1000, 10000)] == ["0.005", "0.5", "1.0", "10.0"]
 
 
 def test_without_a_capacity_plan_phi_starts_at_tier_two():
@@ -82,11 +91,11 @@ def test_burn_rate_alerts_scale_with_the_target_and_capacity_comes_from_the_plan
 
 def test_the_architect_can_change_targets_and_pick_another_fitting_template():
     rs = recs()
-    plan = obs.choose(rs, [{"repo": "acme-farm/farm-field-api", "availability_pct": 99.95, "latency_ms": 300}],
+    plan = obs.choose(rs, [{"repo": "acme-farm/farm-field-api", "availability_pct": 99.95, "latency_ms": 250}],
                       approver="sunil")
     api = plan["components"]["acme-farm/farm-field-api"]
-    assert api == {"role": "provider", "template": "http-service", "version": 1, "availability_pct": 99.95,
-                   "latency_ms": 300, "choice": "changed", "approved_by": "sunil"}
+    assert api == {"role": "provider", "template": "http-service", "version": 2, "availability_pct": 99.95,
+                   "latency_ms": 250, "choice": "changed", "approved_by": "sunil"}
     # Components left alone are approved as proposed.
     assert plan["components"]["acme-farm/farm-sync-worker"]["choice"] == "reuse"
     assert plan["components"]["acme-farm/farm-sandbox"]["draft_template"]["draft"] is True
@@ -97,7 +106,9 @@ def test_the_architect_can_change_targets_and_pick_another_fitting_template():
     ({"repo": "acme-farm/farm-field-api", "template": "scheduled-job"}, "doesn't fit a provider"),
     ({"repo": "acme-farm/farm-field-api", "availability_pct": 100}, "availability must be between"),
     ({"repo": "acme-farm/farm-field-api", "availability_pct": 50}, "availability must be between"),
-    ({"repo": "acme-farm/farm-field-api", "latency_ms": 1}, "latency budget must be between"),
+    ({"repo": "acme-farm/farm-field-api", "latency_ms": 1}, "latency budget is one of"),
+    ({"repo": "acme-farm/farm-field-api", "latency_ms": 300}, "latency budget is one of"),
+    ({"repo": "acme-farm/farm-field-api", "latency_ms": 60000}, "latency budget is one of"),
 ])
 def test_choices_are_checked(choice, says):
     with pytest.raises(obs.ObservabilityError, match=says):
@@ -123,16 +134,48 @@ def test_the_files_hold_the_plan_the_dashboard_and_the_rules():
 
     dash = json.loads(out["runtime/observability/dashboard.json"])
     rows = [p["title"] for p in dash["panels"] if p["type"] == "row"]
-    assert "farm-field-api (http-service v1)" in rows
+    assert "farm-field-api (http-service v2)" in rows and "old-api (http-service v1)" in rows
     exprs = [t["expr"] for p in dash["panels"] for t in p.get("targets", [])]
-    assert any('le="0.5"' in e and 'job="farm-field-api"' in e for e in exprs)
+    # The metrics the templates publish, for one component in the environment chosen at the top.
+    sel = 'component="farm-field-api", environment="$environment"'
+    assert any(f'http_server_requests_seconds_bucket{{{sel}, le="0.5"}}' in e for e in exprs)
+    assert any(f'http_server_requests_seconds_count{{{sel}, outcome="SERVER_ERROR"}}' in e for e in exprs)
+    assert any('spring_kafka_listener_seconds_count{component="farm-sync-worker", environment="$environment", '
+               'error!="none"}' in e for e in exprs)
+    assert any("valxel_events_total" in e for e in exprs) and any("worker_dead_lettered_total" in e for e in exprs)
+    gone = ("http_server_request_duration", "messaging_process", "kube_", "job=")
+    assert not any(n in e for e in exprs for n in gone)
+    # Every panel reads the plane chosen at the top: the platform refuses any other data source.
+    assert {json.dumps(p["datasource"]) for p in dash["panels"] if p["type"] != "row"} == {'{"uid": "$datasource"}'}
+    assert dash["uid"] == "valxel-farm-components"
 
     rules = yaml.safe_load(out["runtime/observability/alerts.yaml"])["groups"][0]["rules"]
     fast = next(r for r in rules if r["alert"] == "farm-field-api-fast-burn")
     assert fast["labels"] == {"valxel_product": "FARM", "component": "farm-field-api", "severity": "critical",
                               "valxel_alert": "fast-burn"}
     assert "[1h]" in fast["expr"] and "[5m]" in fast["expr"] and "> 0.0144" in fast["expr"]
-    assert any(r["alert"] == "farm-field-api-at-capacity" for r in rules)
+    assert 'http_server_requests_seconds_count{component="farm-field-api", outcome="SERVER_ERROR"}' in fast["expr"]
+    cap = next(r for r in rules if r["alert"] == "farm-field-api-at-capacity")
+    assert cap["expr"] == 'count(count by (pod) (http_server_requests_seconds_count{component="farm-field-api"})) >= 6'
+
+
+def test_on_aws_the_share_within_budget_reads_native_histograms():
+    plan = obs.choose(recs(), [])
+    exprs = [t["expr"] for p in obs.dashboard("FARM", plan, CAT, native=True)["panels"] for t in p.get("targets", [])]
+    assert any(e.startswith("(histogram_fraction(0, 0.5, sum(rate(http_server_requests_seconds{") for e in exprs)
+    assert not any("_bucket" in e for e in exprs)
+    assert obs.native_histograms({"provider": "aws"}) and not obs.native_histograms({"provider": "gcp"})
+
+
+def test_an_agent_gets_its_runs_and_a_job_gets_no_empty_panels():
+    comps = [{"name": "acme-farm/farm-advisor", "role": "agent"}, {"name": "acme-farm/farm-nightly", "role": "job"}]
+    plan = obs.choose(recs(components=comps), [])
+    dash = obs.dashboard("FARM", plan, CAT)
+    titles = [p["title"] for p in dash["panels"]]
+    assert "Agent runs per second, by how they ended" in titles and "Review decisions, by decision" in titles
+    assert plan["components"]["acme-farm/farm-advisor"]["latency_ms"] == 10000
+    job_row = titles.index("farm-nightly (scheduled-job v2)")
+    assert job_row == len(titles) - 1 or dash["panels"][job_row + 1]["type"] == "row"  # a row, no panels
 
 
 @pytest.mark.parametrize("text, says", [
@@ -203,6 +246,11 @@ def test_g4_proposes_a_plan_and_approving_records_it_in_a_pull_request(engine):
     assert opened["title"] == f"{fid}: observability" and set(opened["files"]) == set(obs.FILES)
     stored = next(c for (repo, branch, path), c in gh.files.items() if path == "runtime/observability.yaml")
     assert api["repo"] in obs.load_product(stored)["components"]
+    assert "nothing runs them against the product's metrics yet" in opened["body"]
+    # The dashboard goes to the product's Grafana through its file for the platform; with no platform
+    # repo set here, G4 says why it didn't.
+    said = [e for e in state["events"] if "observability_dashboard" in json.dumps(e)]
+    assert said and "VALXEL_INFRA_REPO" in json.dumps(said[-1])
 
     # G6 shows the plan beside the evidence.
     ev = seen["g6"]["observability_evidence"]
@@ -269,7 +317,7 @@ def test_the_api_takes_only_valid_choices_and_only_at_g4(engine):
                                               "observability": [{"repo": api_repo, "availability_pct": 100}]})
         assert out_of_range.status_code == 422  # the model's own bounds
         ok = client.post(url, json={"decision": "approve",
-                                    "observability": [{"repo": api_repo, "latency_ms": 300}]})
+                                    "observability": [{"repo": api_repo, "latency_ms": 250}]})
         assert ok.status_code == 202, ok.text
 
 

@@ -5,58 +5,71 @@
 #   reuse  a template below lists the component's repo role
 #   new    no template fits: a draft from http-service, for that component only
 # The architect may pick another template that fits, and change the availability and latency
-# targets. Approving opens one pull request to the product's governance repo with the plan, a
-# Grafana dashboard and Prometheus rules (burn-rate alerts that Alertmanager sends to
-# /api/signals/alertmanager).
+# targets. Approving opens a pull request to the product's governance repo with the plan, its
+# Grafana dashboard and its burn-rate alert rules, and one to the platform repo that puts the
+# dashboard in the product's Grafana (its Product folder). The rules are recorded; nothing runs
+# them against the products' metrics yet.
 #
 # Raise a template's version when you change it: components keep the version they were approved
 # with until a later G4 moves them. A draft that worked in a release joins this file by pull request.
 #
-# sli: http       OpenTelemetry's http_server_request_duration_seconds (errors: status 5xx)
-#      messaging  messaging_process_duration_seconds (errors: error_type set)
+# sli: http       the templates' http_server_requests_seconds (errors: outcome SERVER_ERROR)
+#      messaging  the event worker's spring_kafka_listener_seconds (errors: error other than none)
 #      ""         no request ratio: no burn-rate alerts (jobs are watched by alert-rules.yaml)
-# Platforms whose metrics are named differently set `queries` on a template, with total, bad and
-# fast PromQL using {component}, {window} and {le} (the latency budget in seconds).
-# panels: requests, throughput, errors, failures, latency, error-budget, replicas
-version: 1
+# A latency budget is a bucket boundary every template measures in: 5, 10, 25, 50, 100, 250, 500,
+# 1000, 2500, 5000 or 10000 ms.
+# Platforms whose metrics are named differently set `queries` on a template: total, bad and fast
+# PromQL using {sel} (the component, and on a dashboard its environment), {window} and {le} (the
+# budget in seconds, as the le label writes it), and fast_native for native histograms (AWS).
+# panels: requests, throughput, errors, failures, latency, error-budget, pods, agent-runs,
+#         agent-errors, agent-decisions, worker-events, dead-letters, dataset-events, product-events
+version: 2
 
 templates:
   http-service:
-    version: 1
+    version: 2
     title: HTTP service
     roles: [provider, bff, consumer, mcp-server, knowledge, document-intake]
     latency_ms: 500           # the APIs' latency budget, as the flag cohorts use (FLAG_COHORTS_SLOW_MS)
     sli: http
-    panels: [requests, errors, latency, error-budget, replicas]
+    panels: [requests, errors, latency, error-budget, pods, product-events]
 
   event-worker:
-    version: 1
+    version: 2
     title: Event worker
-    roles: [event-worker, reporting]
+    roles: [event-worker]
     latency_ms: 5000          # one attempt at an event
     sli: messaging
-    panels: [throughput, failures, latency, error-budget, replicas]
+    panels: [throughput, failures, latency, error-budget, pods, worker-events, dead-letters, product-events]
+
+  reporting:
+    version: 1
+    title: Reporting
+    roles: [reporting]
+    latency_ms: 0             # reads events into the reporting store: its datasets' events
+    sli: ""
+    panels: [dataset-events]
 
   third-party-edge:
-    version: 1
+    version: 2
     title: Third-party edge (webhooks in, calls out)
     roles: [connector, channel]
     latency_ms: 1000
     sli: http
-    panels: [requests, errors, latency, error-budget, replicas]
+    panels: [requests, errors, latency, error-budget, pods, product-events]
 
   agent-service:
-    version: 1
+    version: 2
     title: Agent
     roles: [agent]
-    latency_ms: 60000         # one agent run
+    latency_ms: 10000         # the API's requests, not a whole run; the largest budget the buckets measure
     sli: http
-    panels: [requests, errors, latency, error-budget, replicas]
+    panels: [requests, errors, latency, error-budget, pods, agent-runs, agent-errors, agent-decisions, product-events]
 
   scheduled-job:
-    version: 1
+    version: 2
     title: Scheduled job
     roles: [job, transform]
-    latency_ms: 0
+    latency_ms: 0             # a run ends before it can be scraped: watched by alert-rules.yaml, shown on Support
     sli: ""
-    panels: [replicas]
+    panels: []

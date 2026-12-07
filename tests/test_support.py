@@ -234,6 +234,10 @@ def test_admins_edit_support_opens_any_product_and_mlflow_follows_the_grant(clie
     assert {(link["to"], link.get("cluster", "")) for link in links} == {
         ("grafana", ""), ("mlflow", SHARED_PROD), ("mlflow", "wrkspc-shared-nonprod")}
     assert "filter by FARM" in next(link for link in links if link["to"] == "mlflow")["detail"]
+    # It opens on the agents experiment's traces, every plane's first experiment.
+    opened = client.get("/api/support/open?product=FARM&to=mlflow&plane=prod", follow_redirects=False)
+    assert opened.status_code == 303
+    assert parse_qs(urlparse(opened.headers["location"]).query)["rd"] == ["/#/experiments/1/traces"]
     r, verifier = sign_in(client, "FARM", "mlflow", "mlflow-shared-prod", MLFLOW_CB, plane="prod")
     assert r.status_code == 303 and r.headers["location"].startswith(MLFLOW_CB)
     code = parse_qs(urlparse(r.headers["location"]).query)["code"][0]

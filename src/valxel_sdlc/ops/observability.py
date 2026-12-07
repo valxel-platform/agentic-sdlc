@@ -42,67 +42,118 @@ TIER_AVAILABILITY = {1: 99.95, 2: 99.9, 3: 99.5}
 # What a person may set at G4: anything tighter can't be measured in a month, anything looser
 # isn't a target.
 AVAILABILITY_RANGE = (90.0, 99.99)
-LATENCY_RANGE_MS = (10, 600_000)
+# A latency budget is one of the bucket boundaries every template publishes its request and event
+# latency in (template-*/http_metrics.py, Spring's distribution.slo): a share within the budget is
+# read from a bucket, so a budget between two boundaries has nothing to read.
+BUCKETS_MS = (5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000)
+LATENCY_RANGE_MS = (BUCKETS_MS[0], BUCKETS_MS[-1])
 
+
+def bucket_ms(ms: float) -> int:
+    """The smallest bucket boundary at or above `ms` (the largest past the last one)."""
+    return next((b for b in BUCKETS_MS if b >= ms), BUCKETS_MS[-1])
+
+
+def le(ms: int) -> str:
+    """A boundary as the templates' clients write the `le` label: 0.5, 1.0, 10.0."""
+    return str(ms / 1000)
+
+
+# The metrics every template publishes, with the labels the plane's collector adds to each series
+# (project, environment, component, role, namespace, pod). {sel} picks one component: on a
+# dashboard in the environment chosen at the top, in an alert rule on the plane its data source
+# reads. On AWS CloudWatch keeps histograms as native ones (no _bucket series), so the share within
+# the budget is histogram_fraction's (`fast_native`).
 _HTTP = {
-    "total": 'sum(rate(http_server_request_duration_seconds_count{{job="{component}"}}[{window}]))',
-    "bad": 'sum(rate(http_server_request_duration_seconds_count{{job="{component}",'
-           'http_response_status_code=~"5.."}}[{window}]))',
-    "fast": 'sum(rate(http_server_request_duration_seconds_bucket{{job="{component}",le="{le}"}}[{window}]))',
+    "total": "sum(rate(http_server_requests_seconds_count{{{sel}}}[{window}]))",
+    "bad": 'sum(rate(http_server_requests_seconds_count{{{sel}, outcome="SERVER_ERROR"}}[{window}]))',
+    "fast": 'sum(rate(http_server_requests_seconds_bucket{{{sel}, le="{le}"}}[{window}]))',
+    "fast_native": ("histogram_fraction(0, {le}, sum(rate(http_server_requests_seconds{{{sel}}}[{window}])))"
+                    " * sum(rate(http_server_requests_seconds_count{{{sel}}}[{window}]))"),
 }
+# Event workers: each event's handling, the Kafka listener's observation (error="none" unless it raised).
 _MESSAGING = {
-    "total": 'sum(rate(messaging_process_duration_seconds_count{{job="{component}"}}[{window}]))',
-    "bad": 'sum(rate(messaging_process_duration_seconds_count{{job="{component}",error_type!=""}}[{window}]))',
-    "fast": 'sum(rate(messaging_process_duration_seconds_bucket{{job="{component}",le="{le}"}}[{window}]))',
+    "total": "sum(rate(spring_kafka_listener_seconds_count{{{sel}}}[{window}]))",
+    "bad": 'sum(rate(spring_kafka_listener_seconds_count{{{sel}, error!="none"}}[{window}]))',
+    "fast": 'sum(rate(spring_kafka_listener_seconds_bucket{{{sel}, le="{le}"}}[{window}]))',
+    "fast_native": ("histogram_fraction(0, {le}, sum(rate(spring_kafka_listener_seconds{{{sel}}}[{window}])))"
+                    " * sum(rate(spring_kafka_listener_seconds_count{{{sel}}}[{window}]))"),
 }
 
 DEFAULT_CATALOG: dict = {
-    "version": 1,
+    "version": 2,
     "templates": {
         "http-service": {
-            "version": 1, "title": "HTTP service",
+            "version": 2, "title": "HTTP service",
             "roles": ["provider", "bff", "consumer", "mcp-server", "knowledge", "document-intake"],
             "latency_ms": 500, "sli": "http",
-            "panels": ["requests", "errors", "latency", "error-budget", "replicas"],
+            "panels": ["requests", "errors", "latency", "error-budget", "pods", "product-events"],
         },
         "event-worker": {
-            "version": 1, "title": "Event worker",
-            "roles": ["event-worker", "reporting"],
+            "version": 2, "title": "Event worker",
+            "roles": ["event-worker"],
             "latency_ms": 5000, "sli": "messaging",
-            "panels": ["throughput", "failures", "latency", "error-budget", "replicas"],
+            "panels": ["throughput", "failures", "latency", "error-budget", "pods", "worker-events",
+                       "dead-letters", "product-events"],
+        },
+        "reporting": {
+            "version": 1, "title": "Reporting",
+            "roles": ["reporting"],
+            # It reads events into the reporting store: no request ratio, its datasets' events.
+            "latency_ms": 0, "sli": "",
+            "panels": ["dataset-events"],
         },
         "third-party-edge": {
-            "version": 1, "title": "Third-party edge (webhooks in, calls out)",
+            "version": 2, "title": "Third-party edge (webhooks in, calls out)",
             "roles": ["connector", "channel"],
             "latency_ms": 1000, "sli": "http",
-            "panels": ["requests", "errors", "latency", "error-budget", "replicas"],
+            "panels": ["requests", "errors", "latency", "error-budget", "pods", "product-events"],
         },
         "agent-service": {
-            "version": 1, "title": "Agent",
+            "version": 2, "title": "Agent",
             "roles": ["agent"],
-            "latency_ms": 60000, "sli": "http",
-            "panels": ["requests", "errors", "latency", "error-budget", "replicas"],
+            # The API's requests, not a whole run; the largest budget the buckets can measure.
+            "latency_ms": 10000, "sli": "http",
+            "panels": ["requests", "errors", "latency", "error-budget", "pods", "agent-runs", "agent-errors",
+                       "agent-decisions", "product-events"],
         },
         "scheduled-job": {
-            "version": 1, "title": "Scheduled job",
+            "version": 2, "title": "Scheduled job",
             "roles": ["job", "transform"],
-            # A job's runs are watched by the platform's log rules (job-failed, job-missed), not by
-            # a request ratio: no burn-rate alerts, a dashboard of its runs.
+            # A run ends before it can be scraped, so a job publishes no metrics: its runs are
+            # watched by the platform's log rules (job-failed, job-missed) and shown on the
+            # product's Support page. No burn-rate alerts, no panels.
             "latency_ms": 0, "sli": "",
-            "panels": ["replicas"],
+            "panels": [],
         },
     },
 }
 
+# Title, PromQL and unit. {total}, {bad}, {fast} are the SLI's; {sel} picks the component.
 PANELS = {
-    "requests": ("Requests per second", "{total}"),
-    "throughput": ("Events per second", "{total}"),
-    "errors": ("Errors (share of requests)", "({bad}) / ({total})"),
-    "failures": ("Failed events (share)", "({bad}) / ({total})"),
-    "latency": ("Within the latency budget (share)", "({fast}) / ({total})"),
-    "error-budget": ("Error budget left this month", "1 - (({bad30}) / ({total30})) / {budget}"),
-    "replicas": ("Replicas", 'sum(kube_deployment_status_replicas{{deployment="{component}"}})'),
+    "requests": ("Requests per second", "{total}", "reqps"),
+    "throughput": ("Events per second", "{total}", "ops"),
+    "errors": ("Server errors (share of requests)", "({bad}) / ({total})", "percentunit"),
+    "failures": ("Failed events (share)", "({bad}) / ({total})", "percentunit"),
+    "latency": ("Within the latency budget (share)", "({fast}) / ({total})", "percentunit"),
+    "error-budget": ("Error budget left this month", "1 - (({bad30}) / ({total30})) / {budget}", "percentunit"),
+    "pods": ("Pods reporting", "count(count by (pod) ({count_metric}{{{sel}}}))", "short"),
+    "replicas": ("Pods reporting", "count(count by (pod) ({count_metric}{{{sel}}}))", "short"),  # earlier name
+    "agent-runs": ("Agent runs per second, by how they ended",
+                   "sum by (status) (rate(agent_runs_finished_total{{{sel}}}[5m]))", "ops"),
+    "agent-errors": ("Agent runs that raised, per second", "sum(rate(agent_run_errors_total{{{sel}}}[5m]))", "ops"),
+    "agent-decisions": ("Review decisions, by decision",
+                        "sum by (decision) (increase(agent_decisions_total{{{sel}}}[1h]))", "short"),
+    "worker-events": ("Events applied, by outcome",
+                      "sum by (outcome) (rate(worker_events_total{{{sel}}}[5m]))", "ops"),
+    "dead-letters": ("Events parked on the dead-letter topic",
+                     "sum by (topic) (increase(worker_dead_lettered_total{{{sel}}}[1h]))", "short"),
+    "dataset-events": ("Events read, by dataset and outcome",
+                       "sum by (dataset, outcome) (rate(reporting_dataset_events_total{{{sel}}}[5m]))", "ops"),
+    "product-events": ("Product events (the goals' counts)",
+                       "sum by (event) (increase(valxel_events_total{{{sel}}}[1h]))", "short"),
 }
+_COUNT_METRIC = {"http": "http_server_requests_seconds_count", "messaging": "spring_kafka_listener_seconds_count"}
 
 
 class ObservabilityError(ValueError):
@@ -195,8 +246,8 @@ def recommend(catalog: dict, product: dict, components: list[dict], *, capacity:
             t = (catalog["templates"].get(tid) or before.get("draft_template") or _draft(role))
             rec = {"choice": "keep", "template": tid, "version": int(before.get("version") or t.get("version", 1)),
                    "availability_pct": float(before.get("availability_pct") or TIER_AVAILABILITY[tier]),
-                   "latency_ms": int(before.get("latency_ms") if before.get("latency_ms") is not None
-                                     else t.get("latency_ms", 0)),
+                   "latency_ms": _on_bucket(int(before.get("latency_ms") if before.get("latency_ms") is not None
+                                                else t.get("latency_ms", 0))),
                    "why": "Approved for this component before; it carries over.",
                    **({"draft_template": before["draft_template"]} if before.get("draft_template") else {})}
             if tid not in options:
@@ -222,6 +273,11 @@ def recommend(catalog: dict, product: dict, components: list[dict], *, capacity:
                     "options": options, "templates": offered, "tier": tier, **rec,
                     "alerts": alerts(rec["availability_pct"], tpl.get("sli", ""), _max_replicas(capacity, repo))})
     return out
+
+
+def _on_bucket(ms: int) -> int:
+    """A budget approved before budgets were bucket boundaries, moved up to the next one."""
+    return bucket_ms(ms) if ms else 0
 
 
 def _brief(t: dict) -> dict:
@@ -283,9 +339,9 @@ def choose(recommendations: list[dict], choices: list[dict] | None, *, approver:
         draft = rec.get("draft_template") if tid == rec["template"] else None
         tpl = draft or (rec.get("templates") or {}).get(tid) or {}
         lat = int(c.get("latency_ms", rec["latency_ms"] if tid == rec["template"] else tpl.get("latency_ms", 0)))
-        if tpl.get("sli") and not LATENCY_RANGE_MS[0] <= lat <= LATENCY_RANGE_MS[1]:
-            raise ObservabilityError(f"{repo}: the latency budget must be between {LATENCY_RANGE_MS[0]} ms and "
-                                     f"{LATENCY_RANGE_MS[1]} ms")
+        if tpl.get("sli") and lat not in BUCKETS_MS:
+            raise ObservabilityError(f"{repo}: the latency budget is one of {', '.join(map(str, BUCKETS_MS))} ms, "
+                                     "the boundaries every component measures its latency in")
         changed = bool(c) and (tid != rec["template"] or avail != rec["availability_pct"] or lat != rec["latency_ms"])
         out[repo] = {"role": rec["role"], "template": tid,
                      "version": int(draft["version"] if draft else tpl.get("version", 1)),
@@ -306,75 +362,103 @@ def merged(product: dict, plan: dict) -> dict:
 
 # -- rendering
 
-def _queries(template: dict, component: str) -> dict:
+def _queries(template: dict) -> dict:
+    """The SLI's PromQL: the template's own `queries` (total, bad, fast; fast_native optional) or the
+    built-in ones for its sli."""
     sli = template.get("sli", "")
     q = _HTTP if sli == "http" else _MESSAGING if sli == "messaging" else {}
-    return {k: v for k, v in (template.get("queries") or q).items()}
+    return dict(template.get("queries") or q)
+
+
+def _sli(q: dict, *, sel: str, component: str, window: str, budget_ms: int, native: bool) -> dict:
+    """total, bad and fast for one component over one window."""
+    fast: str = q["fast_native"] if native and q.get("fast_native") else q["fast"]
+    args = {"sel": sel, "component": component, "window": window, "le": le(budget_ms)}
+    return {"total": q["total"].format(**args), "bad": q["bad"].format(**args), "fast": fast.format(**args)}
 
 
 def _template(catalog: dict, p: dict) -> dict:
     return p.get("draft_template") or (catalog.get("templates") or {}).get(p["template"]) or {}
 
 
-def dashboard(product_id: str, plan: dict, catalog: dict) -> dict:
-    """One Grafana dashboard for the product, a row per component."""
+def dashboard(product_id: str, plan: dict, catalog: dict, *, native: bool = False) -> dict:
+    """One Grafana dashboard for the product, a row per component, read from the plane and
+    environment chosen at the top. `native`: the plane keeps histograms as native ones (AWS)."""
     panels, y, pid = [], 0, 1
     for repo in sorted(plan.get("components") or {}):
         p = plan["components"][repo]
         comp = repo.split("/", 1)[-1]
         t = _template(catalog, p)
-        q = _queries(t, comp)
+        q = _queries(t)
+        sel = f'component="{comp}", environment="$environment"'
         panels.append({"type": "row", "title": f"{comp} ({p['template']} v{p['version']})", "id": pid,
                        "gridPos": {"h": 1, "w": 24, "x": 0, "y": y}, "collapsed": False})
         pid, y = pid + 1, y + 1
-        fill = {"component": comp, "budget": f"{1 - p['availability_pct'] / 100:.6g}"}
+        fill = {"component": comp, "sel": sel, "budget": f"{1 - p['availability_pct'] / 100:.6g}",
+                "count_metric": _COUNT_METRIC.get(t.get("sli", ""), "")}
         if q:
-            fill |= {"total": q["total"].format(component=comp, window="5m"),
-                     "bad": q["bad"].format(component=comp, window="5m"),
-                     "fast": q["fast"].format(component=comp, window="5m", le=f"{p['latency_ms'] / 1000:g}"),
-                     "total30": q["total"].format(component=comp, window="30d"),
-                     "bad30": q["bad"].format(component=comp, window="30d")}
+            budget = int(p.get("latency_ms") or t.get("latency_ms") or BUCKETS_MS[-1])
+            five = _sli(q, sel=sel, component=comp, window="$__rate_interval", budget_ms=budget, native=native)
+            month = _sli(q, sel=sel, component=comp, window="30d", budget_ms=budget, native=native)
+            fill |= five | {"total30": month["total"], "bad30": month["bad"]}
         x = 0
         for name in t.get("panels") or []:
-            title, expr = PANELS[name]
-            if "{total}" in expr and not q:
+            title, expr, unit = PANELS[name]
+            if ("{total}" in expr and not q) or ("{count_metric}" in expr and not fill["count_metric"]):
                 continue
             panels.append({"type": "timeseries", "title": title, "id": pid,
+                           "datasource": {"uid": "$datasource"},
+                           "fieldConfig": {"defaults": {"unit": unit}, "overrides": []},
                            "gridPos": {"h": 8, "w": 6, "x": x, "y": y},
-                           "targets": [{"refId": "A", "expr": expr.format(**fill)}]})
+                           "targets": [{"refId": "A", "expr": expr.format(**fill),
+                                        "datasource": {"uid": "$datasource"}}]})
             pid, x = pid + 1, (x + 6) % 24
             if x == 0:
                 y += 8
         y += 8 if x else 0
     return {"title": f"{product_id}: components", "uid": f"valxel-{product_id.lower()}-components"[:40],
             "tags": ["valxel", product_id], "schemaVersion": 39, "time": {"from": "now-24h", "to": "now"},
+            "description": "Each component's targets as approved at G4, from the platform's template for its kind. "
+                           "Change it through the plan (G4 or the tuning review); the platform rewrites it.",
+            "templating": {"list": [
+                {"name": "datasource", "label": "Plane", "type": "datasource", "query": "prometheus"},
+                {"name": "environment", "label": "Environment", "type": "query",
+                 "datasource": {"uid": "$datasource"}, "refresh": 2,
+                 "query": {"query": "label_values(environment)", "refId": "env"}},
+            ]},
             "panels": panels}
 
 
-def alert_rules(product_id: str, plan: dict, catalog: dict, capacity: dict | None = None) -> dict:
-    """Prometheus rules: each component's burn-rate alerts and its at-capacity alert, labelled so
-    Alertmanager's webhook to /api/signals/alertmanager opens or joins the right incident."""
+def alert_rules(product_id: str, plan: dict, catalog: dict, capacity: dict | None = None, *,
+                native: bool = False) -> dict:
+    """Prometheus-style rules: each component's burn-rate alerts and its at-capacity alert, on the
+    production plane's data source, labelled so the tool's incident flow opens or joins the right
+    incident. Not run yet: nothing evaluates them against the products' metrics stores (T-187)."""
     rules = []
     for repo in sorted(plan.get("components") or {}):
         p = plan["components"][repo]
         comp = repo.split("/", 1)[-1]
         t = _template(catalog, p)
-        q = _queries(t, comp)
+        q = _queries(t)
+        sel = f'component="{comp}"'
         labels = {"valxel_product": product_id, "component": comp}
         for a in alerts(p["availability_pct"], t.get("sli", ""), _max_replicas(capacity, repo)):
             if a["name"] == "at-capacity":
-                expr = (f'sum(kube_deployment_status_replicas{{deployment="{comp}"}}) >= {a["replicas_at"]}')
-                rules.append({"alert": f"{comp}-at-capacity", "expr": expr,
+                metric = _COUNT_METRIC.get(t.get("sli", ""))
+                if not metric:
+                    continue
+                rules.append({"alert": f"{comp}-at-capacity",
+                              "expr": f"count(count by (pod) ({metric}{{{sel}}})) >= {a['replicas_at']}",
                               "for": (p.get("alert_for") or {}).get("at-capacity", "15m"),
                               "labels": {**labels, "severity": "warning", "valxel_alert": "at-capacity"},
                               "annotations": {"summary": f"{comp}: {a['says']}"}})
                 continue
             b = next(x for x in BURN_RATES if x["name"] == a["name"])
-            ratio = "(({bad}) / ({total}))"
-            long_r = ratio.format(bad=q["bad"].format(component=comp, window=b["long"]),
-                                  total=q["total"].format(component=comp, window=b["long"]))
-            short_r = ratio.format(bad=q["bad"].format(component=comp, window=b["short"]),
-                                   total=q["total"].format(component=comp, window=b["short"]))
+            budget = int(p.get("latency_ms") or t.get("latency_ms") or BUCKETS_MS[-1])
+            long_q = _sli(q, sel=sel, component=comp, window=b["long"], budget_ms=budget, native=native)
+            short_q = _sli(q, sel=sel, component=comp, window=b["short"], budget_ms=budget, native=native)
+            long_r = f"(({long_q['bad']}) / ({long_q['total']}))"
+            short_r = f"(({short_q['bad']}) / ({short_q['total']}))"
             rules.append({"alert": f"{comp}-{a['name']}",
                           "expr": f"{long_r} > {a['error_share_over']:.6g} and {short_r} > {a['error_share_over']:.6g}",
                           # A tuned confirmation time (ops/tuning.py) replaces the default.
@@ -390,11 +474,21 @@ def alert_rules(product_id: str, plan: dict, catalog: dict, capacity: dict | Non
 FILES = ("runtime/observability.yaml", "runtime/observability/dashboard.json", "runtime/observability/alerts.yaml")
 
 
-def files(product_id: str, product: dict, plan: dict, catalog: dict, capacity: dict | None = None) -> dict[str, str]:
+def files(product_id: str, product: dict, plan: dict, catalog: dict, capacity: dict | None = None, *,
+          native: bool = False) -> dict[str, str]:
     full = merged(product, plan)
     return {FILES[0]: dump_product(full),
-            FILES[1]: json.dumps(dashboard(product_id, full, catalog), indent=2) + "\n",
-            FILES[2]: yaml.safe_dump(alert_rules(product_id, full, catalog, capacity), sort_keys=False)}
+            FILES[1]: json.dumps(dashboard(product_id, full, catalog, native=native), indent=2) + "\n",
+            FILES[2]: yaml.safe_dump(alert_rules(product_id, full, catalog, capacity, native=native), sort_keys=False)}
+
+
+def native_histograms(cloud: dict | None) -> bool:
+    """CloudWatch keeps the templates' histograms as native ones; the other clouds keep the buckets."""
+    return ((cloud or {}).get("provider") or "") == "aws"
+
+
+def _cloud(snap) -> dict:
+    return ((getattr(getattr(snap, "product", None), "runtime", None) or {}).get("cloud")) or {}
 
 
 def propose(services, state: FeatureState, plan: dict) -> dict | None:
@@ -406,7 +500,8 @@ def propose(services, state: FeatureState, plan: dict) -> dict | None:
     snap = services.feature_snapshot(state)
     gov = services.settings.entry(pid).governance
     out = files(pid, getattr(snap, "observability", None) or {}, plan,
-                getattr(snap, "observability_catalog", None) or DEFAULT_CATALOG, getattr(snap, "capacity", None))
+                getattr(snap, "observability_catalog", None) or DEFAULT_CATALOG, getattr(snap, "capacity", None),
+                native=native_histograms(_cloud(snap)))
     branch, title = f"valxel/{state['feature_id']}-observability", f"{state['feature_id']}: observability"
     lines = [f"- {repo}: {p['template']} v{p['version']}, {p['availability_pct']:g}% available"
              + (f", latency budget {p['latency_ms']} ms" if p.get("latency_ms") else "")
@@ -414,9 +509,28 @@ def propose(services, state: FeatureState, plan: dict) -> dict | None:
                 if p.get("draft_template") else "")
              for repo, p in sorted(plan["components"].items())]
     body = (f"Approved at G4 for {state['feature_id']} ({state.get('title', '')}).\n\n" + "\n".join(lines)
-            + "\n\nMerge to apply: the platform's sync loads the dashboard into Grafana and the rules into "
-              "Prometheus, whose Alertmanager posts to the tool's incident flow.")
+            + "\n\nMerge to record it. The dashboard reaches the product's Grafana through its file for the "
+              "platform (a pull request the tool opens there with it). The alert rules are recorded here; "
+              "nothing runs them against the product's metrics yet.")
     return open_pr(services, gov.full_name, out, branch=branch, title=title, body=body)
+
+
+def to_platform(services, state: FeatureState, plan: dict) -> dict:
+    """The approved dashboard into the product's file for the platform (platform_products.py), so
+    the product's Grafana shows it: one pull request to the platform repo, as at setup."""
+    import os
+
+    from .. import platform_products
+
+    pid = state["product_id"]
+    snap = services.feature_snapshot(state)
+    cloud = _cloud(snap)
+    board = dashboard(pid, merged(getattr(snap, "observability", None) or {}, plan),
+                      getattr(snap, "observability_catalog", None) or DEFAULT_CATALOG,
+                      native=native_histograms(cloud))
+    return platform_products.propose(services, product_id=pid, cloud=cloud,
+                                     infra_repo=os.environ.get("VALXEL_INFRA_REPO", ""),
+                                     thread_id=state.get("feature_id", ""), dashboards=[board])
 
 
 def open_pr(services, repo: str, out: dict[str, str], *, branch: str, title: str, body: str) -> dict:

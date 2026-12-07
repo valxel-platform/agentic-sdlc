@@ -618,6 +618,16 @@ def _observability_plan(services, state: FeatureState, recs: list[dict], choice:
         events.append(event("g4", "observability_pr", pr["url"], files=pr["files"]))
     elif pr.get("error"):
         events.append(event("g4", "observability_pr_failed", pr["error"]))
+    # The dashboard into the product's Grafana, through its file for the platform.
+    try:
+        shown = obs.to_platform(services, state, plan)
+    except Exception as exc:  # noqa: BLE001 - never stops the feature
+        shown = {"skipped": True, "why": f"{type(exc).__name__}: {exc}"[:500]}
+    if shown.get("url"):
+        out["observability_dashboard_pr"] = shown["url"]
+        events.append(event("g4", "observability_dashboard_pr", shown["url"], files=shown.get("files", [])))
+    else:
+        events.append(event("g4", "observability_dashboard_skipped", str(shown.get("why", ""))[:500]))
     return out
 
 

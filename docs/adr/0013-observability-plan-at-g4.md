@@ -10,7 +10,7 @@ VX-8 says every service ships with SLOs, but nothing decides them. The release c
 line, "SLOs, alerts and dashboards defined (VX-8)", that the agents tick and nobody checks. The
 pieces exist elsewhere: the product's availability tier (99.95%, 99.9% or 99.5%) in its capacity
 plan, a latency budget for each kind of component (500 ms for APIs, 5 s for a worker's attempt,
-60 s for an agent's run), the platform's OpenChoreo log and memory rules
+10 s for an agent's API), the platform's OpenChoreo log and memory rules
 (`platform/alert-rules.yaml`), and an Alertmanager webhook that already takes "SLO burn-rate and
 error alerts" into the incident flow. What's missing is a decision, per component, on its
 targets, the alerts on them and the dashboard to watch them.
@@ -44,21 +44,27 @@ thresholds:
 | Fast burn | 14.4 times the sustainable rate over 1 h and 5 min (2% of a 30-day budget in an hour) | critical (SEV1): the tool acts; on-call is paged if it can't |
 | Medium burn | 6 times over 6 h and 30 min (5% in 6 hours) | high (SEV2) |
 | Slow burn | 1 time over 3 days and 6 h (10% in 3 days) | warning (SEV3): a ticket |
-| At capacity | replicas at the approved maximum for 15 min | warning |
+| At capacity | pods reporting metrics at the approved maximum for 15 min | warning |
 
-They are Prometheus rules whose Alertmanager posts to `/api/signals/alertmanager`, labelled with
-the product and component, so they join the existing incident flow. The platform's OpenChoreo log
-and memory rules stay as they are.
+They are Prometheus-style rules labelled with the product and component, meant for the existing
+incident flow (`/api/signals/alertmanager`). *Amended 2026-12-07:* nothing evaluates them yet: the
+products' metrics live in each cloud's own store, which no rule engine of the platform reads.
+Running them is its own decision (T-187). The platform's OpenChoreo log and memory rules stay as
+they are.
 
 **Dashboards**: one per product, with a row per component from its template (requests or
-throughput, errors, latency against its budget, error budget left, replicas against the approved
-maximum), as Grafana JSON.
+throughput, errors, latency against its budget, error budget left, pods reporting, and what the
+kind of component publishes besides: an agent's runs and review decisions, a worker's outcomes
+and dead letters, the product events its goals count), as Grafana JSON.
 
 **Where it lives.** Approving G4 opens one pull request to the product's governance repo with
 `runtime/observability.yaml` (each component's template, version and targets), the dashboard
 (`runtime/observability/dashboard.json`) and the rules (`runtime/observability/alerts.yaml`). The
-product owners and architects review it (CODEOWNERS), as they do capacity. The platform's sync
-puts the files in Grafana and Prometheus; until it does, the files are the record.
+product owners and architects review it (CODEOWNERS), as they do capacity. *Amended 2026-12-07:*
+the same approval opens a pull request to the platform repo that puts the dashboard in the
+product's file there (`gitops/apps/grafana/products/<PRODUCT>.json`), and Grafana's sync shows it
+in the product's Product folder. Before, nothing loaded it, though the pull request said merging
+would.
 
 **The catalog** is the platform's `platform/observability.yaml` in sdlc-governance, versioned, with
 built-in defaults when it has none. A draft template approved at G4 is used for that component
@@ -68,10 +74,17 @@ only; it joins the catalog by a pull request to sdlc-governance after a release 
 through the OpenChoreo observer (a dashboard with no data is the usual failure). A component with
 no approved plan, or no data in staging, goes under "Worth a look". It doesn't block the release.
 
-**Queries** follow OpenTelemetry's semantic conventions as Prometheus names them
-(`http_server_request_duration_seconds`, `messaging_process_duration_seconds`), keyed by
-`job` = the component. A platform whose metrics are named differently overrides the queries in
-its catalog.
+**Queries** read what the templates publish, with the labels the plane's collector adds:
+`http_server_requests_seconds` (errors: `outcome="SERVER_ERROR"`) and, for event workers, the Kafka
+listener's `spring_kafka_listener_seconds` (errors: `error` other than `none`), picked by
+`component` and, on a dashboard, `environment`. *Amended 2026-12-07:* they named OpenTelemetry's
+semantic-convention metrics (`http_server_request_duration_seconds` by `job`,
+`messaging_process_duration_seconds`) and `kube_deployment_status_replicas`, none of which the
+templates publish or the platform scrapes, so every panel and rule would have been empty. A
+latency budget is a bucket boundary every template measures in (5 ms to 10 s), the share within
+it is read from that bucket, and on AWS, where CloudWatch keeps native histograms, with
+`histogram_fraction`. A platform whose metrics are named differently overrides the queries in its
+catalog.
 
 **The loop back.** Targets and alerts start from defaults; production tunes them, people approve:
 

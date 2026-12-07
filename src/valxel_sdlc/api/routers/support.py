@@ -20,6 +20,7 @@ import base64
 import html
 import logging
 import time
+import urllib.parse
 from types import SimpleNamespace
 from urllib.parse import urlencode
 
@@ -113,7 +114,8 @@ def build(ctx: SimpleNamespace) -> APIRouter:
             target = f"{support.grafana_url()}/login/generic_oauth"
         else:
             rt = runtime_of(product)
-            target = f"{support.mlflow_url(support.clusters(product, rt)[plane], rt)}/oauth2/start?rd=%2F"
+            target = (f"{support.mlflow_url(support.clusters(product, rt)[plane], rt)}/oauth2/start?rd="
+                      + urllib.parse.quote(support.MLFLOW_LANDING, safe=""))
         if not target.startswith("http"):
             raise HTTPException(503, f"{to} isn't configured for this installation")
         note = signer.dumps({"to": to, "product": product, "plane": plane if to == "mlflow" else "",

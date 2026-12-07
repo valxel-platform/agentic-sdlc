@@ -75,6 +75,13 @@ def mlflow_scope(product_id: str, workspace: str, runtime: dict | None) -> str:
     return workspace if shares(runtime) and workspace else product_id
 
 
+# Where MLflow opens after sign-in: the traces of the `agents` experiment, which every plane's
+# MLflow creates first (id 1, platform-foundation gitops/apps/mlflow: mlflow-setup checks it), in
+# MLflow's own hash routes. Products sharing a plane are told apart there by their spans'
+# openchoreo.dev/project attribute.
+MLFLOW_LANDING = "/#/experiments/1/traces"
+
+
 def mlflow_url(cluster: str, runtime: dict | None = None) -> str:
     """A cluster's MLflow: the platform puts it at mlflow.<the cluster's domain>. A plane this tool
     built (AWS, Google Cloud, Azure) answers at <plane>.<VALXEL_PLANE_DOMAIN>; any other cluster by
