@@ -16,6 +16,14 @@ Causes, in the order the rules look for them:
 - code: the failure points at repos the feature changes (the coders fix it, as before).
 - unknown: nothing the feature changed is to blame and the environment looks healthy.
 
+When the rules point anywhere but the feature's code (environment, design, unknown), OpenChoreo's
+root-cause analysis is asked about the environment the stage ran in, where the product's policy lets
+its telemetry go to the analysis provider (remediation.yaml analysis.rca). Its report reads the
+components' logs, traces and metrics, so it can say where the failure started: a component the
+feature changed (code; two that disagree: design), or one it didn't, a managed service or the
+platform (environment). When the report and the rules disagree, people decide with both readings;
+a report that times out, fails or isn't allowed leaves the rules' answer, saying so.
+
 Only code goes back to agents on its own. The rest go to people with the evidence: release
 managers decide, and may send the feature back to the architecture (G4 again) or the plan, or to
 the coders anyway. A design or spec route reopens an approved gate, so it is never automatic.
@@ -166,6 +174,66 @@ def classify(state: dict, res: dict, lines: list[str], failing: list[str], healt
         return _result("code", "high", lines, failing)
     return _result("unknown", "low", ["Nothing this feature changed is named in the failure, and the "
                                       "environment's record shows nothing wrong.", *lines], failing)
+
+
+RCA_FOR = ("environment", "design", "unknown")
+
+
+def wants_rca(t: dict) -> bool:
+    """The rules alone can't place it: ask OpenChoreo's analysis where the failure started."""
+    return t["cause"] in RCA_FOR
+
+
+def short(name: str) -> str:
+    return str(name or "").rsplit("/", 1)[-1]
+
+
+def rca_component(t: dict, res: dict, health: list[dict]) -> str:
+    """The component to investigate: the first failing one the stage names, else one in the alerts."""
+    for r in res.get("results") or []:
+        if r.get("state") not in ("success", None) and (r.get("component") or r.get("repo")):
+            return short(r.get("component") or r["repo"])
+    named = [h["component"] for h in health if h.get("component")]
+    return short((t.get("repos") or named or [""])[0])
+
+
+def _root_causes(report: dict | None) -> list[dict]:
+    body = report or {}
+    body = (body.get("report") or {}) if "status" in body else body
+    return list(((body.get("result") or {}).get("root_causes")) or [])
+
+
+def _components_of(cause: dict) -> set[str]:
+    found = {short(f.get("component")) for f in cause.get("supporting_findings") or [] if f.get("component")}
+    return {c for c in found if c}
+
+
+def with_rca(t: dict, analysis: dict, changed: dict[str, str]) -> dict:
+    """The rules' triage, settled by OpenChoreo's report. changed: component -> repo, for the
+    components this feature changes. The report's text is evidence for people; it reaches an agent
+    only inside an untrusted block."""
+    status = analysis.get("status", "skipped")
+    causes = [c for c in _root_causes(analysis.get("report")) if str(c.get("confidence", "")).lower() in
+              ("high", "medium")] if status == "completed" else []
+    if not causes:
+        why = analysis.get("why") or ("no root cause it was sure of" if status == "completed" else status)
+        return {**t, "rca": {"status": status, "why": why},
+                "evidence": [*t["evidence"], f"OpenChoreo's analysis: {why}"][:12]}
+    ours = sorted({c for cause in causes for c in _components_of(cause) if c in changed})
+    said = [f"OpenChoreo's analysis ({c.get('confidence')}): {str(c.get('summary') or '')[:300]}" for c in causes[:3]]
+    rca = {"status": status, "components": sorted({c for cause in causes for c in _components_of(cause)}),
+           "ours": ours, "summary": said}
+    if ours:
+        cause, conf, repos = ("design", "medium", [changed[c] for c in ours]) if len(ours) >= 2 else \
+            ("code", "high", [changed[ours[0]]])
+    else:
+        cause, conf, repos = "environment", "high", t["repos"]
+    if t["cause"] == "environment" and t["confidence"] == "high" and cause != "environment":
+        # Alerts said the environment, the analysis says our change: people weigh both.
+        return {**t, "confidence": "low", "route": PEOPLE_ROUTE, "rca": rca,
+                "evidence": [*said, "...but the environment's alerts point elsewhere:", *t["evidence"]][:12]}
+    return {**t, "cause": cause, "confidence": conf, "repos": repos, "rca": rca,
+            "evidence": [*said, *t["evidence"]][:12], "route": CODE_ROUTE if cause == "code" else PEOPLE_ROUTE}
 
 
 def describe(t: dict) -> str:

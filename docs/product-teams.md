@@ -1268,6 +1268,17 @@ environment is blamed only on positive evidence:
 | Code | The failure points at repos the feature changes | The coders, as before |
 | Unknown | Nothing the feature changed is named, and the environment looks healthy | Release managers |
 
+**OpenChoreo's root-cause analysis.** When the rules say environment, design or unknown, triage
+asks OpenChoreo's SRE agent about the environment the stage ran in (the failing component, the
+stage's window), where the product's remediation policy lets its telemetry go to the agent's
+provider, the same rule as incidents. The stage waits for the report (the policy's sev3 wait,
+10 minutes by default). A root cause in one component the feature changed makes it code, for that
+repo's coders only; in two, design; in nothing the feature changed, the environment, with high
+confidence. If the environment's alerts and the analysis disagree, people decide with both. A report
+that times out, fails or isn't allowed leaves the rules' answer, and the evidence says why. The
+report's text reaches agents only inside an untrusted block. A triage is kept per attempt, so a
+resumed stage never asks twice or changes its answer.
+
 The release managers see the cause, its confidence and its evidence. Beside carry on, retry and
 stop, they can send it back to the architecture (`redesign`), the plan (`replan`) or the coders
 anyway (`fix`). Each triage is kept on the feature (`triage`), with the decision taken.

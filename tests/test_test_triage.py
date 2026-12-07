@@ -168,3 +168,109 @@ def test_production_signals_are_not_kept_in_the_record():
                                        ("dev", False), ("cs-f-12", False), ("qa", False)])
 def test_only_known_non_production_environments_skip_incidents(env, prod):
     assert tt.is_production(env) is prod
+
+
+# --------------------------------------------------------------------------- OpenChoreo's analysis
+
+from valxel_sdlc.integrations.openchoreo_agents import StubAgents  # noqa: E402
+
+CHANGED = {"api": "o/api", "web": "o/web"}
+
+
+def report(*causes):
+    return {"status": "completed", "report": {"summary": "s", "result": {"type": "root_cause_identified",
+            "root_causes": [{"summary": summary, "confidence": conf,
+                             "supporting_findings": [{"observation": "o", "component": c} for c in comps]}
+                            for summary, conf, comps in causes]}}}
+
+
+def rules(cause="unknown", confidence="low", repos=()):
+    return {"cause": cause, "confidence": confidence, "evidence": ["rules said so"], "repos": list(repos),
+            "route": "people"}
+
+
+def test_the_analysis_placing_it_in_a_changed_component_makes_it_code_for_that_repo():
+    t = tt.with_rca(rules(), report(("api's new query times out", "high", ["api"])), CHANGED)
+    assert (t["cause"], t["confidence"], t["repos"], t["route"]) == ("code", "high", ["o/api"], "coders")
+    assert t["evidence"][0].startswith("OpenChoreo's analysis (high): api's new query")
+
+
+def test_two_changed_components_at_fault_point_at_the_design():
+    t = tt.with_rca(rules(), report(("api sends v2, web reads v1", "medium", ["api", "web"])), CHANGED)
+    assert (t["cause"], t["repos"], t["route"]) == ("design", ["o/api", "o/web"], "people")
+
+
+def test_a_cause_outside_the_change_is_the_environment_with_high_confidence():
+    t = tt.with_rca(rules(), report(("postgres-shared ran out of connections", "high", ["postgres-shared"])), CHANGED)
+    assert (t["cause"], t["confidence"]) == ("environment", "high")
+
+
+def test_alerts_and_analysis_disagreeing_go_to_people_with_both():
+    t = tt.with_rca(rules("environment", "high"), report(("api's new query", "high", ["api"])), CHANGED)
+    assert (t["cause"], t["confidence"], t["route"]) == ("environment", "low", "people")
+    assert any("alerts point elsewhere" in e for e in t["evidence"])
+
+
+def test_an_unsure_or_missing_report_leaves_the_rules_answer_and_says_so():
+    unsure = tt.with_rca(rules(), report(("maybe api", "low", ["api"])), CHANGED)
+    assert unsure["cause"] == "unknown" and "no root cause it was sure of" in unsure["evidence"][-1]
+    late = tt.with_rca(rules(), {"status": "timed_out", "why": "no report after 10 minutes"}, CHANGED)
+    assert late["cause"] == "unknown" and "no report after 10 minutes" in late["evidence"][-1]
+
+
+def rca_services(allowed=True):
+    agents = StubAgents()
+    runtime = {"namespace": "ns", "openchoreo_project": "farm"}
+    snap = SimpleNamespace(product=SimpleNamespace(max_loops=3, runtime=runtime),
+                           remediation={"analysis": {"rca": {"allowed": allowed, "why_not": "" if allowed else "PHI",
+                                                             "wait_minutes": {"sev3": 7}}}})
+    return SimpleNamespace(cluster=MemoryCluster(), agents=agents, feature_snapshot=lambda s: snap)
+
+
+def unclear():
+    return res(results=[{"repo": "o/payments", "component": "payments", "state": "failed", "message": "boom"}])
+
+
+def test_an_unclear_failure_asks_openchoreo_once_and_waits_for_its_report(monkeypatch):
+    svc = rca_services()
+    svc.agents.rca["payments"] = report(("api's new retry storm", "high", ["api"]))
+    asked = []
+
+    def answer(packet):
+        asked.append(packet)
+        rep = svc.agents.rca_report(packet["report_id"])
+        return {"status": "success", "report_status": "completed", "report": rep["report"]}
+
+    monkeypatch.setattr(merge_train, "interrupt", answer)
+    st = state()
+    cmd = merge_train.fix_or_ask(svc, st, "staging", unclear(), people(st, unclear()))
+    assert [p["wait"] for p in asked] == ["analysis_report"]
+    assert asked[0]["minutes"] == 7
+    [req] = svc.agents.requests
+    assert (req["component"], req["environment"], req["project"]) == ("payments", "staging", "farm")
+    # The analysis placed it in o/api: only that repo's coders get it, with the findings untrusted.
+    assert cmd.goto == "build" and cmd.update["rerun_repos"] == ["o/api"]
+    assert '<untrusted source="openchoreo-rca">' in cmd.update["feedback"]["build"]
+    # The node runs again when it resumes: no second request, the same answer.
+    again = merge_train.fix_or_ask(svc, st, "staging", unclear(), people(st, unclear()))
+    assert len(svc.agents.requests) == 1 and again.update["rerun_repos"] == ["o/api"]
+
+
+def test_no_analysis_where_the_products_data_may_not_go_to_its_provider(monkeypatch):
+    svc = rca_services(allowed=False)
+    asked = []
+    monkeypatch.setattr(merge_train, "interrupt",
+                        lambda p: asked.append(p) or {"decision": "resolved", "approver": "ann"})
+    st = state()
+    merge_train.fix_or_ask(svc, st, "staging", unclear(), people(st, unclear()))
+    assert svc.agents.requests == []
+    assert [p["type"] for p in asked] == ["escalation"]
+    assert any("PHI" in e for e in asked[0]["triage"]["evidence"])
+
+
+def test_code_the_rules_are_sure_of_needs_no_analysis(monkeypatch):
+    svc = rca_services()
+    st = state()
+    r = res(suite("unit", "failed"), results=[{"repo": "o/api", "state": "failed", "message": "expected 3 got 2"}])
+    assert merge_train.fix_or_ask(svc, st, "staging", r, people(st, r)).goto == "build"
+    assert svc.agents.requests == []

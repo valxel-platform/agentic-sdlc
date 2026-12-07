@@ -238,10 +238,72 @@ def _since(state: FeatureState, wait: str) -> str:
 
 
 def triage(services, state: FeatureState, wait: str, res: dict, failing: list[str]) -> dict:
+    """The failure's likely cause (ops/test_triage.py), settled by OpenChoreo's root-cause analysis
+    when the rules alone can't place it. A node runs again when it resumes, so the first answer is
+    kept per attempt and reused, and the analysis is requested once and then waited for: the same
+    interrupts in the same order every time."""
+    cluster = getattr(services, "cluster", None)
     env = _env_of(state, wait)
-    health = test_triage.unhealthy(getattr(services, "cluster", None), state["product_id"], env,
-                                   _since(state, wait)) if env else []
-    return test_triage.classify(dict(state), res, failure_lines(res), failing, health)
+    since = _since(state, wait)
+    key = f"triage:{state['feature_id']}:{wait}:{int(state.get('fix_retries') or 0)}:{since}"
+    memo = (cluster.get(key) if cluster is not None else None) or {}
+    if not memo:
+        health = test_triage.unhealthy(cluster, state["product_id"], env, since) if env else []
+        rules = test_triage.classify(dict(state), res, failure_lines(res), failing, health)
+        memo = {"rules": rules, "rca": _request_rca(services, state, env, rules, res, health)
+                if env and cluster is not None and test_triage.wants_rca(rules) else None}
+        if cluster is not None:
+            cluster.put(key, memo)
+    a = memo.get("rca")
+    if not a:
+        return memo["rules"]
+    if a.get("status") == "pending":
+        got = interrupt({"type": "external", "wait": "analysis_report", "feature_id": state["feature_id"],
+                         "product_id": state["product_id"], "kind": "rca", "report_id": a["report_id"],
+                         "label": f"Waiting for OpenChoreo's analysis of {env}", "since": a["requested_at"],
+                         "minutes": a.get("wait_minutes", 10)})
+        a = {**a, "status": got.get("report_status") or ("completed" if got.get("status") == "success" else "failed"),
+             "report": got.get("report"), "why": got.get("reason", "")}
+    changed = {test_triage.short(t["repo"]): t["repo"] for t in state.get("tasks") or []}
+    return test_triage.with_rca(memo["rules"], a, changed)
+
+
+def _request_rca(services, state: FeatureState, env: str, rules: dict, res: dict, health: list[dict]) -> dict:
+    """Ask OpenChoreo's SRE agent where the failure started, in the environment it happened in.
+    Only where the product's policy lets its telemetry go to the agent's provider."""
+    agents = getattr(services, "agents", None)
+    snap = services.feature_snapshot(state)
+    a = ((getattr(snap, "remediation", None) or {}).get("analysis") or {}).get("rca")
+    base = {"requested_at": now()}
+    if a is None or agents is None or not agents.rca_available():
+        return {**base, "status": "skipped", "why": "OpenChoreo's agent isn't set up for the tool"}
+    if not a.get("allowed"):
+        return {**base, "status": "skipped", "why": a.get("why_not", "")}
+    component = test_triage.rca_component(rules, res, health)
+    if not component:
+        return {**base, "status": "skipped", "why": "no component to investigate"}
+    rt = snap.product.runtime or {}
+    lines = failure_lines(res)
+    try:
+        rid = agents.request_rca(namespace=rt.get("namespace") or "default", project=rt.get("openchoreo_project") or "",
+                                 component=component, environment=env,
+                                 alert_id=f"{state['feature_id']}:{env}:{int(state.get('fix_retries') or 0)}",
+                                 alert_name=f"Tests failed in {env}: {state['title']}"[:200],
+                                 description="; ".join(lines)[:500], value=len(lines), at=_since(state, env) or now())
+    except Exception as exc:  # noqa: BLE001 - no analysis is the rules' answer, said so, never a stuck stage
+        return {**base, "status": "skipped", "why": f"{type(exc).__name__}: {exc}"}
+    wait = int((a.get("wait_minutes") or {}).get("sev3", 10))
+    return {**base, "status": "pending", "report_id": rid, "component": component, "wait_minutes": wait}
+
+
+def _analysis_for_agents(t: dict | None) -> str:
+    """OpenChoreo's findings for the coders. They summarise logs, which hold text from outside the
+    tool, so they go in an untrusted block (security rule 5)."""
+    from ..agents.untrusted import lines as untrusted_lines
+
+    said = list(((t or {}).get("rca") or {}).get("summary") or [])
+    return ("Where OpenChoreo's analysis of the environment says the failure started:\n"
+            + untrusted_lines("openchoreo-rca", said)) if said else ""
 
 
 def _to_coders(state: FeatureState, wait: str, res: dict, repos: list[str], n: int, of: str,
@@ -276,9 +338,11 @@ def fix_or_ask(services, state: FeatureState, wait: str, res: dict, people, extr
     t = triage(services, state, wait, res, failing) if triaged else None
     if t and t["cause"] != "code":
         return people(triage=t)
-    if wait not in PRE_PRODUCTION or not failing or tries >= limit:
+    repos = t["repos"] if t and t.get("rca") and t["repos"] else failing  # the analysis may narrow it
+    if wait not in PRE_PRODUCTION or not repos or tries >= limit:
         return people(triage=t) if t else people()
-    update = _to_coders(state, wait, res, failing, tries + 1, f"try {tries + 1} of {limit}", extra)
+    update = _to_coders(state, wait, res, repos, tries + 1, f"try {tries + 1} of {limit}", extra,
+                        _analysis_for_agents(t))
     if t:
         update["triage"] = [{**t, "wait": wait, "at": now()}]
     return Command(goto="build", update=update)
@@ -302,8 +366,11 @@ def ask_release_managers(state: FeatureState, wait: str, res: dict, triage: dict
 
 def _send_back(state: FeatureState, wait: str, res: dict, t: dict, d: dict) -> Command:
     """A person sent a triaged failure back to who should fix it."""
-    why = (f"{d['approver']} sent this back after triage found the cause to be {t['cause']}: "
-           + (d["feedback"] or "; ".join(t["evidence"][:3])))
+    from ..agents.untrusted import lines as untrusted_lines
+
+    why = (f"{d['approver']} sent this back after triage found the cause to be {t['cause']}"
+           + (f": {d['feedback']}" if d["feedback"] else "") + ". The triage's evidence:\n"
+           + untrusted_lines("test-triage", list(t["evidence"][:6])))
     n = int(state.get("fix_retries") or 0) + 1
     record = {**t, "wait": wait, "at": now(), "decision": d["decision"]}
     base = {"delivery": {wait: res}, **_quality_update(res), "triage": [record]}
