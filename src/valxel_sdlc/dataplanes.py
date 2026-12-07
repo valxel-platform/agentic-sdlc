@@ -36,11 +36,14 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import os
 from pathlib import Path
 from typing import Any, Protocol
 
 from .cloud import onboarding
+
+log = logging.getLogger(__name__)
 
 CLOUDS = ("gcp", "azure", "aws")
 KINDS = {"non_production": "nonprod", "production": "prod"}
@@ -125,7 +128,8 @@ def aws_plane_roles(workspace: str, account: str) -> dict[str, str]:
     return {k: f"{base}-{v}" for k, v in AWS_PLANE_ROLES.items()}
 
 
-def plane_vars(product_id: str, kind: str, cloud: dict, s: dict, *, zones: int = 3, workspace: str = "") -> dict:
+def plane_vars(product_id: str, kind: str, cloud: dict, s: dict, *, zones: int = 3, workspace: str = "",
+               data_class: str = "general") -> dict:
     """terraform.tfvars.json for tofu/stacks/product-plane-<cloud>. On AWS, `workspace` is the one the
     account's connect stack was made for (its roles are named after it)."""
     provider = cloud["provider"]
@@ -147,7 +151,9 @@ def plane_vars(product_id: str, kind: str, cloud: dict, s: dict, *, zones: int =
         out.update({"project": account, "region": cloud["region"], "zone_count": min(zones, 3) if prod else 1})
     elif provider == "azure":
         count = min(zones, 3) if prod else 1
-        out.update({"location": cloud["region"], "zones": [str(z) for z in range(1, count + 1)]})
+        # HSM keys (billed monthly per key) only where a PHI or payments product's production data is.
+        out.update({"location": cloud["region"], "zones": [str(z) for z in range(1, count + 1)],
+                    "hsm_keys": prod and onboarding.needs_dedicated(data_class)})
     elif provider == "aws":
         if not workspace:
             raise ValueError("an AWS plane needs the workspace its account's connect stack was made for")
@@ -399,6 +405,15 @@ def build(services, *, product_id: str, cloud: dict | None, approver: str, zones
     return result
 
 
+def _data_class(services, product_id: str) -> str:
+    """The product's data class; when it can't be read, the strictest, so keys stay in the HSM."""
+    try:
+        return str(services.snapshot(product_id).product.data_class or "general")
+    except Exception:  # noqa: BLE001 - any failure to read it means: assume regulated
+        log.warning("couldn't read %s's data class; building its planes as regulated", product_id)
+        return "phi"
+
+
 def _not_ready(provider: str, cloud: dict, s: dict) -> dict | None:
     """Why no plane can be built yet (the cloud, the product's accounts, this Valxel's settings)."""
     if provider not in CLOUDS:
@@ -418,7 +433,8 @@ def _not_ready(provider: str, cloud: dict, s: dict) -> dict | None:
 def _start(services, runner: Runner, job: str, *, plane: str, kind: str, account: str, rec: dict, cloud: dict,
            product_id: str, s: dict, zones: int) -> None:
     provider = cloud["provider"]
-    vars_ = plane_vars(product_id, kind, cloud, s, zones=zones, workspace=str(rec.get("workspace", "")))
+    vars_ = plane_vars(product_id, kind, cloud, s, zones=zones, workspace=str(rec.get("workspace", "")),
+                       data_class=_data_class(services, product_id))
     secrets = _job_secrets(runner, plane, s)
     if provider == "aws":
         secrets.update(_aws_job_secrets(services, runner, plane, rec))

@@ -143,6 +143,10 @@ def test_plane_vars_follow_the_stacks_variables():
     assert p["location"] == "eastus2" and p["zones"] == ["1", "2", "3"] and not p["nodes"]["spot"]
     with pytest.raises(ValueError):
         dataplanes.plane_vars("CLN", "production", {"provider": "oci", "accounts": {}}, SETTINGS)
+    # Azure keys stay in the HSM only for a PHI or payments product's production plane.
+    assert dataplanes.plane_vars("CLN", "production", AZURE, SETTINGS, data_class="phi")["hsm_keys"] is True
+    assert dataplanes.plane_vars("CLN", "non_production", AZURE, SETTINGS, data_class="phi")["hsm_keys"] is False
+    assert dataplanes.plane_vars("CLN", "production", AZURE, SETTINGS)["hsm_keys"] is False
     # AWS: the connect stack's roles by ARN, under the workspace it was made for; no external ID here.
     a = dataplanes.plane_vars("CLN", "non_production", AWS, SETTINGS, workspace="Acme")
     assert a["region"] == "us-east-1" and a["workspace"] == "acme" and a["nodes"]["spot"]
@@ -401,3 +405,10 @@ def test_the_sign_in_secret_is_gone_once_the_job_has_ended(monkeypatch, ending):
         runner.states[job] = {"state": ending, "output": {}, "log": ""}
     dataplanes.build(svc, **kw)
     assert "plane-signin-cln-prod" not in runner.secrets and "plane-signin-cln-prod" in runner.deleted
+
+
+def test_a_product_whose_data_class_cant_be_read_gets_hsm_keys():
+    class Broken:
+        def snapshot(self, _pid):
+            raise LookupError("no such product")
+    assert dataplanes._data_class(Broken(), "CLN") == "phi"
