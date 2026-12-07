@@ -2011,6 +2011,23 @@ TypeScript). Add it to the product's `repos:` to turn this on.
   component's URL, the feature's flag on for test users, and a selection: the feature's tests,
   every test that reaches a changed component, plus `@critical` journeys in staging. The full
   regression runs nightly and before release trains, not per feature.
+- **Critical journeys are the product owners' call.** The journeys the product can't work without
+  are listed in `product.yaml`, changed by a pull request the product owners approve:
+
+  ```yaml
+  quality:
+    acceptance:
+      critical_journeys:
+        - { id: checkin, name: A patient checks in }
+        - { id: chart, name: Staff open a patient's chart }
+  ```
+
+  The spec marks a criterion critical (`- AC-2 (G1, critical): ...`) and the product owners
+  confirm it at G2. Its plan line names the journey it proves (`critical: chart`, one from the list
+  when there is one), and the coder tags the test `@critical @journey-chart`. A plan can't mark a
+  test critical for a criterion the spec doesn't, so the staging run stays small.
+  `valxel acceptance review` lists listed journeys no `@critical` test proves, and `@critical` tests
+  that prove no listed journey.
 - **Every criterion needs a passing test.** The run posts `acceptance / <feature> / <stage>` with a
   line per criterion; the `acceptance` and `acceptance-staging` suites (config/quality.yaml) fail
   the stage for any criterion that failed or has no test, and G6 shows each criterion's result.
@@ -2248,6 +2265,16 @@ least one test case, and each case says how it will be checked:
 - TC-3 (NFR-1, performance): save under 200 ms -> suite perf-smoke
 - TC-4 (AC-1, edge): storage full -> manual: needs a full device
 ```
+
+**Levels.** A case can say where it runs, after its kind: `- TC-4 (AC-2, happy, integration): ...`.
+A repo's own test is `unit` (the default), `contract` or `integration`; `acceptance`, `suite` and
+`manual` follow the test reference, and a level that doesn't fit it is a finding. The architect's
+design decides the integration tests: every event in the HLD's `## Events`, and every call in
+`## Endpoints` to or from a repo the feature changes, needs a case at level `integration` or
+`acceptance` that names it (the event type, or both components). The plan's critic judges the test
+design too (`valxel:test-design-critic`): failure paths beside the happy one, each case at the level
+where its fault would show, critical journeys tested the way a person takes them, and no behaviour
+asserted at three levels.
 
 **In the build.** Each coder gets its task's test cases and must write each test under exactly the
 planned name. The engine looks for it on the branch; a missing test sends the task back to its
