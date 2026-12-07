@@ -12,7 +12,8 @@ from .. import loops, store
 from ..waits import LABELS, TIMEOUT_S
 from .phase import event, gates_status, now
 from .infra import oc_target
-from .routing import ESCALATION_DECISIONS, SECURITY_DECISIONS, _record, after_ci, bump_for, normalize
+from ..ops import test_triage
+from .routing import ESCALATION_DECISIONS, SECURITY_DECISIONS, TRIAGE_ROUTES, _record, after_ci, bump_for, normalize
 
 
 log = logging.getLogger(__name__)
@@ -224,46 +225,111 @@ def failure_lines(res: dict) -> list[str]:
 PRE_PRODUCTION = ("build", "change_set", "dev", "staging")
 
 
+def _env_of(state: FeatureState, wait: str) -> str:
+    if wait == "change_set":
+        return str((state.get("change_set") or {}).get("env") or "")
+    return wait if wait in ("dev", "staging") else ""
+
+
+def _since(state: FeatureState, wait: str) -> str:
+    """When this stage's deployment started: its window for the environment's health record."""
+    node = "cs_deploy" if wait == "change_set" else f"deploy_{wait}"
+    return max((e.get("at") or "" for e in state.get("events") or [] if e.get("node") == node), default="")
+
+
+def triage(services, state: FeatureState, wait: str, res: dict, failing: list[str]) -> dict:
+    env = _env_of(state, wait)
+    health = test_triage.unhealthy(getattr(services, "cluster", None), state["product_id"], env,
+                                   _since(state, wait)) if env else []
+    return test_triage.classify(dict(state), res, failure_lines(res), failing, health)
+
+
+def _to_coders(state: FeatureState, wait: str, res: dict, repos: list[str], n: int, of: str,
+               extra: dict | None = None, why: str = "") -> dict:
+    lines = failure_lines(res)
+    what = {"build": "The OpenChoreo build failed", "change_set": "The change set's environment failed",
+            "dev": "Dev failed", "staging": "Staging failed"}.get(wait, f"{wait} failed")
+    merged = (state.get("change_set") or {}).get("merged")
+    when = "after the change merged" if merged else "with the pull requests together, before merging"
+    update = {**(extra or {}), "delivery": {wait: res}, **_quality_update(res), "fix_retries": n,
+              "rerun_repos": repos, "ci_retries": 0,
+              "feedback": {"build": f"{what} {when}. Fix these failures:\n" + "\n".join(f"- {x}" for x in lines)
+                                    + (f"\n\n{why}" if why else "")},
+              "events": [event(f"{wait}_wait", "auto_fix", f"{what} in {', '.join(repos)}: agents fix it "
+                               f"({of})", findings=lines)]}
+    if merged:
+        update["fix_branch"] = f"feature/{state['feature_id']}-fix-{n}"  # the merged branch can't take new commits
+    return update
+
+
 def fix_or_ask(services, state: FeatureState, wait: str, res: dict, people, extra: dict | None = None) -> Command:
-    """A failure before production goes back to the agents first, with what failed: they fix the
-    repos it points at, and the change goes through CI, the merge, the build and the environments
-    again. People decide only when the tries run out (the product's max_loops) or nothing the
-    feature changed is to blame (a platform outage, a managed service), through `people`."""
+    """A failure before production is triaged first (ops/test_triage.py). When it points at the
+    feature's code it goes back to the agents, with what failed: they fix the repos it points at,
+    and the change goes through CI, the merge, the build and the environments again. People decide
+    when the tries run out (the product's max_loops), and when triage finds another cause (the
+    environment, the design, the plan, or nothing the feature changed), through `people`, which
+    then gets the triage. Security findings skip triage: they are the security approvers' call."""
     failing = failing_repos(state, res)
     tries = int(state.get("fix_retries") or 0)
     limit = services.feature_snapshot(state).product.max_loops
+    triaged = wait in PRE_PRODUCTION and res.get("status") != "security"
+    t = triage(services, state, wait, res, failing) if triaged else None
+    if t and t["cause"] != "code":
+        return people(triage=t)
     if wait not in PRE_PRODUCTION or not failing or tries >= limit:
-        return people()
-    n = tries + 1
-    lines = failure_lines(res)
-    what = {"build": "The OpenChoreo build failed", "change_set": "The change set's environment failed",
-            "dev": "Dev failed", "staging": "Staging failed"}[wait]
-    update = {**(extra or {}), "delivery": {wait: res}, **_quality_update(res), "fix_retries": n,
-              "rerun_repos": failing, "ci_retries": 0,
-              "feedback": {"build": f"{what} {'after the change merged' if (state.get('change_set') or {}).get('merged') else 'with the pull requests together, before merging'}. Fix these failures:\n"
-                                    + "\n".join(f"- {x}" for x in lines)},
-              "events": [event(f"{wait}_wait", "auto_fix", f"{what} in {', '.join(failing)}: agents fix it "
-                               f"(try {n} of {limit})", findings=lines)]}
-    if (state.get("change_set") or {}).get("merged"):
-        update["fix_branch"] = f"feature/{state['feature_id']}-fix-{n}"  # the merged branch can't take new commits
+        return people(triage=t) if t else people()
+    update = _to_coders(state, wait, res, failing, tries + 1, f"try {tries + 1} of {limit}", extra)
+    if t:
+        update["triage"] = [{**t, "wait": wait, "at": now()}]
     return Command(goto="build", update=update)
 
 
-def ask_release_managers(state: FeatureState, wait: str, res: dict) -> dict:
-    """A failed CI-to-production step goes to people, like a stuck phase."""
+def ask_release_managers(state: FeatureState, wait: str, res: dict, triage: dict | None = None) -> dict:
+    """A failed CI-to-production step goes to people, like a stuck phase. With a triage, they see
+    its cause and evidence and may also send the feature back: to the coders anyway (fix), to the
+    architecture (redesign, G4 again) or to the plan (replan)."""
     packet = {"type": "escalation", "phase": "delivery", "wait": wait, "feature_id": state["feature_id"],
               "product_id": state["product_id"], "title": state["title"], "reason": res.get("reason", ""),
               "findings": [f"{r.get('repo') or r.get('component')}: {r.get('message') or r.get('state')}"
                            for r in res.get("results", []) if r.get("state") != "success"],
               "results": res.get("results", []), "cost_usd": round(float(state.get("cost_usd", 0.0)), 4),
-              "budget_usd": state.get("token_budget_usd"), "allowed": list(ESCALATION_DECISIONS)}
-    return normalize(interrupt(packet), ESCALATION_DECISIONS)
+              "budget_usd": state.get("token_budget_usd"),
+              "allowed": list(ESCALATION_DECISIONS) + (list(TRIAGE_ROUTES) if triage else [])}
+    if triage:
+        packet["triage"] = triage
+    return normalize(interrupt(packet), tuple(packet["allowed"]))
 
 
-def _people_said(state, wait: str, res: dict, *, ok: str, retry: str, extra: dict | None = None) -> Command:
-    d = ask_release_managers(state, wait, res)
+def _send_back(state: FeatureState, wait: str, res: dict, t: dict, d: dict) -> Command:
+    """A person sent a triaged failure back to who should fix it."""
+    why = (f"{d['approver']} sent this back after triage found the cause to be {t['cause']}: "
+           + (d["feedback"] or "; ".join(t["evidence"][:3])))
+    n = int(state.get("fix_retries") or 0) + 1
+    record = {**t, "wait": wait, "at": now(), "decision": d["decision"]}
+    base = {"delivery": {wait: res}, **_quality_update(res), "triage": [record]}
+    if (state.get("change_set") or {}).get("merged"):
+        base["fix_branch"] = f"feature/{state['feature_id']}-fix-{n}"
+    if d["decision"] == "fix":
+        repos = t.get("repos") or sorted({x["repo"] for x in state.get("tasks") or []})
+        sent = _to_coders(state, wait, res, repos, n, f"{d['approver']}'s call", base, why)
+        return Command(goto="build", update=sent)
+    phase = "architecture" if d["decision"] == "redesign" else "plan"
+    text = f"{why}\n\nWhat failed in {wait}:\n" + "\n".join(f"- {x}" for x in failure_lines(res))
+    update = base | {"feedback": {phase: text}, "fix_retries": n, "events": [
+        event(f"{wait}_wait", d["decision"], d["feedback"] or t["cause"], approver=d["approver"])]}
+    if phase == "architecture":
+        update["approvals"] = {"g4": False}  # the architects approve the changed design again
+    return Command(goto=phase, update=update)
+
+
+def _people_said(state, wait: str, res: dict, *, ok: str, retry: str, extra: dict | None = None,
+                 triage: dict | None = None) -> Command:
+    d = ask_release_managers(state, wait, res, triage)
     update = {"gate_decisions": [_record(f"escalation:delivery:{wait}", "delivery", d)],
               "delivery": {wait: res}, **(extra or {})}
+    if triage and d["decision"] in TRIAGE_ROUTES:
+        sent = _send_back(state, wait, res, triage, d)
+        return Command(goto=sent.goto, update=update | dict(sent.update or {}))
     if d["decision"] == "abort":
         return Command(goto=END, update=update | {"status": "aborted",
                                                   "events": [event(f"{wait}_wait", "aborted", d["feedback"],

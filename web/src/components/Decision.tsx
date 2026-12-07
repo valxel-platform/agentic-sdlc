@@ -12,6 +12,7 @@ import {
   type PendingItem,
   type ReleaseCandidate,
   type ReleaseTraceability,
+  type Triage,
 } from "../api";
 import { CommentableDoc, DecisionBrief } from "./DecisionBrief";
 import { IndependentReviews } from "./IndependentReviews";
@@ -550,6 +551,7 @@ export function DecisionPanel({
           </p>
         )}
         {item.type === "escalation" && <p className="muted">{item.reason}</p>}
+        {item.type === "escalation" && item.triage && <TriagePanel triage={item.triage} />}
         {security && (
           <p className="muted small" style={{ marginTop: 6 }}>
             {item.stage === "pr"
@@ -1828,6 +1830,29 @@ export function DecisionPanel({
             )}
             {item.type === "escalation" && delivery && mode === null && (
               <>
+                {item.allowed?.includes("redesign") && (
+                  <button
+                    className={item.triage?.cause === "design" ? "btn go" : "btn secondary"}
+                    disabled={busy}
+                    onClick={() => send("redesign")}
+                  >
+                    Send back to the architecture
+                  </button>
+                )}
+                {item.allowed?.includes("replan") && (
+                  <button
+                    className={item.triage?.cause === "plan" ? "btn go" : "btn secondary"}
+                    disabled={busy}
+                    onClick={() => send("replan")}
+                  >
+                    Send back to the plan
+                  </button>
+                )}
+                {item.allowed?.includes("fix") && (
+                  <button className="btn secondary" disabled={busy} onClick={() => send("fix")}>
+                    Send to the coders anyway
+                  </button>
+                )}
                 <button className="btn go" disabled={busy} onClick={() => send("resolved")}>
                   Carry on anyway
                 </button>
@@ -1939,6 +1964,33 @@ export function DecisionPanel({
             )}
           </div>
         </>
+      )}
+    </section>
+  );
+}
+
+const CAUSES: Record<Triage["cause"], string> = {
+  environment: "The environment, not the change",
+  plan: "The plan: a criterion nobody was asked to build",
+  design: "The design: the parts don't fit together",
+  code: "The feature's code",
+  unknown: "Unclear: nothing the feature changed is named",
+};
+
+/** Why the tests failed, as the triage reads it, with its evidence. */
+export function TriagePanel({ triage }: { triage: Triage }) {
+  return (
+    <section className="card triage" aria-label="Triage">
+      <p>
+        <strong>Likely cause:</strong> {CAUSES[triage.cause] ?? triage.cause}{" "}
+        <span className="muted small">({triage.confidence} confidence)</span>
+      </p>
+      {triage.evidence.length > 0 && (
+        <ul className="small">
+          {triage.evidence.slice(0, 6).map((e) => (
+            <li key={e}>{e}</li>
+          ))}
+        </ul>
       )}
     </section>
   );

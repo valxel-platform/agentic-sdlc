@@ -21,7 +21,7 @@ class OperationsMixin:
         With background, triage runs after this returns (webhooks answer at once)."""
         import logging
 
-        from ..ops import correlate
+        from ..ops import correlate, test_triage
         from ..ops.signals import resolve_product, unmatched_reason
 
         touched: list[str] = []
@@ -37,6 +37,11 @@ class OperationsMixin:
                 self.bus.publish({"type": "signal.unmatched", "fingerprint": sig.get("fingerprint", "")})
                 continue
             sig = {**sig, "product_id": product_id, "component": repo or sig.get("component", "")}
+            if not test_triage.is_production(sig.get("env")):
+                # Dev, staging, a change set's environment: no incident and no page. The signal goes in
+                # the environment's health record, which the non-production triage reads.
+                test_triage.record(getattr(self, "cluster", None), sig)
+                continue
             sig = self._with_traces(sig)
             joined, others = "", []
             with self._create_lock:

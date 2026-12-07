@@ -380,6 +380,8 @@ export interface PendingItem {
   can_decide: boolean;
   needs_passkey?: boolean; // they'd decide through a workspace group after a passkey sign-in
   allowed?: string[];
+  /** A pre-production failure's likely cause (ops/test_triage.py), on a delivery escalation. */
+  triage?: Triage;
   artifact?: { id: string; kind: string } | null;
   preview?: string;
   score?: number | null;
@@ -2213,4 +2215,12 @@ export interface IndependentReview {
     line?: number | null;
     issue: string;
   }[];
+}
+
+export interface Triage {
+  cause: "environment" | "plan" | "design" | "code" | "unknown";
+  confidence: "high" | "medium" | "low";
+  evidence: string[];
+  repos: string[];
+  route: "coders" | "people";
 }
