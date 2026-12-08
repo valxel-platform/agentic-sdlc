@@ -607,7 +607,8 @@ def _observability_plan(services, state: FeatureState, recs: list[dict], choice:
         events.append(event("g4", "observability_choice_refused", str(exc)[:500], approver=approvers))
     comps = plan["components"]
     events.append(event("g4", "observability_plan", "; ".join(
-        f"{repo.split('/', 1)[-1]}: {p['template']} v{p['version']} ({p['choice']}), {p['availability_pct']:g}%"
+        f"{repo.split('/', 1)[-1]}: dashboard template {p['template']} v{p['version']} ({p['choice']}), "
+        f"{p['availability_pct']:g}%"
         + (f", {p['latency_ms']} ms" if p.get("latency_ms") else "") for repo, p in sorted(comps.items()))[:1000],
         approver=approvers, components=len(comps),
         new_templates=sum(1 for p in comps.values() if p.get("draft_template"))))

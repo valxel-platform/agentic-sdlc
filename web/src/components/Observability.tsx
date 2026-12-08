@@ -15,7 +15,7 @@ import type {
 const CHOICE: Record<string, [string, string]> = {
   keep: ["Keep", "go"],
   reuse: ["Reuse", "plain"],
-  new: ["New template", "wait"],
+  new: ["New dashboard template", "wait"],
 };
 
 const SEVERITY: Record<string, string> = {
@@ -89,7 +89,7 @@ export function ObservabilityPlan({
             <p className="small muted">{r.why}</p>
             <div className="obs-fields">
               <label className="field">
-                Dashboard and alert template
+                Dashboard template
                 <select
                   value={template}
                   disabled={!editable || r.options.length + (r.options.includes(r.template) ? 0 : 1) < 2}
@@ -181,7 +181,7 @@ export function ObservabilityEvidencePanel({ ev }: { ev: ObservabilityEvidence }
             <span className="muted">
               {c.template} v{c.version}, {c.availability_pct}% available
               {c.latency_ms ? `, ${c.latency_ms} ms budget` : ""}
-              {c.draft ? " (new template)" : ""}
+              {c.draft ? " (new dashboard template)" : ""}
             </span>
           </li>
         ))}

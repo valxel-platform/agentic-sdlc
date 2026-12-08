@@ -1559,18 +1559,20 @@ environment:
 
 Every component a design touches that runs code gets an observability plan at G4
 ([ADR 0013](adr/0013-observability-plan-at-g4.md)): an availability target, a latency budget, the
-alerts those mean, and a dashboard template. Libraries, mobile apps and the acceptance suite don't.
+alerts those mean, and a dashboard template: an entry in the platform's catalog for its kind of
+component (its panels, alert rules and default targets). This is not the component template it was
+generated from (the `template-*` repo), which decides the metrics it publishes. Libraries, mobile apps and the acceptance suite don't.
 The tool proposes one of three for each component, and says why:
 
 | Proposal | When |
 | --- | --- |
-| **Keep** | The component is already in the product's `runtime/observability.yaml`: its template and targets carry over |
-| **Reuse** | A template in the platform's catalog (`platform/observability.yaml` in sdlc-governance) fits its repo role |
-| **New template** | None fits: a draft from the HTTP service template, used for that component until the platform adds it to the catalog |
+| **Keep** | The component is already in the product's `runtime/observability.yaml`: its dashboard template and targets carry over |
+| **Reuse** | A dashboard template in the platform's catalog (`platform/observability.yaml` in sdlc-governance) fits its repo role |
+| **New dashboard template** | None fits: a draft from the HTTP service one, used for that component until the platform adds it to the catalog |
 
 Targets start from the product's availability tier (tier 1: 99.95%, tier 2: 99.9%, tier 3: 99.5%)
 and the component's kind (500 ms for an API, 5 s for a worker's attempt, 60 s for an agent's run).
-The architect can pick another template that fits the role, and change the targets (availability
+The architect can pick another dashboard template that fits the role, and change the targets (availability
 90% to 99.99%, latency 10 ms to 10 minutes); the API refuses anything else. The page shows the
 alerts a target means as it is edited.
 
@@ -1588,7 +1590,7 @@ At 99.9%, fast burn means more than 1.44% of requests failing. A scheduled job h
 ratio: the platform's job rules above watch it.
 
 Approving G4 opens one pull request to the product's governance repo, labelled `observability`:
-`runtime/observability.yaml` (each component's template, version and targets),
+`runtime/observability.yaml` (each component's dashboard template, version and targets),
 `runtime/observability/dashboard.json` (a Grafana dashboard, a row per component) and
 `runtime/observability/alerts.yaml` (Prometheus-style rules labelled `valxel_product` and
 `component`). The product owners and architects review it like capacity. The same approval opens a
@@ -1598,12 +1600,12 @@ alert rules are recorded only: nothing runs them against the product's metrics y
 request can't be opened, the feature goes on and an event says why. A feature stopped after G4
 leaves its pull request open: close it.
 
-The queries read what the templates publish: `http_server_requests_seconds` and, for event
+The queries read what the component templates publish: `http_server_requests_seconds` and, for event
 workers, `spring_kafka_listener_seconds`, by `component` (and on the dashboard the environment you
-pick). A latency budget is one of the bucket boundaries every template measures in: 5, 10, 25, 50,
+pick). A latency budget is one of the bucket boundaries every component template measures in: 5, 10, 25, 50,
 100, 250, 500, 1000, 2500, 5000 or 10000 ms. An agent's row adds its runs and review decisions, a
 worker's its outcomes and dead letters, and every row the product events its goals count. A
-platform whose metrics are named otherwise sets `queries` on its templates.
+platform whose metrics are named otherwise sets `queries` on its dashboard templates.
 
 **Tuning from production.** The targets are a starting point. When on-call closes an incident,
 the postmortem asks about the alerts: was each SLO alert that fired useful or noise, and should an
@@ -1613,7 +1615,7 @@ applies the rules in [ADR 0013](adr/0013-observability-plan-at-g4.md) (noise thr
 error budget spent two months running, an incident no alert caught, far better than its target, a
 latency budget out of line with what it does), and opens one pull request to the product's
 `runtime/observability.yaml` with each change and its evidence. Nothing changes until it merges.
-Template defaults that products keep moving the same way, and drafts running in production, go to
+Dashboard template defaults that products keep moving the same way, and drafts running in production, go to
 the platform team as a pull request to sdlc-governance's catalog.
 
 **Review now.** Operate › Support shows each product's monitoring targets and its last tuning

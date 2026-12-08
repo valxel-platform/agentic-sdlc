@@ -261,7 +261,7 @@ def test_a_draft_in_production_goes_to_the_platforms_catalog(tmp_path, gov_root)
     assert [c["template"] for c in cat["changes"]] == ["code-sandbox"]
     text = next(c for (repo, branch, path), c in svc.github.files.items()
                 if branch == "valxel/observability-catalog-2026-12")
-    assert text.startswith("# Observability templates")  # the file's header is kept
+    assert text.startswith("# Dashboard templates")  # the file's header is kept
     assert yaml.safe_load(text)["templates"]["code-sandbox"]["version"] == 1
 
 

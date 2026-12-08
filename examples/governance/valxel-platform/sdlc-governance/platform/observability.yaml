@@ -1,22 +1,24 @@
-# Observability templates: what G4 proposes for each kind of component (ADR 0013).
+# Dashboard templates: what G4 proposes for each kind of component (ADR 0013): its dashboard
+# panels, alert rules and default targets. Not the component templates (the template-* repos) a
+# component is generated from, which decide the metrics it publishes.
 #
 # At G4 the tool proposes, for every component the design touches that runs code, one of:
 #   keep   the component is already in the product's runtime/observability.yaml
-#   reuse  a template below lists the component's repo role
-#   new    no template fits: a draft from http-service, for that component only
-# The architect may pick another template that fits, and change the availability and latency
+#   reuse  a dashboard template below lists the component's repo role
+#   new    no dashboard template fits: a draft from http-service, for that component only
+# The architect may pick another dashboard template that fits, and change the availability and latency
 # targets. Approving opens a pull request to the product's governance repo with the plan, its
 # Grafana dashboard and its burn-rate alert rules, and one to the platform repo that puts the
 # dashboard in the product's Grafana (its Product folder). The rules are recorded; nothing runs
 # them against the products' metrics yet.
 #
-# Raise a template's version when you change it: components keep the version they were approved
+# Raise a dashboard template's version when you change it: components keep the version they were approved
 # with until a later G4 moves them. A draft that worked in a release joins this file by pull request.
 #
-# sli: http       the templates' http_server_requests_seconds (errors: outcome SERVER_ERROR)
+# sli: http       the component templates' http_server_requests_seconds (errors: outcome SERVER_ERROR)
 #      messaging  the event worker's spring_kafka_listener_seconds (errors: error other than none)
 #      ""         no request ratio: no burn-rate alerts (jobs are watched by alert-rules.yaml)
-# A latency budget is a bucket boundary every template measures in: 5, 10, 25, 50, 100, 250, 500,
+# A latency budget is a bucket boundary every component template measures in: 5, 10, 25, 50, 100, 250, 500,
 # 1000, 2500, 5000 or 10000 ms.
 # Platforms whose metrics are named differently set `queries` on a template: total, bad and fast
 # PromQL using {sel} (the component, and on a dashboard its environment), {window} and {le} (the
