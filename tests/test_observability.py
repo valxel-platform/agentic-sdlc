@@ -52,7 +52,7 @@ def test_a_role_no_template_fits_gets_a_new_draft():
     sandbox = by_repo(recs())["acme-farm/farm-sandbox"]
     assert sandbox["choice"] == "new" and sandbox["template"] == "code-sandbox-draft"
     assert sandbox["draft_template"]["draft"] is True and sandbox["options"] == []
-    assert "No template in the catalog fits" in sandbox["why"]
+    assert "No dashboard template in the catalog fits" in sandbox["why"]
 
 
 def test_an_approved_component_keeps_its_plan():
@@ -179,7 +179,7 @@ def test_an_agent_gets_its_runs_and_a_job_gets_no_empty_panels():
 
 
 @pytest.mark.parametrize("text, says", [
-    ("templates: {}", "needs templates"),
+    ("templates: {}", "needs dashboard templates"),
     ("templates: {Bad: {version: 1, roles: [provider]}}", "lower case"),
     ("templates: {api: {version: 0, roles: [provider]}}", "version"),
     ("templates: {api: {version: 1}}", "roles"),

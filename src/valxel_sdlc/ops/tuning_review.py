@@ -90,15 +90,15 @@ def review_catalog(services, plans: dict[str, dict], live: set[str], month: str)
     changes = tuning.catalog_changes(catalog, plans, live=live)
     out: dict = {"catalog": True, "month": month, "changes": changes}
     if changes:
-        body = ("Template changes the products' approved plans call for (ADR 0013): a default moved the same way "
-                "across products, or a draft running in production.\n\n"
+        body = ("Dashboard template changes the products' approved plans call for (ADR 0013): a default "
+                "moved the same way across products, or a draft running in production.\n\n"
                 + "\n".join(f"- **{c['template']}** v{c['version']}: {c['why']} Products: {', '.join(c['products'])}."
                             for c in changes)
                 + "\n\nComponents keep the version they were approved with until their next G4 or tuning review.")
         out["pr"] = obs.open_pr(services, f"{plat.org}/{plat.repo}",
                                 {path: tuning.catalog_text(original, catalog, changes)},
                                 branch=f"valxel/observability-catalog-{month}",
-                                title=f"Observability catalog: {len(changes)} template change(s) ({month})",
+                                title=f"Dashboard templates: {len(changes)} change(s) ({month})",
                                 body=body)["url"]
     return out
 

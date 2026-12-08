@@ -1,4 +1,4 @@
-# 0013. Each component's targets, alerts and dashboard are decided at G4, from a template catalog
+# 0013. Each component's targets, alerts and dashboard are decided at G4, from a catalog of dashboard templates
 
 Date: 2026-12-03
 Status: Accepted
@@ -22,15 +22,21 @@ product's governance repo.
 
 ## Decision
 
+*Words.* A **component template** is a `template-*` repo a component is generated from; it decides
+which metrics the component publishes. A **dashboard template** is an entry in the platform's
+catalog (`platform/observability.yaml`): for one kind of component, its dashboard panels, alert
+rules and default targets. At G4 each component gets a dashboard template by its role. In the
+files the key is still `template`.
+
 **At G4** the tool proposes an observability plan for every component the design touches that
 runs code (libraries, mobile apps and the acceptance suite don't). For each one it offers:
 
 - **Keep**: the component is already in the product's `runtime/observability.yaml`; its approved
-  template and targets carry over.
-- **Reuse**: a template in the catalog fits the component's role.
-- **New**: no template fits; the tool drafts one from the nearest kind, marked as a draft.
+  dashboard template and targets carry over.
+- **Reuse**: a dashboard template in the catalog fits the component's role.
+- **New**: no dashboard template fits; the tool drafts one from the nearest kind, marked as a draft.
 
-The architect can switch to any other template that fits, and change the availability and latency
+The architect can switch to any other dashboard template that fits, and change the availability and latency
 targets within bounds. What they approve is recorded with the G4 decision.
 
 **Targets** start from the product's tier (availability) and the component's kind (latency
@@ -52,13 +58,13 @@ products' metrics live in each cloud's own store, which no rule engine of the pl
 Running them is its own decision (T-187). The platform's OpenChoreo log and memory rules stay as
 they are.
 
-**Dashboards**: one per product, with a row per component from its template (requests or
+**Dashboards**: one per product, with a row per component from its dashboard template (requests or
 throughput, errors, latency against its budget, error budget left, pods reporting, and what the
 kind of component publishes besides: an agent's runs and review decisions, a worker's outcomes
 and dead letters, the product events its goals count), as Grafana JSON.
 
 **Where it lives.** Approving G4 opens one pull request to the product's governance repo with
-`runtime/observability.yaml` (each component's template, version and targets), the dashboard
+`runtime/observability.yaml` (each component's dashboard template, version and targets), the dashboard
 (`runtime/observability/dashboard.json`) and the rules (`runtime/observability/alerts.yaml`). The
 product owners and architects review it (CODEOWNERS), as they do capacity. *Amended 2026-12-07:*
 the same approval opens a pull request to the platform repo that puts the dashboard in the
@@ -67,21 +73,21 @@ in the product's Product folder. Before, nothing loaded it, though the pull requ
 would.
 
 **The catalog** is the platform's `platform/observability.yaml` in sdlc-governance, versioned, with
-built-in defaults when it has none. A draft template approved at G4 is used for that component
+built-in defaults when it has none. A draft dashboard template approved at G4 is used for that component
 only; it joins the catalog by a pull request to sdlc-governance after a release has used it.
 
 **G6** shows each changed component's plan, and whether staging recorded HTTP traffic for it
 through the OpenChoreo observer (a dashboard with no data is the usual failure). A component with
 no approved plan, or no data in staging, goes under "Worth a look". It doesn't block the release.
 
-**Queries** read what the templates publish, with the labels the plane's collector adds:
+**Queries** read what the component templates (the `template-*` repos) publish, with the labels the plane's collector adds:
 `http_server_requests_seconds` (errors: `outcome="SERVER_ERROR"`) and, for event workers, the Kafka
 listener's `spring_kafka_listener_seconds` (errors: `error` other than `none`), picked by
 `component` and, on a dashboard, `environment`. *Amended 2026-12-07:* they named OpenTelemetry's
 semantic-convention metrics (`http_server_request_duration_seconds` by `job`,
 `messaging_process_duration_seconds`) and `kube_deployment_status_replicas`, none of which the
-templates publish or the platform scrapes, so every panel and rule would have been empty. A
-latency budget is a bucket boundary every template measures in (5 ms to 10 s), the share within
+component templates publish or the platform scrapes, so every panel and rule would have been empty. A
+latency budget is a bucket boundary every component template measures in (5 ms to 10 s), the share within
 it is read from that bucket, and on AWS, where CloudWatch keeps native histograms, with
 `histogram_fraction`. A platform whose metrics are named differently overrides the queries in its
 catalog.
@@ -108,9 +114,9 @@ catalog.
   Targets step through 99, 99.5, 99.9, 99.95 and 99.99%. Nothing moves on less than two weeks or
   1,000 requests of data. The changes go to people as one pull request to the product's
   `runtime/observability.yaml` (and its dashboard and rules), each with its numbers and incidents.
-- *The catalog learns from the products.* Once a month, a template default that at least three
+- *The catalog learns from the products.* Once a month, a dashboard template's default that at least three
   components in two products moved the same way (their approved values, from G4 or tuning)
-  becomes a new template version, and a draft running in production becomes a template: one
+  becomes a new version of it, and a draft running in production becomes a dashboard template: one
   pull request to sdlc-governance for the platform team. Components keep the version they were
   approved with until their next G4 or tuning review.
 

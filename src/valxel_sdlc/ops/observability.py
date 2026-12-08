@@ -42,7 +42,7 @@ TIER_AVAILABILITY = {1: 99.95, 2: 99.9, 3: 99.5}
 # What a person may set at G4: anything tighter can't be measured in a month, anything looser
 # isn't a target.
 AVAILABILITY_RANGE = (90.0, 99.99)
-# A latency budget is one of the bucket boundaries every template publishes its request and event
+# A latency budget is one of the bucket boundaries every component template publishes its request and event
 # latency in (template-*/http_metrics.py, Spring's distribution.slo): a share within the budget is
 # read from a bucket, so a budget between two boundaries has nothing to read.
 BUCKETS_MS = (5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000)
@@ -59,7 +59,7 @@ def le(ms: int) -> str:
     return str(ms / 1000)
 
 
-# The metrics every template publishes, with the labels the plane's collector adds to each series
+# The metrics every component template (template-*) publishes, with the labels the plane's collector adds to each series
 # (project, environment, component, role, namespace, pod). {sel} picks one component: on a
 # dashboard in the environment chosen at the top, in an alert rule on the plane its data source
 # reads. On AWS CloudWatch keeps histograms as native ones (no _bucket series), so the share within
@@ -169,19 +169,19 @@ def load_catalog(text: str) -> dict:
     doc = yaml.safe_load(text) or {}
     templates = doc.get("templates")
     if not isinstance(templates, dict) or not templates:
-        raise ObservabilityError("observability.yaml needs templates")
+        raise ObservabilityError("observability.yaml needs dashboard templates")
     for tid, t in templates.items():
         if not re.fullmatch(r"[a-z][a-z0-9-]{1,40}", str(tid)):
-            raise ObservabilityError(f"template {tid!r}: ids are lower case letters, digits and dashes")
+            raise ObservabilityError(f"dashboard template {tid!r}: ids are lower case letters, digits and dashes")
         if not isinstance(t.get("version"), int) or t["version"] < 1:
-            raise ObservabilityError(f"template {tid}: version must be a whole number from 1")
+            raise ObservabilityError(f"dashboard template {tid}: version must be a whole number from 1")
         if not t.get("roles"):
-            raise ObservabilityError(f"template {tid}: name the repo roles it fits")
+            raise ObservabilityError(f"dashboard template {tid}: name the repo roles it fits")
         if t.get("sli", "") not in ("", "http", "messaging"):
-            raise ObservabilityError(f"template {tid}: sli must be http, messaging or empty")
+            raise ObservabilityError(f"dashboard template {tid}: sli must be http, messaging or empty")
         unknown = set(t.get("panels") or []) - set(PANELS)
         if unknown:
-            raise ObservabilityError(f"template {tid}: unknown panels {sorted(unknown)}")
+            raise ObservabilityError(f"dashboard template {tid}: unknown panels {sorted(unknown)}")
     return {"version": int(doc.get("version", 1)), "templates": templates}
 
 
@@ -197,7 +197,7 @@ def load_product(text: str) -> dict:
 
 
 def dump_product(plan: dict) -> str:
-    return ("# Each component's targets, alert template and dashboard, approved at G4 (ADR 0013).\n"
+    return ("# Each component's dashboard template and targets, approved at G4 (ADR 0013).\n"
             + yaml.safe_dump({"components": plan.get("components") or {}}, sort_keys=True))
 
 
@@ -263,8 +263,8 @@ def recommend(catalog: dict, product: dict, components: list[dict], *, capacity:
             t = _draft(role)
             rec = {"choice": "new", "template": tid, "version": 1, "availability_pct": TIER_AVAILABILITY[tier],
                    "latency_ms": int(t["latency_ms"]), "draft_template": t,
-                   "why": f"No template in the catalog fits {role} components: a draft from the HTTP service "
-                          "template, for this component until the platform adds it to the catalog."}
+                   "why": f"No dashboard template in the catalog fits {role} components: a draft from the HTTP "
+                          "service one, for this component until the platform adds it to the catalog."}
         tpl = rec.get("draft_template") or catalog["templates"].get(rec["template"]) or _draft(role)
         # What each offered template means, so a choice can be checked and shown without the catalog.
         offered = {tid: _brief(catalog["templates"][tid]) for tid in options if tid in catalog["templates"]}
@@ -418,7 +418,8 @@ def dashboard(product_id: str, plan: dict, catalog: dict, *, native: bool = Fals
         y += 8 if x else 0
     return {"title": f"{product_id}: components", "uid": f"valxel-{product_id.lower()}-components"[:40],
             "tags": ["valxel", product_id], "schemaVersion": 39, "time": {"from": "now-24h", "to": "now"},
-            "description": "Each component's targets as approved at G4, from the platform's template for its kind. "
+            "description": "Each component's targets as approved at G4, from its dashboard template in the "
+                           "platform's catalog. "
                            "Change it through the plan (G4 or the tuning review); the platform rewrites it.",
             "templating": {"list": [
                 {"name": "datasource", "label": "Plane", "type": "datasource", "query": "prometheus"},
@@ -503,9 +504,9 @@ def propose(services, state: FeatureState, plan: dict) -> dict | None:
                 getattr(snap, "observability_catalog", None) or DEFAULT_CATALOG, getattr(snap, "capacity", None),
                 native=native_histograms(_cloud(snap)))
     branch, title = f"valxel/{state['feature_id']}-observability", f"{state['feature_id']}: observability"
-    lines = [f"- {repo}: {p['template']} v{p['version']}, {p['availability_pct']:g}% available"
+    lines = [f"- {repo}: dashboard template {p['template']} v{p['version']}, {p['availability_pct']:g}% available"
              + (f", latency budget {p['latency_ms']} ms" if p.get("latency_ms") else "")
-             + (" (a new template: a draft until the platform adds it to its catalog)"
+             + (" (a new dashboard template: a draft until the platform adds it to its catalog)"
                 if p.get("draft_template") else "")
              for repo, p in sorted(plan["components"].items())]
     body = (f"Approved at G4 for {state['feature_id']} ({state.get('title', '')}).\n\n" + "\n".join(lines)

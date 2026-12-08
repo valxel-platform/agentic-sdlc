@@ -2740,7 +2740,7 @@ describe("G4 observability plan", () => {
     );
     const plan = await screen.findByRole("region", { name: "Monitoring: targets, alerts and dashboards" });
     expect(within(plan).getByText("Reuse")).toBeInTheDocument();
-    expect(within(plan).getByText("New template")).toBeInTheDocument();
+    expect(within(plan).getByText("New dashboard template")).toBeInTheDocument();
     expect(
       within(plan).getByText(/Fast burn: errors over 1.44% of requests for 1h and 5m/),
     ).toBeInTheDocument();
