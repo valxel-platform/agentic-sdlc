@@ -8,6 +8,7 @@ Related pages:
 - [the chart's README](../deploy/helm/valxel/README.md): what the chart installs, and every value;
 - [the security packet](security-packet.md): what security reviewers ask for;
 - [releases and support](releases.md): versions and how long each is supported.
+- [environments](environments/README.md): production, staging and local, and how changes move.
 
 Plan on about a day for a first install, most of it spent on step 1. The examples use AWS; [On Google Cloud](#on-google-cloud) says what differs there (ADR 0010: one cloud per installation, and the products it builds use that cloud too).
 
