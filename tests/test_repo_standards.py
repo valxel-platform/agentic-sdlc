@@ -694,3 +694,28 @@ def test_the_platforms_repos_follow_the_platforms_contracts(svc):
     [d] = [d for d in rs.managed_drift(gh, t) if "audit" in d.item]
     assert d.item == "contracts/audit/valxel.audit.v1.schema.json" and d.have == "missing"
     assert rs.remote_source("github:" + sink + "/" + owner_path) == (sink, owner_path)
+
+
+def test_signed_commits_rule_is_required_and_its_removal_is_drift():
+    from valxel_sdlc.integrations.github import ruleset_body
+    from valxel_sdlc.repo_standards import _rules_differ
+
+    want = ruleset_body({"name": "valxel-default-branch", "signed_commits": True})
+    assert {"type": "required_signatures"} in want["rules"]
+    assert all(r["type"] != "required_signatures"
+               for r in ruleset_body({"name": "valxel-default-branch"})["rules"])
+    # Someone turns the rule off on GitHub: the check reports it, and apply would put it back.
+    have = {**want, "rules": [r for r in want["rules"] if r["type"] != "required_signatures"]}
+    assert _rules_differ(want, have) == ["rule required_signatures"]
+    assert _rules_differ(want, want) == []
+
+
+def test_the_standards_require_signed_commits_with_squash_only_merges():
+    import yaml
+
+    d = yaml.safe_load((Path(__file__).parent.parent / "config" / "repos.yaml").read_text())["defaults"]
+    assert d["ruleset"]["signed_commits"] is True
+    # Signed commits pass only because GitHub signs the squash commit; a merge commit or rebase
+    # would bring the pull request's own unsigned commits onto the branch.
+    merge = d.get("merge") or {}
+    assert merge.get("squash", True) and not merge.get("merge_commit") and not merge.get("rebase")
