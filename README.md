@@ -92,6 +92,8 @@ at G3.
 | A product team delivering with it: governance, inception, roadmap, delivery, operations, cost | [docs/product-teams.md](docs/product-teams.md) |
 | Changing the tool itself: agents, evals, the pilot, how the code is laid out | [docs/contributors.md](docs/contributors.md) |
 | Anyone: how the parts fit together | [docs/architecture.md](docs/architecture.md), [ADRs](docs/adr/README.md) |
+| Setting up where it runs: production, staging and local, and how changes move | [docs/environments](docs/environments/README.md) |
+| Watching it run: agents' traces, products' metrics and logs, MLflow | platform-foundation: [agent observability](https://github.com/valxel-platform/platform-foundation/blob/main/docs/agent-observability.md), [products' telemetry](https://github.com/valxel-platform/platform-foundation/blob/main/docs/product-telemetry.md), [Grafana](https://github.com/valxel-platform/platform-foundation/blob/main/docs/grafana.md), [MLflow](https://github.com/valxel-platform/platform-foundation/blob/main/docs/mlflow.md) |
 | On call | [docs/runbooks](docs/runbooks) |
 
 ## License

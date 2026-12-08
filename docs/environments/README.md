@@ -37,41 +37,7 @@ own pair of accounts and clusters, and its production keys stay in an HSM.
 One tools cluster runs the tool. Every workspace gets a non-production and a production cluster in
 its own accounts.
 
-```mermaid
-flowchart TB
-  subgraph tool["The tool's account"]
-    subgraph tc["Tools cluster"]
-      oc["OpenChoreo control plane<br/>releases, promotion, catalog"]
-      sdlc["SDLC tool<br/>agents, gates, delivery"]
-      gw["LLM gateway<br/>the only holder of model keys"]
-      ses["Agent sessions<br/>a sandboxed pod each"]
-      aud["Audit<br/>Kafka and the sink"]
-      obs["Observability<br/>Langfuse, Grafana"]
-      ctl["Controllers and Flux"]
-    end
-    svc["Managed services<br/>PostgreSQL, keys, archives"]
-  end
-
-  subgraph ws["A workspace's accounts"]
-    subgraph np["Non-production cluster"]
-      npshared["Shared: OpenChoreo agents, mesh,<br/>certificates, secrets, catalog, telemetry"]
-      npa["Product A: dev"]
-      npa2["Product A: staging"]
-      npb["Product B: dev"]
-      npb2["Product B: staging"]
-    end
-    subgraph pr["Production cluster"]
-      prshared["Shared: OpenChoreo agents, mesh,<br/>certificates, secrets, catalog, telemetry"]
-      pra["Product A: production"]
-      prb["Product B: production"]
-    end
-  end
-
-  sdlc -- "builds the clusters" --> np
-  sdlc -- "builds the clusters" --> pr
-  npshared -. "agents dial in for releases" .-> oc
-  prshared -. "agents dial in for releases" .-> oc
-```
+<p align="center"><img src="production.png" alt="Production: the tools cluster's parts and a workspace's two clusters, with a namespace per product and environment" width="820"></p>
 
 - **The tools cluster** holds everything that runs the tool. Its database, keys and archives are
   managed services in the same account.
@@ -85,6 +51,8 @@ flowchart TB
 
 A cluster is one Kubernetes cluster in one cloud account. A plane is a role OpenChoreo gives part
 of a cluster, installed in a namespace of its own. Turning on a plane never adds a cluster.
+
+<p align="center"><img src="clusters-and-planes.png" alt="Clusters and planes: the control plane in the tools cluster; a data plane and an observability plane in each workspace cluster" width="820"></p>
 
 | Plane | Cluster | Namespace | Talks to |
 | --- | --- | --- | --- |
@@ -102,21 +70,7 @@ Staging is a copy of the tool for trying a new version before production, beside
 workspace in two sandbox accounts. It's optional: an operator can install only released versions,
 or bring staging up before each upgrade.
 
-```mermaid
-flowchart LR
-  up["staging.sh up"] --> check["Install the new version<br/>and check it"] --> down["staging.sh down"]
-
-  subgraph stg["Staging account"]
-    scl["Staging cluster<br/>the version under test"]
-    kept["Kept between runs<br/>network, keys, archives,<br/>database (stopped)"]
-  end
-  subgraph sbx["Sandbox workspace: a stand-in"]
-    snp["sandbox-nonprod account"]
-    sp["sandbox-prod account"]
-  end
-  scl -- "builds and checks" --> snp
-  scl -- "builds and checks" --> sp
-```
+<p align="center"><img src="staging.png" alt="Staging: a staging cluster tries a new version against a stand-in workspace, then goes back down" width="820"></p>
 
 During a run, the staging tool builds the sandbox workspace's clusters exactly as production
 builds a real workspace's, so a new version is tried on the same path before it reaches
@@ -136,26 +90,7 @@ scripts/staging.sh <cloud> down
 The laptop tier runs the whole tool on one machine, with live models and real GitHub, and
 deploys products to the same Docker. See [the laptop guide](../../src/valxel_sdlc/laptop/bundle/README.md).
 
-```mermaid
-flowchart TB
-  subgraph laptop["Your laptop: valxel dev up"]
-    subgraph tool["The tool, in Docker Compose"]
-      api["api<br/>API and web app"]
-      worker["worker<br/>agents and builds"]
-      llm["llm-gateway<br/>holds the model key"]
-      audit["kafka, audit-sink"]
-      pg["postgres"]
-    end
-    subgraph products["Your products, on the same Docker"]
-      dev["development"]
-      stg["staging"]
-      prod["production"]
-    end
-  end
-  worker -- deploys --> products
-  worker --> gh["GitHub<br/>repos and pull requests"]
-  llm --> model["Model API"]
-```
+<p align="center"><img src="local.png" alt="Local: the tool in Docker Compose and the products on the same Docker" width="820"></p>
 
 - Only the LLM gateway holds the model key.
 - Only the worker and the session launcher can reach Docker.
@@ -171,10 +106,7 @@ Every change is either infrastructure and configuration (accounts, clusters, wha
 cluster) or software (the tool itself, a product's code), and it lands either on the tool or in a
 workspace.
 
-|  | The tool | A workspace |
-| --- | --- | --- |
-| **Infrastructure and configuration** | 1. Initial setup of the tool<br/>2. A tools cluster change | 3. Initial setup of a workspace<br/>4. Shared cluster software<br/>5. A feature's infrastructure |
-| **Software** | 6. A new version of the tool | 7. A product feature |
+<p align="center"><img src="kinds-of-change.png" alt="Seven kinds of change, sorted into infrastructure or software and the tool or a workspace" width="820"></p>
 
 ### Infrastructure and configuration
 
@@ -195,16 +127,7 @@ workspace.
 
 ### Deployment paths
 
-```mermaid
-flowchart LR
-  subgraph toolpath["The tools cluster"]
-    pf["platform-foundation<br/>merged, CI green"] --> ok1["The operator approves"] --> tofu["OpenTofu apply<br/>account, network, cluster"] --> tc["Tools cluster"]
-    pf --> flux["Flux pulls the layout<br/>and releases.yaml"] --> tc
-  end
-  subgraph productpath["A product's feature"]
-    repo["Product repo<br/>change set merged"] --> build["OpenChoreo builds<br/>the image and a release"] --> pdev["Non-production cluster<br/>the product's dev namespace"] --> pstg["The product's<br/>staging namespace"] --> ok2["A person approves"] --> pprod["Production cluster<br/>the product's namespace"]
-  end
-```
+<p align="center"><img src="deployment-paths.png" alt="Deployment paths: the tools cluster from platform-foundation, a product through OpenChoreo" width="820"></p>
 
 The tools cluster is deployed in two halves: the operator applies its infrastructure with
 OpenTofu, and Flux on the cluster pulls everything that runs on it. A product never goes through
