@@ -1256,6 +1256,39 @@ or the failure is outside what the feature changed (a managed service, the platf
 the build's escalation before merge, the release managers or security approvers after it. Every try
 is an `auto_fix` event with the failures, so the decision shows what the agents already tried.
 
+**Triage before the fix loop** (`ops/test_triage.py`). A failure in the change set's environment,
+dev or staging is triaged before anyone fixes it. The default is that it's the feature's code; the
+environment is blamed only on positive evidence:
+
+| Cause | Evidence | Goes to |
+|---|---|---|
+| Environment | Platform or dependency alerts in that environment while the stage ran, or every failure is an infrastructure error (connection refused, DNS, TLS, timeouts, 502/503/504, quotas, pods that won't start) | Release managers |
+| Plan | A criterion failed that no task covers | Release managers, who can send it back to the plan |
+| Design | Each repo's own unit and contract tests pass, but a criterion spanning repos fails where they meet; or only performance failed | Release managers, who can send it back to the architecture (G4 again) |
+| Code | The failure points at repos the feature changes | The coders, as before |
+| Unknown | Nothing the feature changed is named, and the environment looks healthy | Release managers |
+
+**OpenChoreo's root-cause analysis.** When the rules say environment, design or unknown, triage
+asks OpenChoreo's SRE agent about the environment the stage ran in (the failing component, the
+stage's window), where the product's remediation policy lets its telemetry go to the agent's
+provider, the same rule as incidents. The stage waits for the report (the policy's sev3 wait,
+10 minutes by default). A root cause in one component the feature changed makes it code, for that
+repo's coders only; in two, design; in nothing the feature changed, the environment, with high
+confidence. If the environment's alerts and the analysis disagree, people decide with both. A report
+that times out, fails or isn't allowed leaves the rules' answer, and the evidence says why. The
+report's text reaches agents only inside an untrusted block. A triage is kept per attempt, so a
+resumed stage never asks twice or changes its answer.
+
+The release managers see the cause, its confidence and its evidence. Beside carry on, retry and
+stop, they can send it back to the architecture (`redesign`), the plan (`replan`) or the coders
+anyway (`fix`). Each triage is kept on the feature (`triage`), with the decision taken.
+
+**Signals from non-production environments** (`env` dev, development, staging, stage, test, qa,
+preview, or a change set's `cs-…`) don't open incidents or page on-call; any other label, or none,
+counts as production, so a mislabelled production alert still pages. They go to that environment's health record, which triage reads.
+An error-tracker issue (Sentry, GlitchTip) that the new build raised in an environment, tagged with
+its release or commit, fails the stage like a failed test, even when every test passed.
+
 Agents bind only dev and staging (VX-3). Production is bound after G6, recorded under the
 approver's name, and OpenChoreo's own authorization is the backstop.
 

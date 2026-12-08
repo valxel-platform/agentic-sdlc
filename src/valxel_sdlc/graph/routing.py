@@ -12,7 +12,8 @@ from .phase import now, touched_lanes
 
 
 from ..gate_decisions import (  # noqa: F401  (the core's; re-exported for the pipeline's nodes)
-    ESCALATION_DECISIONS, GATE_DECISIONS, HANDBACK_DECISIONS, SECURITY_DECISIONS, InvalidDecision, normalize,
+    ESCALATION_DECISIONS, GATE_DECISIONS, HANDBACK_DECISIONS, SECURITY_DECISIONS, TRIAGE_ROUTES, InvalidDecision,
+    normalize,
 )
 
 

@@ -15,6 +15,11 @@ HANDBACK_DECISIONS = ("handback", "abort")
 ESCALATION_DECISIONS = ("resolved", "retry", "abort")
 
 
+# A triaged pre-production failure (ops/test_triage.py) can also go back to who should fix it: the
+# coders anyway, the architecture (G4 again), or the plan.
+TRIAGE_ROUTES = ("fix", "redesign", "replan")
+
+
 SECURITY_DECISIONS = ("retry", "accept_risk", "abort")
 
 

@@ -289,3 +289,18 @@ def test_triage_reads_the_incidents_own_requests(tmp_path, root, monkeypatch):
     assert "What the incident's own requests show" in tail
     assert "failed at: SELECT fields in farm-field-api (880.0 ms): connection refused" in tail
     assert "{'db.system': 'postgresql'}" in tail
+
+
+def test_a_staging_alert_opens_no_incident_and_pages_nobody(tmp_path, root):
+    from valxel_sdlc.ops import test_triage
+
+    eng, svc, _ = make(tmp_path, root)
+    staging = from_alertmanager({"alerts": [{
+        "status": "firing", "fingerprint": "fp-stg", "startsAt": "2026-11-06T21:00:00Z",
+        "labels": {"alertname": "HighErrorRate", "severity": "critical", "component": "cln-intake-api",
+                   "environment": "staging"}}]})
+    assert eng.ingest(staging) == []
+    assert urgent(svc) == []
+    # It went to staging's health record, which the non-production triage reads.
+    assert [s["status"] for s in test_triage.signals(eng.cluster, "CLN", "staging")] == ["firing"]
+    assert eng.ingest(alert(fp="fp-prod"))  # production still opens one

@@ -150,6 +150,7 @@ class FeatureState(TypedDict, total=False):
     delivery: Annotated[dict[str, dict], merge_dict]  # wait (ci, build, dev, ...) -> latest result
     quality: Annotated[dict[str, dict], merge_dict]  # stage (pr, build, dev, ...) -> suites evaluated
     waivers: Annotated[list[dict], operator.add]  # accepted security findings, each with an expiry
+    triage: Annotated[list[dict], operator.add]  # each pre-production failure's likely cause (ops/test_triage.py)
     diagrams: Annotated[list[dict], operator.add]  # published architecture diagrams, one per HLD version
     events: Annotated[list[dict], operator.add]
     tokens_used: Annotated[int, operator.add]
