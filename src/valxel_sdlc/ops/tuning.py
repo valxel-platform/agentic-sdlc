@@ -18,7 +18,7 @@ import re
 from collections import Counter, defaultdict
 from statistics import median
 
-from .observability import BURN_RATES
+from .observability import BURN_RATES, bucket_ms
 
 SLO_ALERTS = ("fast-burn", "medium-burn", "slow-burn", "at-capacity")
 FIRED_VERDICTS = ("useful", "noise")
@@ -170,8 +170,9 @@ def _double(duration: str) -> str:
     return f"{int(m.group(1)) * 2}{m.group(2)}" if m else duration
 
 
-def _round10(ms: float) -> int:
-    return max(10, math.ceil(ms / 10.0) * 10)
+def _budget(ms: float) -> int:
+    """A latency budget the components can measure: the next bucket boundary up."""
+    return bucket_ms(ms)
 
 
 def _cited(vs: list[dict]) -> list[str]:
@@ -223,8 +224,8 @@ def _missed_rule(repo: str, p: dict, m: dict, missed: list[dict], enough: bool) 
                        f"{len(missed)} incident(s) reached people with no alert from it, and it runs at {avail:g}%: "
                        "a tighter target would have alerted.", _cited(missed))
     p95, budget = m.get("p95_ms"), p.get("latency_ms") or 0
-    if p95 and budget and _round10(p95 * 1.5) < budget:
-        return _change(repo, "latency_ms", budget, _round10(p95 * 1.5),
+    if p95 and budget and _budget(p95 * 1.5) < budget:
+        return _change(repo, "latency_ms", budget, _budget(p95 * 1.5),
                        f"{len(missed)} incident(s) reached people with no alert from it. Its availability is "
                        f"already close to target, so tighten the latency budget to 1.5 times its usual 95th "
                        f"percentile ({p95:g} ms).", _cited(missed))
@@ -248,12 +249,12 @@ def _latency_rule(repo: str, p: dict, m: dict) -> dict | None:
     if not lats or not budget or not p95:
         return None
     slow = sum(1 for v in lats if v > budget) / len(lats)
-    if slow > SLOW_HOURS_SHARE:
-        return _change(repo, "latency_ms", budget, _round10(p95 * 1.2),
+    if slow > SLOW_HOURS_SHARE and _budget(p95 * 1.2) > budget:
+        return _change(repo, "latency_ms", budget, _budget(p95 * 1.2),
                        f"Over its {budget} ms budget in {slow:.0%} of hours (usual 95th percentile {p95:g} ms): "
                        "raise the budget, or make it faster and keep it.")
-    if p95 < 0.4 * budget and _round10(p95 * 2) < budget:
-        return _change(repo, "latency_ms", budget, _round10(p95 * 2),
+    if p95 < 0.4 * budget and _budget(p95 * 2) < budget:
+        return _change(repo, "latency_ms", budget, _budget(p95 * 2),
                        f"Its usual 95th percentile is {p95:g} ms against a {budget} ms budget: a slowdown would "
                        "go unnoticed. Tighten it to twice what it does.")
     return None
@@ -313,8 +314,8 @@ def _moved_defaults(tid: str, t: dict, rows: list[tuple[str, dict]], min_compone
     for direction, same in (("lower", [(pid, v) for pid, v in moved if v < default]),
                             ("higher", [(pid, v) for pid, v in moved if v > default])):
         products = sorted({pid for pid, _ in same})
-        if len(same) >= min_components and len(products) >= min_products:
-            to = _round10(median(v for _, v in same))
+        to = _budget(median(v for _, v in same)) if same else default
+        if len(same) >= min_components and len(products) >= min_products and to != default:
             out.append({"template": tid, "field": "latency_ms", "from": default, "to": to,
                         "version": int(t.get("version", 1)) + 1, "products": products,
                         "why": f"{len(same)} components in {len(products)} products set a {direction} latency "

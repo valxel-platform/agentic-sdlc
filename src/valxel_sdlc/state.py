@@ -137,6 +137,7 @@ class FeatureState(TypedDict, total=False):
     capacity_change: Annotated[list, last]  # the approved maximums G4's design raises (valxel_sdlc.capacity.change)
     observability_plan: Annotated[dict, last]  # each component's targets and template, approved at G4 (ADR 0013)
     observability_pr: Annotated[str, last]  # the pull request that records it in the governance repo
+    observability_dashboard_pr: Annotated[str, last]  # the one that puts its dashboard in the product's Grafana
     pull_requests: Annotated[dict[str, dict], merge_dict]
     # Each planned test case's test on its task's branch: {case id: {req, task, file, test, found}}.
     case_evidence: Annotated[dict[str, dict], merge_dict]

@@ -1582,7 +1582,7 @@ they stop soon after the problem does:
 | Fast burn | errors at 14.4 times the budget's rate over 1 h and 5 min | critical: the tool acts, and pages on-call if it can't |
 | Medium burn | 6 times over 6 h and 30 min | high: an incident |
 | Slow burn | 1 time over 3 days and 6 h | warning: a ticket |
-| At capacity | replicas at the approved maximum for 15 min | warning |
+| At capacity | pods reporting metrics at the approved maximum for 15 min | warning |
 
 At 99.9%, fast burn means more than 1.44% of requests failing. A scheduled job has no request
 ratio: the platform's job rules above watch it.
@@ -1590,15 +1590,20 @@ ratio: the platform's job rules above watch it.
 Approving G4 opens one pull request to the product's governance repo, labelled `observability`:
 `runtime/observability.yaml` (each component's template, version and targets),
 `runtime/observability/dashboard.json` (a Grafana dashboard, a row per component) and
-`runtime/observability/alerts.yaml` (Prometheus rules labelled `valxel_product` and `component`,
-for Alertmanager to send to `/api/signals/alertmanager`). The product owners and architects review
-it like capacity; the platform's sync loads the dashboard and rules once it merges. If the pull
+`runtime/observability/alerts.yaml` (Prometheus-style rules labelled `valxel_product` and
+`component`). The product owners and architects review it like capacity. The same approval opens a
+pull request to the platform repo with the dashboard in the product's file there: once it merges,
+the product's Grafana shows it in its Product folder, beside the platform's HTTP dashboard. The
+alert rules are recorded only: nothing runs them against the product's metrics yet. If the pull
 request can't be opened, the feature goes on and an event says why. A feature stopped after G4
 leaves its pull request open: close it.
 
-The queries follow OpenTelemetry's semantic conventions as Prometheus names them
-(`http_server_request_duration_seconds`, `messaging_process_duration_seconds`, with `job` the
-component). A platform whose metrics are named otherwise sets `queries` on its templates.
+The queries read what the templates publish: `http_server_requests_seconds` and, for event
+workers, `spring_kafka_listener_seconds`, by `component` (and on the dashboard the environment you
+pick). A latency budget is one of the bucket boundaries every template measures in: 5, 10, 25, 50,
+100, 250, 500, 1000, 2500, 5000 or 10000 ms. An agent's row adds its runs and review decisions, a
+worker's its outcomes and dead letters, and every row the product events its goals count. A
+platform whose metrics are named otherwise sets `queries` on its templates.
 
 **Tuning from production.** The targets are a starting point. When on-call closes an incident,
 the postmortem asks about the alerts: was each SLO alert that fired useful or noise, and should an

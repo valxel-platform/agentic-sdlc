@@ -113,3 +113,26 @@ def test_an_azure_plane_is_read_by_its_monitor_workspace_as_the_connections_graf
     with pytest.raises(pp.NotPossible, match="isn't built yet"):
         pp.product_file("SHOP", "general", AZURE, azure_plane=pp.azure_plane(svc, "SHOP", AZURE))
     assert pp.azure_plane(SimpleNamespace(), "FARM", AZURE) is None
+
+
+def test_the_g4_dashboard_goes_into_the_file_and_the_generator_takes_it():
+    from valxel_sdlc.ops import observability as obs
+
+    plan = obs.choose(obs.recommend(obs.load_catalog(""), {"components": {}},
+                                    [{"name": "acme-farm/farm-field-api", "role": "provider"}]), [])
+    board = obs.dashboard("FARM", plan, obs.load_catalog(""), native=True)
+    f = pp.product_file("FARM", "general", AWS, dashboards=[board])
+    assert f["dashboards"] == [board]
+    files = pp.render(gh_with(), INFRA, f)  # the platform's generator checks it reads only the product's planes
+    assert '  dashboards-FARM.json: |' in files["gitops/apps/grafana/products.yaml"]
+    written = json.loads(files["gitops/apps/grafana/products/FARM.json"])
+    assert written["dashboards"][0]["uid"] == "valxel-farm-components"
+
+
+def test_a_file_proposed_for_another_reason_keeps_the_dashboards_it_has():
+    kept = [{"uid": "valxel-farm-components", "title": "FARM: components", "panels": []}]
+    gh = gh_with({"gitops/apps/grafana/products/FARM.json": json.dumps({"product": "FARM", "dashboards": kept})})
+    assert pp.current_dashboards(gh, INFRA, "FARM") == kept
+    assert pp.current_dashboards(gh_with(), INFRA, "FARM") is None
+    gh.files[(INFRA, "main", "gitops/apps/grafana/products/FARM.json")] = "not json"
+    assert pp.current_dashboards(gh, INFRA, "FARM") is None

@@ -124,7 +124,9 @@ class ObservabilityChoice(BaseModel):
     repo: str = Field(min_length=1, max_length=200)
     template: str | None = Field(default=None, max_length=60, description="One of the templates offered for it")
     availability_pct: float | None = Field(default=None, ge=90, le=99.99)
-    latency_ms: int | None = Field(default=None, ge=10, le=600_000, description="The latency budget its SLO uses")
+    latency_ms: int | None = Field(default=None, ge=5, le=10_000,
+                                   description="The latency budget its SLO uses: a bucket boundary, "
+                                               "5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000 or 10000 ms")
 
 
 class AlertVerdict(BaseModel):

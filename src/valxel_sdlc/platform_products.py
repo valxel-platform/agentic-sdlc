@@ -41,11 +41,14 @@ class NotPossible(Exception):
 
 
 def product_file(product_id: str, data_class: str, cloud: dict | None, workspace: str = "",
-                 azure_plane: Callable[[str, str], dict] | None = None) -> dict:
+                 azure_plane: Callable[[str, str], dict] | None = None,
+                 dashboards: list[dict] | None = None) -> dict:
     """The file for a product, from product.yaml's runtime.cloud (where each plane's account is). On
     AWS the workspace names the role Grafana reads metrics as there (valxel-<workspace>-grafana-reader,
     deploy/customer-stack.yaml); the platform's own products have none. On Azure `azure_plane(account,
-    kind)` says where a plane's metrics are (azure_plane below); it raises NotPossible until they are."""
+    kind)` says where a plane's metrics are (azure_plane below); it raises NotPossible until they are.
+    `dashboards`: the product's own, rendered from its G4 plan (ops/observability.py), which the
+    platform's sync puts in its Product folder."""
     from .cloud import onboarding
     from .environments import names
 
@@ -62,6 +65,8 @@ def product_file(product_id: str, data_class: str, cloud: dict | None, workspace
            "planes": planes}
     if workspace and provider == "aws":
         out["workspace"] = workspace
+    if dashboards:
+        out["dashboards"] = dashboards
     return out
 
 
@@ -109,6 +114,16 @@ def azure_plane(services, product_id: str, cloud: dict | None) -> Callable[[str,
     return where
 
 
+def current_dashboards(gh, repo: str, product_id: str) -> list[dict] | None:
+    """The dashboards the product's file on the platform's main branch has, so a file proposed for
+    another reason (a new plane) keeps them."""
+    try:
+        text = gh.get_file(repo=repo, path=f"{PRODUCTS_DIR}/{product_id}.json", ref="")
+        return (json.loads(text) or {}).get("dashboards") if text else None
+    except (ValueError, AttributeError):
+        return None
+
+
 def render(gh, repo: str, mine: dict, *, timeout: int = 60) -> dict[str, str]:
     """The files to commit: the product's own and the generator's outputs as they change. Raises
     NotPossible when the repo has no generator, or it refuses the file (its message says why)."""
@@ -140,17 +155,21 @@ def render(gh, repo: str, mine: dict, *, timeout: int = 60) -> dict[str, str]:
     return out
 
 
-def propose(services, *, product_id: str, cloud: dict | None, infra_repo: str, thread_id: str = "") -> dict:
-    """Opens (or updates) the pull request with the product's file and the generator's outputs."""
+def propose(services, *, product_id: str, cloud: dict | None, infra_repo: str, thread_id: str = "",
+            dashboards: list[dict] | None = None) -> dict:
+    """Opens (or updates) the pull request with the product's file and the generator's outputs.
+    `dashboards` replaces the product's own (after G4); None keeps what its file has."""
     registry = getattr(getattr(services, "settings", None), "registry", None) or {}
     entry = registry.get(product_id)
     data_class = getattr(entry, "data_class", "") if entry is not None else ""
     if not infra_repo:
         return {"skipped": True, "why": "VALXEL_INFRA_REPO isn't set: add the product's file by hand (docs/grafana.md)"}
     try:
+        if dashboards is None:
+            dashboards = current_dashboards(services.github, infra_repo, product_id)
         files = render(services.github, infra_repo,
                        product_file(product_id, data_class, cloud, getattr(entry, "workspace", "") or "",
-                                    azure_plane=azure_plane(services, product_id, cloud)))
+                                    azure_plane=azure_plane(services, product_id, cloud), dashboards=dashboards))
     except NotPossible as exc:
         return {"skipped": True, "why": str(exc)}
     gh, branch = services.github, f"valxel/observability-{product_id.lower()}"
@@ -159,7 +178,9 @@ def propose(services, *, product_id: str, cloud: dict | None, infra_repo: str, t
                     message=f"{thread_id or product_id}: {path}")
     pr = gh.open_pr(repo=infra_repo, branch=branch, title=f"Telemetry for {product_id}", files=sorted(files),
                     labels=["valxel", "inception"],
-                    body=(f"{product_id}'s file for the platform: its Grafana organization and metrics reader, and its "
-                          f"reviewed data class ({data_class}) for its agent traces, with the platform generator's "
-                          "outputs (scripts/grafana-products.py), so CI passes as it is."))
+                    body=(f"{product_id}'s file for the platform: its Grafana organization and metrics reader, its "
+                          f"reviewed data class ({data_class}) for its agent traces"
+                          + (", and its dashboards as approved at G4" if dashboards else "")
+                          + ", with the platform generator's outputs (scripts/grafana-products.py), so CI passes "
+                          "as it is."))
     return {"url": pr["url"], "repo": infra_repo, "files": sorted(files), "data_class": data_class}

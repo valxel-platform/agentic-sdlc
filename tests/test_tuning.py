@@ -116,9 +116,9 @@ def test_a_missed_incident_tightens_the_target_when_it_runs_better():
 
 
 def test_a_missed_incident_tightens_latency_when_availability_is_already_close():
-    changes = tuning.propose(PLAN, measured(errors=0.08, p95=200), verdicts("missed", 1))
+    changes = tuning.propose(PLAN, measured(errors=0.08, p95=120), verdicts("missed", 1))
     c = next(x for x in changes if x["field"] == "latency_ms")
-    assert (c["from"], c["to"]) == (500, 300)
+    assert (c["from"], c["to"]) == (500, 250)  # 1.5 times 120 ms, up to the next bucket boundary
 
 
 def test_far_better_than_target_tightens_one_step():
@@ -129,9 +129,9 @@ def test_far_better_than_target_tightens_one_step():
 
 def test_latency_budgets_follow_what_it_really_does():
     slow = tuning.propose(PLAN, measured(errors=0.05, p95=700), [])
-    assert [(c["field"], c["to"]) for c in slow] == [("latency_ms", 840)]
+    assert [(c["field"], c["to"]) for c in slow] == [("latency_ms", 1000)]  # 840 ms, up to a boundary
     fast = tuning.propose(PLAN, measured(errors=0.05, p95=90), [])
-    assert [(c["field"], c["to"]) for c in fast] == [("latency_ms", 180)]
+    assert [(c["field"], c["to"]) for c in fast] == [("latency_ms", 250)]  # 180 ms, up to a boundary
 
 
 def test_nothing_moves_on_too_little_data():
@@ -158,14 +158,14 @@ def comp(latency, template="http-service"):
 
 
 def test_a_default_moved_the_same_way_across_products_becomes_a_new_version():
-    plans = {"CLN": {"components": {"a/one": comp(300), "a/two": comp(250)}},
-             "FARM": {"components": {"b/one": comp(300), "b/two": comp(500)}}}
+    plans = {"CLN": {"components": {"a/one": comp(250), "a/two": comp(100)}},
+             "FARM": {"components": {"b/one": comp(250), "b/two": comp(500)}}}
     [c] = tuning.catalog_changes(CAT, plans)
-    assert (c["template"], c["field"], c["from"], c["to"], c["version"]) == ("http-service", "latency_ms", 500, 300, 3)
+    assert (c["template"], c["field"], c["from"], c["to"], c["version"]) == ("http-service", "latency_ms", 500, 250, 3)
     assert c["products"] == ["CLN", "FARM"]
     # One product doing it alone isn't a pattern.
     assert tuning.catalog_changes(CAT, {"CLN": plans["CLN"] | {"components": {
-        **plans["CLN"]["components"], "a/three": comp(300)}}}) == []
+        **plans["CLN"]["components"], "a/three": comp(250)}}}) == []
 
 
 def test_a_draft_in_production_is_proposed_for_the_catalog():

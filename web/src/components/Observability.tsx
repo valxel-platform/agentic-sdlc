@@ -48,6 +48,10 @@ function alertLines(r: ObservabilityRec, availability: number): string[] {
 }
 
 /** G4: the proposal per component, editable by whoever can approve. */
+// The bucket boundaries every component measures its latency in: a budget is one of them
+// (ops/observability.py BUCKETS_MS).
+const LATENCY_BUCKETS_MS = [5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000];
+
 export function ObservabilityPlan({
   recs,
   edits,
@@ -63,8 +67,9 @@ export function ObservabilityPlan({
     <section className="observability" aria-labelledby="obs-h">
       <h3 id="obs-h">Monitoring: targets, alerts and dashboards</h3>
       <p className="small muted">
-        Approving records these in the product&rsquo;s governance repo, with each component&rsquo;s dashboard
-        and alert rules. Alerts fire on how fast the month&rsquo;s error budget is being spent.
+        Approving records these in the product&rsquo;s governance repo and puts the dashboard in the
+        product&rsquo;s Grafana. The alert rules, on how fast the month&rsquo;s error budget is being spent,
+        are recorded with them; they don&rsquo;t run yet.
       </p>
       {recs.map((r) => {
         const e = edits[r.repo] ?? {};
@@ -113,20 +118,23 @@ export function ObservabilityPlan({
               {t?.sli ? (
                 <label className="field">
                   Latency budget (ms)
-                  <input
-                    type="number"
-                    inputMode="numeric"
-                    min={10}
-                    max={600000}
-                    step={10}
+                  <select
                     value={latency}
                     disabled={!editable}
                     onChange={(ev) => onEdit(r.repo, { latency_ms: Number(ev.target.value) })}
-                  />
+                  >
+                    {[...new Set([...LATENCY_BUCKETS_MS, latency])]
+                      .sort((a, b) => a - b)
+                      .map((ms) => (
+                        <option key={ms} value={ms} disabled={!LATENCY_BUCKETS_MS.includes(ms)}>
+                          {ms.toLocaleString()}
+                        </option>
+                      ))}
+                  </select>
                 </label>
               ) : (
                 <p className="small faint">
-                  No request target: its runs are watched by the platform&rsquo;s job rules.
+                  No request target for this kind of component: its dashboard shows what it publishes.
                 </p>
               )}
             </div>
