@@ -113,6 +113,8 @@ jobs:
           anthropic_federation_rule_id: ${{ steps.auth.outputs.mode == 'federation' && vars.ANTHROPIC_FEDERATION_RULE_ID || '' }}
           anthropic_organization_id: ${{ steps.auth.outputs.mode == 'federation' && vars.ANTHROPIC_ORGANIZATION_ID || '' }}
           anthropic_service_account_id: ${{ steps.auth.outputs.mode == 'federation' && vars.ANTHROPIC_SERVICE_ACCOUNT_ID || '' }}
+          # Optional: only needed when the federation rule doesn't target a single workspace.
+          anthropic_workspace_id: ${{ steps.auth.outputs.mode == 'federation' && vars.ANTHROPIC_WORKSPACE_ID || '' }}
           anthropic_api_key: ${{ steps.auth.outputs.mode == 'key' && secrets.ANTHROPIC_API_KEY || '' }}
           github_token: ${{ github.token }}
           allow_fork_prs: "false"
@@ -159,6 +161,29 @@ jobs:
             --max-turns 60
             --allowedTools "Read,Glob,Grep,Bash(gh pr diff:*),Bash(gh pr view:*),mcp__github_inline_comment__create_inline_comment"
             --json-schema '{"type":"object","required":["verdict","summary","findings"],"properties":{"verdict":{"type":"string","enum":["approve","request_changes"]},"summary":{"type":"string"},"findings":{"type":"array","items":{"type":"object","required":["severity","file","issue"],"properties":{"severity":{"type":"string","enum":["blocking","major","minor","nit"]},"file":{"type":"string"},"line":{"type":"integer"},"issue":{"type":"string"}}}}}}'
+      - name: Why the review didn't run
+        # The action hides Claude's output (it can hold the code under review). When the run ends in
+        # an error, show only the error's own message, so a refused model call (access, role, credit,
+        # model) says why instead of "no structured output".
+        if: failure() && steps.review.outcome == 'failure'
+        env:
+          FILE: ${{ runner.temp }}/claude-execution-output.json
+        run: |
+          python3 - <<'PY'
+          import json, os, re
+          try:
+              entries = json.load(open(os.environ["FILE"]))
+          except (OSError, ValueError):
+              entries = []
+          errors = [e for e in (entries if isinstance(entries, list) else [])
+                    if isinstance(e, dict) and e.get("type") == "result" and e.get("is_error")]
+          msg = str(errors[-1].get("result") or "") if errors else ""
+          # One line, no workflow commands, bounded: it lands in a public log.
+          msg = re.sub(r"\s+", " ", msg).replace("::", ": :")[:500] or "no error message recorded"
+          print(f"::error::The model call failed: {msg}")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as s:
+              s.write(f"**The model call failed:** {msg}\n\n")
+          PY
       - name: Verdict
         if: always() && steps.auth.outcome == 'success'
         env:
