@@ -67,9 +67,9 @@ export function ObservabilityPlan({
     <section className="observability" aria-labelledby="obs-h">
       <h3 id="obs-h">Monitoring: targets, alerts and dashboards</h3>
       <p className="small muted">
-        Approving records these in the product&rsquo;s governance repo and puts the dashboard in the
-        product&rsquo;s Grafana. The alert rules, on how fast the month&rsquo;s error budget is being spent,
-        are recorded with them; they don&rsquo;t run yet.
+        Approving records these in the product&rsquo;s governance repo and puts the dashboard and alert rules
+        in the product&rsquo;s Grafana. The alerts fire on how fast the month&rsquo;s error budget is being
+        spent, and open incidents here.
       </p>
       {recs.map((r) => {
         const e = edits[r.repo] ?? {};

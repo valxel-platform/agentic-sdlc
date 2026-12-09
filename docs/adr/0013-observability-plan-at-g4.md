@@ -53,9 +53,10 @@ thresholds:
 | At capacity | pods reporting metrics at the approved maximum for 15 min | warning |
 
 They are Prometheus-style rules labelled with the product and component, meant for the existing
-incident flow (`/api/signals/alertmanager`). *Amended 2026-12-07:* nothing evaluates them yet: the
-products' metrics live in each cloud's own store, which no rule engine of the platform reads.
-Running them is its own decision (T-187). The platform's OpenChoreo log and memory rules stay as
+incident flow (`/api/signals/alertmanager`). *Amended 2026-12-09:* Grafana runs them, as Grafana-managed rules in
+the product's organization on its production plane's data source (the one place that already reads
+each product's metrics store), and its webhook posts to `/api/signals/alertmanager` with the
+product's own signals token. They travel in the product's file for the platform with the dashboard. The platform's OpenChoreo log and memory rules stay as
 they are.
 
 **Dashboards**: one per product, with a row per component from its dashboard template (requests or

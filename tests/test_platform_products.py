@@ -129,10 +129,27 @@ def test_the_g4_dashboard_goes_into_the_file_and_the_generator_takes_it():
     assert written["dashboards"][0]["uid"] == "valxel-farm-components"
 
 
-def test_a_file_proposed_for_another_reason_keeps_the_dashboards_it_has():
-    kept = [{"uid": "valxel-farm-components", "title": "FARM: components", "panels": []}]
-    gh = gh_with({"gitops/apps/grafana/products/FARM.json": json.dumps({"product": "FARM", "dashboards": kept})})
-    assert pp.current_dashboards(gh, INFRA, "FARM") == kept
-    assert pp.current_dashboards(gh_with(), INFRA, "FARM") is None
+def test_a_file_proposed_for_another_reason_keeps_what_g4_put_there():
+    kept = {"dashboards": [{"uid": "valxel-farm-components", "title": "FARM: components", "panels": []}],
+            "alerts": [{"alert": "api-fast-burn", "expr": "x", "for": "2m",
+                        "labels": {"valxel_product": "FARM", "component": "api"}}]}
+    gh = gh_with({"gitops/apps/grafana/products/FARM.json": json.dumps({"product": "FARM", **kept})})
+    assert pp.current_g4(gh, INFRA, "FARM") == kept
+    assert pp.current_g4(gh_with(), INFRA, "FARM") == {}
     gh.files[(INFRA, "main", "gitops/apps/grafana/products/FARM.json")] = "not json"
-    assert pp.current_dashboards(gh, INFRA, "FARM") is None
+    assert pp.current_g4(gh, INFRA, "FARM") == {}
+
+
+def test_g4s_alert_rules_go_into_the_file_and_the_generator_takes_them():
+    from valxel_sdlc.ops import observability as obs
+
+    cat = obs.load_catalog("")
+    plan = obs.choose(obs.recommend(cat, {"components": {}},
+                                    [{"name": "acme-farm/farm-field-api", "role": "provider"}]), [])
+    rules = obs.alert_rules("FARM", plan, cat, {"components": {"acme-farm/farm-field-api": {"max": 6}}})
+    f = pp.product_file("FARM", "general", AWS, alerts=rules["groups"][0]["rules"])
+    files = pp.render(gh_with(), INFRA, f)  # the platform's generator checks names, labels and durations
+    assert "  alerts-FARM.json: |" in files["gitops/apps/grafana/products.yaml"]
+    written = json.loads(files["gitops/apps/grafana/products/FARM.json"])["alerts"]
+    assert {r["alert"] for r in written} >= {"farm-field-api-fast-burn", "farm-field-api-slow-burn"}
+    assert all(r["labels"]["valxel_product"] == "FARM" for r in written)
