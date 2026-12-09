@@ -16,7 +16,8 @@ and, read when scraped (GET /metrics, with VALXEL_METRICS_TOKEN as a bearer toke
 
 Every replica publishes its counters to the cluster's shared notes each minute, so the watcher's
 `check_tool_metrics` job sees the whole deployment, compares this five minutes with the last
-check, and alerts (the watcher's webhook, once an hour per alert while it lasts) when:
+check, and alerts the tool's operator (notify.operator: webhook, PagerDuty, email; once an hour
+per alert while it lasts, and once more when it's over) when:
 
     the run queue's oldest job has waited longer than VALXEL_ALERT_QUEUE_WAIT_S (900)
     more than VALXEL_ALERT_5XX_RATIO (0.05) of at least 20 API requests failed with a 5xx
@@ -215,15 +216,22 @@ class Checker:
         backlog = audit.backlog() if audit is not None else 0
         found = findings(now, self.before if self.before is not None else now, depth, backlog)
         self.before = now
+        from .watcher_jobs import say
+
         alert = self.alert or (lambda text: None)
         said = []
+        kinds = {f.split(":", 1)[0] for f in found}
         for f in found:
             kind = f.split(":", 1)[0]
             last = self.said.get(kind)
             if last is None or self.clock() - last >= self.REALERT_S:
                 self.said[kind] = self.clock()
-                alert(f"Valxel health: {f}")
+                say(alert, f"Valxel health: {f}", key=f"health:{kind}", severity="critical")
                 said.append(f)
+        # Back within its threshold: the operator hears it's over (a page resolves).
+        for kind in sorted(set(self.said) - kinds):
+            del self.said[kind]
+            say(alert, f"Valxel health: {kind} is back within its threshold.", key=f"health:{kind}", resolved=True)
         return said
 
 

@@ -18,16 +18,22 @@ messages for the page that shows what was sent.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
+import re
 import smtplib
 import threading
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timezone
 from email.message import EmailMessage
 from pathlib import Path
+from typing import Any
 from urllib.request import Request, urlopen
+
+from .secret_ring import get as secret_get
 
 log = logging.getLogger(__name__)
 OUTBOX = 200
@@ -157,7 +163,7 @@ class Notifier:
                 self._send_email(p.email, subject, text)
             except Exception as exc:  # a failed email never stops the work
                 msg.setdefault("errors", []).append(f"{p.login}: {type(exc).__name__}")
-        if os.environ.get("VALXEL_NOTIFY_WEBHOOK") or self._post is not _webhook:
+        if secret_get("VALXEL_NOTIFY_WEBHOOK") or self._post is not _webhook:
             try:
                 self._post(f"{subject} ({', '.join('@' + p.login for p in people)})\n{text}")
                 msg["posted"] = True
@@ -227,11 +233,65 @@ def _smtp(to: str, subject: str, text: str) -> None:
 
 
 def _webhook(text: str) -> None:
-    url = os.environ.get("VALXEL_NOTIFY_WEBHOOK", "")
-    if not url:
-        return
-    req = Request(url, data=json.dumps({"text": text}).encode(), headers={"Content-Type": "application/json"})
-    urlopen(req, timeout=10).read()  # noqa: S310 - the operator's own webhook
+    from .secret_ring import get
+
+    url = get("VALXEL_NOTIFY_WEBHOOK")
+    if url:
+        _post_json(url, {"text": text})
+
+
+PAGERDUTY_EVENTS = "https://events.pagerduty.com/v2/enqueue"
+
+
+def operator(text: str, *, key: str = "", resolved: bool = False, severity: str = "error",
+             send: Callable[[str, dict], None] | None = None) -> list[str]:
+    """Tell the tool's own operator about the tool (not a product): its health checks, its watcher
+    jobs, safe mode. Every channel that is set, each on its own so one down doesn't stop the rest:
+
+        VALXEL_NOTIFY_WEBHOOK            a Slack or Teams incoming webhook ({"text": ...})
+        VALXEL_OPERATOR_PAGERDUTY_KEY    an Events API v2 integration key: one alert per `key`,
+                                         resolved when the tool says it's over
+        VALXEL_OPERATOR_EMAIL            addresses, comma-separated, through the SMTP settings
+
+    `key` names the problem (stable while it lasts); without one it's the text without its numbers.
+    Returns the channels it reached."""
+    from .secret_ring import get
+
+    key = key or hashlib.sha256(re.sub(r"\d+", "#", text).encode()).hexdigest()[:16]
+    shown = f"Resolved: {text}" if resolved else text
+    reached = []
+    try:
+        if get("VALXEL_NOTIFY_WEBHOOK"):
+            _webhook(shown)
+            reached.append("webhook")
+    except Exception:  # the next channel still goes
+        log.exception("operator webhook not delivered")
+    try:
+        if routing := get("VALXEL_OPERATOR_PAGERDUTY_KEY"):
+            event: dict[str, Any] = {"routing_key": routing, "dedup_key": f"valxel-tool:{key}",
+                     "event_action": "resolve" if resolved else "trigger"}
+            if not resolved:
+                event["payload"] = {"summary": text[:1000], "source": "valxel-sdlc", "severity": severity,
+                                    "component": "valxel-sdlc"}
+            (send or _post_json)(PAGERDUTY_EVENTS, event)
+            reached.append("pagerduty")
+    except Exception:  # likewise
+        log.exception("operator page not delivered")
+    try:
+        to = [a.strip() for a in os.environ.get("VALXEL_OPERATOR_EMAIL", "").split(",") if a.strip()]
+        if to and os.environ.get("VALXEL_SMTP_HOST"):
+            for address in to:
+                _smtp(address, ("Resolved: " if resolved else "") + "Valxel SDLC needs attention", shown)
+            reached.append("email")
+    except Exception:  # likewise
+        log.exception("operator email not delivered")
+    return reached
+
+
+def _post_json(url: str, body: dict) -> None:
+    """POST JSON to the operator's webhook or PagerDuty (addresses from settings, not from users)."""
+    req = Request(url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
+    urlopen(req, timeout=10).read()  # noqa: S310
 
 
 def _smtp_password() -> str:

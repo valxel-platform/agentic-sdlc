@@ -82,7 +82,7 @@ class Jobs:
             return False
         if h.get("stale_alerted_at"):
             log.warning("watcher job %s recovered", job.name)
-            self._say(f"Valxel watcher job {job.name} works again.")
+            self._say(f"Valxel watcher job {job.name} works again.", key=f"watcher-job:{job.name}", resolved=True)
         h.update(last_success=now, failures=0)
         self.done_day[job.name] = time.strftime("%Y-%m-%d", time.gmtime(now))
         h.pop("stale_alerted_at", None)
@@ -117,19 +117,31 @@ class Jobs:
                       s["job"], s["hours_without_success"], s["failures"], s["last_error"] or "none")
             self._say(f"Valxel watcher job {s['job']} has not succeeded for {s['hours_without_success']} hours "
                       f"({s['failures']} failures in a row, last error {s['last_error'] or 'none'}). "
-                      "See the tool's log for 'watcher job " + s["job"] + " failed'.")
+                      "See the tool's log for 'watcher job " + s["job"] + " failed'.", key=f"watcher-job:{s['job']}")
             h["stale_alerted_at"] = now
             self._put(s["job"], h)
         return found
 
-    def _say(self, text: str) -> None:
+    def _say(self, text: str, *, key: str = "", resolved: bool = False) -> None:
         try:
-            self.alert(text)
+            say(self.alert, text, key=key, resolved=resolved)
         except Exception:  # the alert's own channel down: the log line stands
             log.exception("watcher alert not delivered")
 
 
-def _webhook_alert(text: str) -> None:
-    from .notify import _webhook
+def _webhook_alert(text: str, *, key: str = "", resolved: bool = False, severity: str = "error") -> None:
+    """The tool's operator hears about the tool: webhook, PagerDuty and email, those that are set
+    (notify.operator). The name stays for the callers that pass it."""
+    from .notify import operator
 
-    _webhook(text)
+    operator(text, key=key, resolved=resolved, severity=severity)
+
+
+def say(alert: Callable[..., None], text: str, *, key: str = "", resolved: bool = False,
+        severity: str = "error") -> None:
+    """Tell the operator through `alert`: the operator's channels, with the problem's key so a page
+    resolves when it's over; any other alert (a test's, a caller's own) gets the text."""
+    if alert is _webhook_alert:
+        _webhook_alert(text, key=key, resolved=resolved, severity=severity)
+    else:
+        alert(text)
