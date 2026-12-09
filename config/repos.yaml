@@ -131,6 +131,21 @@ platform_repos:
   valxel-platform/template-bff: { kind: template, role: bff }
   valxel-platform/template-mobile: { kind: template, role: mobile }
   valxel-platform/platform-security: { kind: tool, product: platform, required_checks: [test] }
+  # The tool's infrastructure and deployment: main drives production applies (platform-foundation)
+  # and the Crossplane compositions planes use (platform-resources). Only checks that run on every
+  # pull request are required; path-filtered ones (db-logins, local-aws) and `plan` (on only when
+  # AWS_FOUNDATION_CI is) would block pull requests that don't trigger them.
+  valxel-platform/platform-foundation: { kind: tool, product: platform, required_checks: [production-lock, tofu, checkov, gitops, signatures] }
+  valxel-platform/platform-resources: { kind: tool, product: platform, required_checks: [render] }
+  # This deployment's config (registry, settings); private. Changed by pull request only.
+  valxel-platform/sdlc-config: { kind: tool, product: platform, visibility: private, required_checks: [] }
+  # The template for each product's security repo (identity and mesh rules); its check calls
+  # platform-security's checker, so GitHub names it "check / security spec".
+  valxel-platform/template-security: { kind: template, required_checks: ["check / security spec"] }
+  # Valxel's own products. By D16 they belong to Valxel's workspace, as lanes in its governance
+  # repo; they're listed here until that workspace exists, so they aren't left unprotected.
+  valxel-platform/valxel-web-app: { kind: tool, product: valxel, required_checks: [unit, contract] }
+  valxel-platform/valxel-site: { kind: tool, product: valxel, required_checks: [unit] }
 
 # Per role: the template to start from (it carries CI whose job names match required_checks and
 # the quality suites), and how the repo becomes an OpenChoreo component. The templates live in

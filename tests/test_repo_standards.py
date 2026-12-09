@@ -65,7 +65,8 @@ def test_managed_repos_come_from_governance_the_registry_and_the_platform_list(s
     assert ts["valxel-platform/template-service"].kind == "template" and ts["valxel-platform/template-service"].plan["is_template"]
     assert ts["valxel-platform/agentic-sdlc"].plan["ruleset"]["required_checks"] == ["test", "web"]
     assert ts["valxel-platform/agentic-sdlc"].plan["visibility"] == "public"
-    assert all(t.plan["visibility"] == "public" for t in ts.values())  # every repo is public
+    # Every repo is public, but the deployment's own config (sdlc-config).
+    assert {r for r, t in ts.items() if t.plan["visibility"] != "public"} == {"valxel-platform/sdlc-config"}
     assert ts["valxel-platform/template-agent"].plan["ruleset"]["required_checks"] == ["unit", "evals", "CodeQL"]
     gov = ts["acme-clinic/cln-governance"].plan
     assert gov["ruleset"]["required_checks"] == [] and gov["tag_ruleset"] == {}
@@ -696,6 +697,21 @@ def test_the_platforms_repos_follow_the_platforms_contracts(svc):
     assert rs.remote_source("github:" + sink + "/" + owner_path) == (sink, owner_path)
 
 
+def test_the_platforms_infrastructure_config_and_company_repos_are_on_the_standards():
+    """Gap 1 of the governance assessment: these had no branch rules at all."""
+    from valxel_sdlc.repo_policy import _platform_plan, load_standards
+
+    std = load_standards(Path(__file__).parent.parent / "config" / "repos.yaml")
+    platform = std.platform_repos
+    for repo in ("platform-foundation", "platform-resources", "sdlc-config", "template-security",
+                 "template-transform", "valxel-web-app", "valxel-site"):
+        assert f"valxel-platform/{repo}" in platform, repo
+    pf = "valxel-platform/platform-foundation"
+    p = _platform_plan(std, pf, platform[pf])
+    assert p["ruleset"]["required_checks"] == ["production-lock", "tofu", "checkov", "gitops", "signatures"]
+    assert p["ruleset"]["gates_check"] is None  # the pipeline doesn't deliver to the platform's repos
+    cfg = "valxel-platform/sdlc-config"
+    assert _platform_plan(std, cfg, platform[cfg])["visibility"] == "private"
 def test_signed_commits_rule_is_required_and_its_removal_is_drift():
     from valxel_sdlc.integrations.github import ruleset_body
     from valxel_sdlc.repo_standards import _rules_differ
