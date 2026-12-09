@@ -57,6 +57,10 @@ def ruleset_body(spec: dict, *, target: str = "branch") -> dict:
             rules.append({"type": "non_fast_forward"})
         if spec.get("linear_history"):
             rules.append({"type": "required_linear_history"})
+        if spec.get("signed_commits"):
+            # Every commit on the branch is signed. Squash merges are signed by GitHub, so pull
+            # requests pass; what it stops is an unsigned commit pushed straight to the branch.
+            rules.append({"type": "required_signatures"})
         rules.append({"type": "pull_request", "parameters": {
             "required_approving_review_count": int(spec.get("required_approvals", 0)),
             "dismiss_stale_reviews_on_push": bool(spec.get("dismiss_stale_reviews", True)),

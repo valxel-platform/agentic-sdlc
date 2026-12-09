@@ -46,12 +46,22 @@ jobs:
       pull-requests: write
       id-token: write  # workload identity federation
     steps:
+      - name: Is the pull request from a fork
+        # A fork's pull request never reaches a step that can use the model credentials: only the
+        # verdict runs, and it fails the check and asks a maintainer to review.
+        id: fork
+        env:
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        run: |
+          if [ "$HEAD_REPO" != "$GITHUB_REPOSITORY" ]; then echo "fork=true" >> "$GITHUB_OUTPUT"; else echo "fork=false" >> "$GITHUB_OUTPUT"; fi
       - name: Check out the base branch (the review's own files)
+        if: steps.fork.outputs.fork == 'false'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: How risky the change is
         id: risk
+        if: steps.fork.outputs.fork == 'false'
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
@@ -59,7 +69,7 @@ jobs:
         run: |
           gh pr diff "$PR" --repo "$GITHUB_REPOSITORY" --name-only > changed.txt
           python3 - <<'PY'
-          import fnmatch, os
+          import fnmatch, os, re
           default = """.github/workflows/*
           .github/CODEOWNERS
           *Dockerfile*
@@ -86,7 +96,9 @@ jobs:
           *migration*
           *.sql"""
           patterns = [p.strip() for p in (default + "\n" + os.environ.get("EXTRA", "")).splitlines() if p.strip()]
-          changed = [f.strip() for f in open("changed.txt") if f.strip()]
+          # Untrusted names: drop control characters so none can add a line to GITHUB_OUTPUT.
+          changed = [re.sub(r"[\x00-\x1f\x7f]", "", f).strip() for f in open("changed.txt")]
+          changed = [f for f in changed if f]
           hits = sorted({f for f in changed for p in patterns if fnmatch.fnmatch(f.lower(), p.lower())})
           with open(os.environ["GITHUB_OUTPUT"], "a") as out:
               out.write(f"level={'high' if hits else 'normal'}\n")
@@ -95,6 +107,7 @@ jobs:
           PY
       - name: Model access
         id: auth
+        if: steps.fork.outputs.fork == 'false'
         env:
           RULE: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
           ORG: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
@@ -108,11 +121,14 @@ jobs:
           fi
       - name: Review
         id: review
+        if: steps.fork.outputs.fork == 'false'
         uses: anthropics/claude-code-action@4411a9e9b0283becf4b924f7bce360fd7756c78c # v1.0.290
         with:
           anthropic_federation_rule_id: ${{ steps.auth.outputs.mode == 'federation' && vars.ANTHROPIC_FEDERATION_RULE_ID || '' }}
           anthropic_organization_id: ${{ steps.auth.outputs.mode == 'federation' && vars.ANTHROPIC_ORGANIZATION_ID || '' }}
           anthropic_service_account_id: ${{ steps.auth.outputs.mode == 'federation' && vars.ANTHROPIC_SERVICE_ACCOUNT_ID || '' }}
+          # Optional: only needed when the federation rule doesn't target a single workspace.
+          anthropic_workspace_id: ${{ steps.auth.outputs.mode == 'federation' && vars.ANTHROPIC_WORKSPACE_ID || '' }}
           anthropic_api_key: ${{ steps.auth.outputs.mode == 'key' && secrets.ANTHROPIC_API_KEY || '' }}
           github_token: ${{ github.token }}
           allow_fork_prs: "false"
@@ -159,8 +175,31 @@ jobs:
             --max-turns 60
             --allowedTools "Read,Glob,Grep,Bash(gh pr diff:*),Bash(gh pr view:*),mcp__github_inline_comment__create_inline_comment"
             --json-schema '{"type":"object","required":["verdict","summary","findings"],"properties":{"verdict":{"type":"string","enum":["approve","request_changes"]},"summary":{"type":"string"},"findings":{"type":"array","items":{"type":"object","required":["severity","file","issue"],"properties":{"severity":{"type":"string","enum":["blocking","major","minor","nit"]},"file":{"type":"string"},"line":{"type":"integer"},"issue":{"type":"string"}}}}}}'
+      - name: Why the review didn't run
+        # The action hides Claude's output (it can hold the code under review). When the run ends in
+        # an error, show only the error's own message, so a refused model call (access, role, credit,
+        # model) says why instead of "no structured output".
+        if: failure() && steps.review.outcome == 'failure'
+        env:
+          FILE: ${{ runner.temp }}/claude-execution-output.json
+        run: |
+          python3 - <<'PY'
+          import json, os, re
+          try:
+              entries = json.load(open(os.environ["FILE"]))
+          except (OSError, ValueError):
+              entries = []
+          errors = [e for e in (entries if isinstance(entries, list) else [])
+                    if isinstance(e, dict) and e.get("type") == "result" and e.get("is_error")]
+          msg = str(errors[-1].get("result") or "") if errors else ""
+          # One line, no workflow commands, bounded: it lands in a public log.
+          msg = re.sub(r"\s+", " ", msg).replace("::", ": :")[:500] or "no error message recorded"
+          print(f"::error::The model call failed: {msg}")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as s:
+              s.write(f"**The model call failed:** {msg}\n\n")
+          PY
       - name: Verdict
-        if: always() && steps.auth.outcome == 'success'
+        if: always() && (steps.auth.outcome == 'success' || steps.fork.outputs.fork == 'true')
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
