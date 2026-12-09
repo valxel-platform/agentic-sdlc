@@ -145,7 +145,8 @@ CAPS = [
         "repos",
         "Repos and records",
         "New repos on the golden path, standards drift, and the product's own record of every approved document.",
-        ["graph.provision", "provisioning", "provision_queue", "repo_standards", "drafts", "records", "traceability"],
+        ["graph.provision", "provisioning", "provision_queue", "repo_standards", "standards_upkeep", "drafts",
+         "records", "traceability"],
     ),
     (
         "roadmap",

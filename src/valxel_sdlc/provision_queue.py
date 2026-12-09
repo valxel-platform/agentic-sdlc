@@ -14,7 +14,10 @@ governance repo put a request on this queue, and the pipeline waits ("provisioni
 worker has run it. The worker trusts governance, not the queue (`check`): a repo request must be
 the plan G4 approved for that feature, recomputed from governance; a governance repo request must
 be the repo the registry names for that product. So a compromised API can at most ask for what
-was already approved.
+was already approved. The same holds for keeping repos on the standards (standards_upkeep): a
+`reconcile` request names only a managed repo, and the worker applies what config/repos.yaml says;
+a `merge_managed` request names a pull request and commit, and the worker checks again that it's
+exactly the platform's managed files before it merges that commit.
 """
 
 from __future__ import annotations
@@ -212,6 +215,11 @@ def check(engine, req: dict) -> str:
     """Why the worker refuses a request, or "" when governance backs it."""
     services = engine.services
     p = req["payload"]
+    if req["kind"] in ("reconcile", "merge_managed"):
+        # Keeping repos on the standards: a managed repo, and the rest comes from the standards (run_one).
+        from .standards_upkeep import target_for
+
+        return "" if target_for(services, p.get("repo", "")) is not None else f"{p.get('repo')!r} isn't a managed repo"
     if req["kind"] in ("governance_repo", "security_repo"):  # a new product: its product gate approved it
         from .inception.formats import ids
 
@@ -261,6 +269,12 @@ def run_one(engine, queue: ProvisionQueue, provisioner, github) -> dict | None:
             queue.finish(req["id"], status="refused", result={"why": why})
             return {**req, "status": "refused", "why": why}
         p = req["payload"]
+        if req["kind"] in ("reconcile", "merge_managed"):  # keeping repos on the standards (standards_upkeep)
+            from .standards_upkeep import run
+
+            status, result = run(engine, github, req)
+            queue.finish(req["id"], status=status, result=result)
+            return {**req, "status": status, "result": result, **({"why": result["why"]} if "why" in result else {})}
         if req["kind"] == "governance_repo":
             result = {"result": github.create_repo(repo=p["repo"], template=None, private=p["private"],
                                                    description=p["description"])}

@@ -440,8 +440,9 @@ class Upkeep:
         """Each lane repo's default branch still requires valxel/gates, pinned to the platform's
         GitHub App: without that rule anyone with write access can merge around the pipeline's gates.
         The delivery App can read rules but not change them (security S4), so a repo that drifted is
-        raised to the product's people as a security signal, and resolved once the rule is back;
-        `valxel repos apply` (the provisioning App) puts it back. Returns the repos that drifted."""
+        raised to the product's people as a security signal, the provisioning side is asked to put
+        the ruleset back (standards_upkeep), and the signal resolves once the rule is back. Returns
+        the repos that drifted."""
         import os
 
         from ..repo_policy import targets
@@ -471,8 +472,12 @@ class Upkeep:
                 drifted.append(t.repo)
                 signals.append(self._rule_signal(rec, "firing", f"{t.repo}: {problem}",
                     f"{problem}, so people with write access can merge into {t.repo} without the pipeline's "
-                    f"gates. Run `valxel repos apply --repo {t.repo}` (the provisioning App) to put the "
-                    "default-branch ruleset back, and check the repo's audit log for who changed it."))
+                    "gates. The tool has asked for the default-branch ruleset to be put back; check the "
+                    "repo's audit log for who changed it."))
+                try:  # the engine hands it to delivery (standards_upkeep): ops doesn't reach into delivery
+                    self.engine.ask_standards(t.repo, trigger="gates rule", key=f"gates:{_today().isoformat()}")
+                except Exception as exc:  # noqa: BLE001 - the signal still goes out
+                    log.warning("gates rule: couldn't ask for %s to be fixed: %s", t.repo, exc)
             elif t.repo in before:
                 signals.append(self._rule_signal(rec, "resolved", f"{t.repo}: {context} is required again",
                                                  "The default-branch ruleset requires the gates check again."))

@@ -1099,8 +1099,8 @@ with each feature. A template missing one makes every repo of its role ship with
 Each template says where it implements its capabilities in `.valxel/capabilities.yaml`
 (`<capability>: <path>`). `valxel repos check` reads that file from every template in
 `platform_repos`, and checks that each path exists and contains the capability's marker. A
-template that falls behind fails the daily repo-standards run, and so does a new template that
-never caught up.
+template that falls behind fails `valxel repos check` (and the tool's daily sweep raises it), and
+so does a new template that never caught up.
 
 The tool's own rules read the same list:
 - Roles with `flags` are told to put changes behind the feature's flag.
@@ -1150,14 +1150,41 @@ but no required checks; templates are marked as templates and require their role
 | --- | --- |
 | A repo whose visibility differs from the standard (public) | Visibility changes are a person's decision |
 | Missing CODEOWNERS, `dependabot.yml`, `SECURITY.md` | Files arrive through pull requests, like any change |
-| A managed workflow that differs (`managed_files` in `config/repos.yaml`) | `apply` opens a pull request with the platform's copy; it's fixed when that merges |
+| A managed workflow that differs (`managed_files` in `config/repos.yaml`) | `apply` opens a pull request with the platform's copy; the tool merges it by itself when it's exactly that copy (below) |
 | Secret scanning and CodeQL on a private repo without GitHub Advanced Security | They're paid features; the report says which repos need them. Until then CodeQL is not a required check and there's no code-scanning merge rule, so pull requests aren't blocked by a check that never runs |
 
-The `repo-standards` workflow runs the check daily and fails when a repo drifts; run it by hand
-with `apply` to fix. It needs the platform's GitHub App installed in every org with administration
-rights (secrets `VALXEL_GITHUB_APP_ID`, `VALXEL_GITHUB_APP_PRIVATE_KEY`); the App also needs
-organization custom properties (admin) to define `valxel_managed`, `valxel_product` and
-`valxel_data_class`.
+**The tool keeps repos on the standards itself** (`standards_upkeep.py`), so nobody has to run
+`apply` day to day:
+
+- **When something changes.** The Provisioning App hears GitHub's `repository_ruleset`,
+  `branch_protection_rule` and `repository` events (it has the administration read GitHub wants
+  for them) and the tool asks for that repo to be reconciled. A daily sweep asks for every managed
+  repo, for anything no event announced, and the daily gates-rule check asks too when a lane repo
+  stops requiring `valxel/gates`.
+- **Who fixes it.** The provisioning worker (security S4): the request names only the repo, and the
+  worker applies what `config/repos.yaml` says, as `apply` would. Settings, security features,
+  rulesets, team access, topics and properties are put back; managed files come back by pull
+  request; the table's other rows stay a person's.
+- **Every fix is told.** An audit record (`repo.standards_restored`) and a sev2 security signal for
+  the repo's product when a rule, team or security setting changed (sev3 otherwise), saying what
+  was put back and pointing at the repo's audit log for who changed it. Drift only a person can
+  fix is a signal too. The signal resolves once the repo is back on the standards.
+- **Managed-files pull requests merge without a person** when they're exactly the platform's copy:
+  opened by the tool's GitHub App from a `valxel/managed-files-*` branch in the repo, changing only
+  the paths the standards manage there, each file byte for byte the platform's copy at the commit
+  checked. The tool posts `valxel/gates` on that commit (pending while CI runs, failure when it
+  isn't an exact match), and once CI is green the provisioning worker checks again and merges that
+  commit only: a push after the check needs a new check. Each merge is an audit record
+  (`repo.managed_files_merged`) with the commit, the files and the tool version they came from:
+  the person who approved the change is on that version's pull request in agentic-sdlc. A
+  workspace turns it off with `upkeep.managed_files.auto_merge: false` in its governance;
+  `VALXEL_MANAGED_FILES_AUTO_MERGE=off` pauses it everywhere. Those pull requests then wait for a
+  person.
+
+The `repo-standards` workflow runs `check` or `apply` by hand: for a first apply, or when the tool
+isn't running. It needs the platform's GitHub App installed in every org with administration rights
+(secrets `VALXEL_GITHUB_APP_ID`, `VALXEL_GITHUB_APP_PRIVATE_KEY`); the App also needs organization
+custom properties (admin) to define `valxel_managed`, `valxel_product` and `valxel_data_class`.
 
 ## Delivery: GitHub and OpenChoreo
 

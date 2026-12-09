@@ -178,8 +178,16 @@ class WatchingMixin:
         self._watcher = threading.Thread(target=loop, name="valxel-watcher", daemon=True)
         self._watcher.start()
 
+    def ask_standards(self, repo: str, *, trigger: str, key: str) -> dict:
+        """Ask for a repo to be put back on config/repos.yaml (standards_upkeep): ops' gates-rule check
+        hands a drifted repo over through here."""
+        from .. import standards_upkeep
+
+        return standards_upkeep.request(self, repo, trigger=trigger, key=key)
+
     def watcher_jobs(self) -> list:
         """The watcher's housekeeping, and how often each runs (watcher_jobs.py records how it goes)."""
+        from .. import standards_upkeep
         from ..watcher_jobs import DAILY, Job
 
         return [
@@ -194,6 +202,10 @@ class WatchingMixin:
             Job("sweep_change_set_envs", self.sweep_change_set_envs, 900),  # environments left behind
             Job("upkeep_sweep", self.upkeep.sweep, DAILY),  # every repo's alerts, for missed webhooks
             Job("check_gates_rules", self.upkeep.gates_rules, DAILY),  # type: ignore[attr-defined]
+            # Every managed repo back on config/repos.yaml, by the provisioning side (standards_upkeep).
+            Job("standards_sweep", lambda: standards_upkeep.sweep(self), DAILY),
+            # The managed-files pull requests those open: exactly the platform's copy merges by itself.
+            Job("managed_files", lambda: standards_upkeep.managed_prs(self), 900),
             Job("upkeep_tick", self.upkeep.tick, 900),  # deadlines, fixes, Dependabot updates
             Job("prune_cluster_notes", lambda: self.cluster.prune(30), 3600),
             Job("collect_costs", self.collect_costs, 3600),  # cost data moves daily; hourly is plenty

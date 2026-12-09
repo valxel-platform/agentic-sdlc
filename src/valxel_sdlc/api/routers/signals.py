@@ -487,8 +487,9 @@ def build(ctx: SimpleNamespace) -> APIRouter:
 
     @api.post("/webhooks/github", status_code=202)
     async def github_webhook(request: Request) -> dict:
-        """CI and pull-request events from the product orgs' GitHub App. Verified with the app's
-        webhook secret; only triggers a check, so a forged event could do no more than that."""
+        """CI and pull-request events from the product orgs' GitHub App, and rule and settings events
+        from the Provisioning App (standards_upkeep). Verified with the webhook secret; only triggers
+        a check, so a forged event could do no more than that."""
         import hashlib
         import hmac
 
@@ -535,6 +536,10 @@ def build(ctx: SimpleNamespace) -> APIRouter:
         mesh = await run_in_threadpool(on_push, eng().services, kind, event)
         reviewed = (await run_in_threadpool(_on_pull_request, event) if kind == "pull_request" and pr.get("number")
                     else None)
+        from ...standards_upkeep import on_event as standards_event
+
+        # A repo's rules or settings changed (the Provisioning App's events): back on the standards.
+        standards = await run_in_threadpool(standards_event, eng(), kind, event)
         from ...upkeep.alerts import EVENTS as ALERT_EVENTS
 
         if kind in ALERT_EVENTS:  # a security alert on a default branch (valxel_sdlc.upkeep)
@@ -551,6 +556,7 @@ def build(ctx: SimpleNamespace) -> APIRouter:
         poked = [fid for fid in sorted(features & waiting if features else waiting) if eng().poke(fid)]
         return {"event": request.headers.get("x-github-event", ""), "resumed": poked,
                 **({"independent_review": reviewed} if reviewed else {}),
-                **({"mesh": mesh} if mesh else {})}
+                **({"mesh": mesh} if mesh else {}),
+                **({"standards": standards.get("status")} if standards else {})}
 
     return api

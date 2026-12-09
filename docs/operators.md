@@ -418,8 +418,15 @@ Run as many replicas as you like behind one load balancer, all on the same Postg
   default-branch rules and checks they still require `valxel/gates`, pinned to the platform's GitHub
   App. A repo that drifted becomes a sev2 security signal for its product (resolved once the rule is
   back): without the rule, anyone with write access can merge around the gates. The delivery App can
-  read rules but not change them, so put the rule back with `valxel repos apply --repo <org/repo>`,
-  which uses the provisioning App.
+  read rules but not change them, so the tool asks the provisioning worker to put the rule back
+  (`standards_upkeep.py`); `valxel repos apply --repo <org/repo>` does the same by hand.
+- **Every repo stays on the standards.** `standards_sweep` (daily) and GitHub's rule and settings
+  events ask the provisioning worker to reconcile each managed repo with `config/repos.yaml`;
+  `managed_files` (every 15 minutes) merges the pull requests that bring the managed workflows
+  back, when they're exactly the platform's copy. Subscribe the Provisioning App to the
+  **Repository ruleset**, **Branch protection rule** and **Repository** events, with the same
+  webhook URL and secret as the Delivery App. See [the product teams guide](product-teams.md)
+  for what's fixed, what's left to a person, and how to pause the merges.
 - **Asked once.** Post-deploy, acceptance and rollout runs the tool asks GitHub for are claimed in
   a table first, so two replicas never both ask.
 - **Shared.** Live updates go through Postgres NOTIFY to every replica's browsers; intake chats,

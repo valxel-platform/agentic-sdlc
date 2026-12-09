@@ -411,6 +411,8 @@ class StubGitHub:
         return self.repos.setdefault(repo, {})
 
     def get_file(self, *, repo, path, ref):
+        # A pull request's head commit reads as its branch (the stub keeps no history).
+        ref = next((p["branch"] for p in self.prs.values() if p["repo"] == repo and p["head_sha"] == ref), ref)
         return self.files.get((repo, ref or "main", path))
 
     def list_dir(self, *, repo, path, ref):

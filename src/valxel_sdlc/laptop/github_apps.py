@@ -38,7 +38,10 @@ APPS = {
     "provisioner": ("VALXEL_GITHUB_PROVISIONER_APP", "VALXEL_GITHUB_PROVISIONER_PRIVATE_KEY", PROVISIONING_PERMISSIONS,
                     "Creating repos and setting their rules, after a gate approves"),
 }
-EVENTS = {"delivery": ["pull_request", "check_suite", "check_run", "status", "push"], "provisioner": []}
+# The Provisioning App hears rule and settings changes (it has the administration read GitHub
+# wants for them); the tool puts a repo back on the standards when one arrives (standards_upkeep).
+EVENTS = {"delivery": ["pull_request", "check_suite", "check_run", "status", "push"],
+          "provisioner": ["repository_ruleset", "branch_protection_rule", "repository"]}
 
 
 def callback_urls(port: int) -> list[str]:

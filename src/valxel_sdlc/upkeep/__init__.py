@@ -41,6 +41,9 @@ DEFAULTS: dict = {
     "max_open_fixes": 5,                 # fix features per product at once; the rest wait their turn
     "dependabot_grace_hours": 24,        # a dependency finding waits this long for Dependabot's own PR
     "dependabot": {"auto_merge": ["patch", "minor"]},  # version updates that merge on green checks
+    # The pull requests that bring the platform's managed files back merge by themselves when they're
+    # exactly the platform's copy and CI is green (standards_upkeep); false: a person merges them.
+    "managed_files": {"auto_merge": True},
 }
 
 
@@ -160,6 +163,15 @@ def _merge(pol: dict, raw: dict, problems: list[str], *, base: dict | None, wher
                             f"{base['dependabot']['auto_merge']}")
         else:
             pol["dependabot"] = {"auto_merge": list(types)}
+    mf = raw.get("managed_files")
+    if mf is not None:
+        on = (mf or {}).get("auto_merge") if isinstance(mf, dict) else None
+        if not isinstance(on, bool):
+            problems.append(f"{where}.managed_files.auto_merge must be true or false")
+        elif base is not None and on and not base["managed_files"]["auto_merge"]:
+            problems.append(f"{where}.managed_files.auto_merge can't be turned on where the platform has it off")
+        else:
+            pol["managed_files"] = {"auto_merge": on}
     return pol
 
 
