@@ -46,12 +46,22 @@ jobs:
       pull-requests: write
       id-token: write  # workload identity federation
     steps:
+      - name: Is the pull request from a fork
+        # A fork's pull request never reaches a step that can use the model credentials: only the
+        # verdict runs, and it fails the check and asks a maintainer to review.
+        id: fork
+        env:
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        run: |
+          if [ "$HEAD_REPO" != "$GITHUB_REPOSITORY" ]; then echo "fork=true" >> "$GITHUB_OUTPUT"; else echo "fork=false" >> "$GITHUB_OUTPUT"; fi
       - name: Check out the base branch (the review's own files)
+        if: steps.fork.outputs.fork == 'false'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: How risky the change is
         id: risk
+        if: steps.fork.outputs.fork == 'false'
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
@@ -59,7 +69,7 @@ jobs:
         run: |
           gh pr diff "$PR" --repo "$GITHUB_REPOSITORY" --name-only > changed.txt
           python3 - <<'PY'
-          import fnmatch, os
+          import fnmatch, os, re
           default = """.github/workflows/*
           .github/CODEOWNERS
           *Dockerfile*
@@ -86,7 +96,9 @@ jobs:
           *migration*
           *.sql"""
           patterns = [p.strip() for p in (default + "\n" + os.environ.get("EXTRA", "")).splitlines() if p.strip()]
-          changed = [f.strip() for f in open("changed.txt") if f.strip()]
+          # Untrusted names: drop control characters so none can add a line to GITHUB_OUTPUT.
+          changed = [re.sub(r"[\x00-\x1f\x7f]", "", f).strip() for f in open("changed.txt")]
+          changed = [f for f in changed if f]
           hits = sorted({f for f in changed for p in patterns if fnmatch.fnmatch(f.lower(), p.lower())})
           with open(os.environ["GITHUB_OUTPUT"], "a") as out:
               out.write(f"level={'high' if hits else 'normal'}\n")
@@ -95,6 +107,7 @@ jobs:
           PY
       - name: Model access
         id: auth
+        if: steps.fork.outputs.fork == 'false'
         env:
           RULE: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
           ORG: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
@@ -108,6 +121,7 @@ jobs:
           fi
       - name: Review
         id: review
+        if: steps.fork.outputs.fork == 'false'
         uses: anthropics/claude-code-action@4411a9e9b0283becf4b924f7bce360fd7756c78c # v1.0.290
         with:
           anthropic_federation_rule_id: ${{ steps.auth.outputs.mode == 'federation' && vars.ANTHROPIC_FEDERATION_RULE_ID || '' }}
@@ -185,7 +199,7 @@ jobs:
               s.write(f"**The model call failed:** {msg}\n\n")
           PY
       - name: Verdict
-        if: always() && steps.auth.outcome == 'success'
+        if: always() && (steps.auth.outcome == 'success' || steps.fork.outputs.fork == 'true')
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
