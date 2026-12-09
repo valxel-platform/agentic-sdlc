@@ -36,7 +36,7 @@ from __future__ import annotations
 
 import logging
 import os
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from . import repo_standards as rs
 
@@ -314,7 +314,48 @@ def merge_managed(engine, github, t, *, number: int, sha: str) -> str:
         details={"pull_request": number, "sha": sha, "files": files, "tool_version": __version__})
     github.merge(repo=t.repo, number=number, actor=AGENT, sha=sha)
     log.info("standards: merged %s#%s (%s)", t.repo, number, ", ".join(files))
+    _log_merge(engine, t, number=number, sha=sha, files=files, version=__version__)
     return ""
+
+
+def _month(at: datetime | None = None) -> str:
+    return (at or _now()).strftime("%Y-%m")
+
+
+def _log_merge(engine, t, **merge) -> None:
+    """The month's automatic merges, for the report someone signs off (merges_report)."""
+    cluster = _cluster(engine)
+    if cluster is None:
+        return
+    key = f"standards:merged:{_month()}"
+    rows = list(cluster.get(key) or [])
+    rows.append({"repo": t.repo, "product_id": t.product, "at": _now().isoformat(), **merge})
+    cluster.put(key, rows[-5000:])
+
+
+def merges_report(engine, product_id: str, month: str = "") -> dict:
+    """A month's automatic merges of the managed files for one product (or "platform"), and who
+    signed off on them. Default: last month."""
+    month = month or _month(_now().replace(day=1) - timedelta(days=1))
+    cluster = _cluster(engine)
+    rows = [r for r in (cluster.get(f"standards:merged:{month}") if cluster is not None else None) or []
+            if r.get("product_id") == product_id]
+    signed = (cluster.get(f"standards:signed:{month}:{product_id}") if cluster is not None else None) or None
+    return {"product_id": product_id, "month": month, "merges": rows, "signed_off": signed}
+
+
+def sign_off(engine, product_id: str, month: str, *, by: str, note: str = "") -> dict:
+    """A person has looked at the month's automatic merges. Recorded, and shown on the report."""
+    rep = merges_report(engine, product_id, month)
+    if rep["signed_off"]:
+        raise ValueError(f"{month} was signed off by {rep['signed_off']['by']}")
+    engine.services.audit.record(
+        "repo.managed_merges_signed_off", actor=by, resource=("product", [product_id]),
+        product="" if product_id == "platform" else product_id, reason=note[:300],
+        details={"month": month, "merges": len(rep["merges"])})
+    rec = {"by": by, "at": _now().isoformat(), "note": note[:500], "merges": len(rep["merges"])}
+    _cluster(engine).put(f"standards:signed:{month}:{product_id}", rec)
+    return {**rep, "signed_off": rec}
 
 
 # ------------------------------------------------------------------ the worker's side

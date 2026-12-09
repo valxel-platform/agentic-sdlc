@@ -1181,6 +1181,34 @@ but no required checks; templates are marked as templates and require their role
   `VALXEL_MANAGED_FILES_AUTO_MERGE=off` pauses it everywhere. Those pull requests then wait for a
   person.
 
+**A month's automatic merges** are listed for the product's people (`GET /api/standards/merges?product_id=…&month=YYYY-MM`,
+last month by default), and one of its security approvers signs them off once they've looked
+(`POST /api/standards/merges/sign-off`, recorded in the audit trail).
+
+**Break-glass, when a pull request has to merge and a required check can't pass** (its runner is
+down, an outage needs a fix in now). There's no standing admin bypass to reach for; instead:
+
+1. A member of the product asks, for one pull request, saying why: `POST /api/break-glass` with
+   `{"repo", "number", "reason"}`.
+2. One of the product's security approvers (G5's if it names none) approves it within a day:
+   `POST /api/break-glass/<id>/approve`. Not the person who asked, and not the pull request's
+   author; a sign-in from the last 4 hours, checked with GitHub as for any gate.
+3. The provisioning side checks again (two different people, approved within the hour, the pull
+   request still on the commit both saw), lets the tool's own GitHub App bypass the ruleset only
+   for the merge, merges that commit, and puts the ruleset back as the standards say.
+
+Each step is in the audit trail, and the product gets a sev2 security signal naming both people
+and the reason, to check afterwards what the skipped checks would have caught. A platform repo
+can drop GitHub's admin bypass with `admin_bypass: none` in `platform_repos`; the tool's own repos
+use GitHub's fallback (a named break-glass team on the ruleset) until there are two maintainers
+to approve each other.
+
+**Each product org's default ruleset.** In every org that holds a product's repos, add an org
+ruleset for all repositories' default branch: restrict deletions, block force pushes, require a
+pull request (0 approvals), with only the Provisioning App on its bypass list (it writes CODEOWNERS
+to a new repo's `main` before that repo's own ruleset exists). Then a repo is protected from the
+moment it's created, whoever creates it.
+
 The `repo-standards` workflow runs `check` or `apply` by hand: for a first apply, or when the tool
 isn't running. It needs the platform's GitHub App installed in every org with administration rights
 (secrets `VALXEL_GITHUB_APP_ID`, `VALXEL_GITHUB_APP_PRIVATE_KEY`); the App also needs organization

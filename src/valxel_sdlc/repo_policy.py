@@ -274,5 +274,7 @@ def _platform_plan(std, repo: str, spec: dict) -> dict:
     p["codeowners"] = None
     if spec.get("visibility"):
         p["visibility"] = spec["visibility"]
+    if spec.get("admin_bypass"):  # none: admins merge past nothing (the tool's infrastructure and security repos)
+        p["ruleset"]["admin_bypass"] = spec["admin_bypass"]
     return p
 

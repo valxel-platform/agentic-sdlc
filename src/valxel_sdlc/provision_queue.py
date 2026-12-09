@@ -215,8 +215,9 @@ def check(engine, req: dict) -> str:
     """Why the worker refuses a request, or "" when governance backs it."""
     services = engine.services
     p = req["payload"]
-    if req["kind"] in ("reconcile", "merge_managed"):
-        # Keeping repos on the standards: a managed repo, and the rest comes from the standards (run_one).
+    if req["kind"] in ("reconcile", "merge_managed", "break_glass"):
+        # Keeping repos on the standards, and break-glass merges: a managed repo; the rest comes from
+        # the standards, or the two people's request in the shared notes, checked again in run_one.
         from .standards_upkeep import target_for
 
         return "" if target_for(services, p.get("repo", "")) is not None else f"{p.get('repo')!r} isn't a managed repo"
@@ -269,6 +270,15 @@ def run_one(engine, queue: ProvisionQueue, provisioner, github) -> dict | None:
             queue.finish(req["id"], status="refused", result={"why": why})
             return {**req, "status": "refused", "why": why}
         p = req["payload"]
+        if req["kind"] == "break_glass":  # two people's merge past a rule (break_glass)
+            from .break_glass import run as break_glass
+
+            rec = break_glass(engine, github, p["request_id"])
+            status = {"merged": "done", "refused": "refused"}.get(rec.get("status", ""), "failed")
+            result = ({"merged": rec["result"]} if status == "done"
+                      else {"status": rec.get("status"), "why": rec.get("result")})
+            queue.finish(req["id"], status=status, result=result)
+            return {**req, "status": status, "result": result, **({"why": result["why"]} if status != "done" else {})}
         if req["kind"] in ("reconcile", "merge_managed"):  # keeping repos on the standards (standards_upkeep)
             from .standards_upkeep import run
 
