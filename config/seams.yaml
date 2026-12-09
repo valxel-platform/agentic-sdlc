@@ -5,7 +5,7 @@
 seams:
   intake: [intake, inception, attachments]
   roadmap: [roadmap, outcomes.read, outcomes.readouts, outcomes.review]  # reading and reviewing goals' metrics
-  delivery: [graph, provisioning, provision_queue, repo_standards, changeset_env,
+  delivery: [graph, provisioning, provision_queue, repo_standards, standards_upkeep, changeset_env,
              records, drafts, traceability, fit, mockups, sketch, prototype, preview, current_screens, screens, scaffolding,
              dependencies, quality.sonar, quality.sources, standard_files,
              waits, reconcile, pilot, confidence, independent_review]

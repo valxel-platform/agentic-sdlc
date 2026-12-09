@@ -498,8 +498,10 @@ def test_the_platform_policy_registers_semgrep_sonarqube_and_gitleaks(settings):
 def test_a_lane_repo_that_stops_requiring_the_gates_check_is_raised_and_then_resolved(tmp_path, gov_root, monkeypatch):
     monkeypatch.setenv("VALXEL_GITHUB_APP_ID", "77")
     eng, svc = make(tmp_path, gov_root)
-    seen = []
+    seen, asked = [], []
     monkeypatch.setattr(eng, "ingest", lambda signals, background=False: seen.extend(signals) or [])
+    # A drifted repo is also handed to the provisioning side to put the ruleset back (standards_upkeep).
+    monkeypatch.setattr(eng, "ask_standards", lambda repo, **kw: asked.append((repo, kw["trigger"])))
     assert eng.upkeep.gates_rules() == []  # the stub says nothing about rules: nothing raised
     assert seen == []
 
@@ -510,7 +512,8 @@ def test_a_lane_repo_that_stops_requiring_the_gates_check_is_raised_and_then_res
     assert eng.upkeep.gates_rules() == [API]
     assert [(s["status"], s["severity"], s["category"], s["fingerprint"]) for s in seen] == [
         ("firing", "sev2", "security", f"upkeep:gates-rule:{API}")]
-    assert "valxel repos apply --repo" in seen[0]["detail"]
+    assert "asked for the default-branch ruleset to be put back" in seen[0]["detail"]
+    assert asked == [(API, "gates rule")]
 
     svc.github.required_apps[(API, "main")] = {"ci": 0, "valxel/gates": 0}  # back, but anyone may set it
     assert eng.upkeep.gates_rules() == [API]
