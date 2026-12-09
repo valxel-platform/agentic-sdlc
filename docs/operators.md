@@ -411,9 +411,19 @@ Run as many replicas as you like behind one load balancer, all on the same Postg
   environments, crash recovery) logs its failures with their traceback, counts them per job in the
   shared notes (`watcher-job:<name>`: last success and failure, failures in a row and in all, the
   error's type), and a failed daily job is retried hourly. A job without a success for 26 hours logs
-  `watcher job <name> stale` at error level and posts to `VALXEL_NOTIFY_WEBHOOK`, then again daily
-  while it stays stale, and once more when it recovers. `GET /api/healthz/watcher` lists stale jobs
+  `watcher job <name> stale` at error level and tells the operator (below), then again daily while
+  it stays stale, and once more when it recovers. `GET /api/healthz/watcher` lists stale jobs
   for monitoring (not for probes: it reads the shared notes).
+- **The operator hears about the tool.** The watcher's jobs, the health check (`metrics.Checker`:
+  the API's 5xx ratio, failed agent sessions, the oldest queued run, the audit backlog, every few
+  minutes) and safe mode reach the tool's operator on every channel that is set, each on its own:
+  `VALXEL_NOTIFY_WEBHOOK` (a Slack or Teams incoming webhook), `VALXEL_OPERATOR_PAGERDUTY_KEY` (a
+  PagerDuty Events API v2 integration key: one alert per problem, resolved when the tool says it's
+  over; health problems are critical) and `VALXEL_OPERATOR_EMAIL` (addresses, comma-separated,
+  through the SMTP settings). Keep them in the tool's secret (`sdlc/env` on a platform-foundation
+  tools cluster). None set: the log lines are all there is. These are the tool's own problems,
+  apart from products' on-call (`VALXEL_PAGERDUTY_ROUTING_KEYS`). When the tool itself is down
+  and can't say so, platform-foundation's watchdog says it on the same channels.
 - **The gates rule stays in place.** Daily, `check_gates_rules` reads each lane repo's
   default-branch rules and checks they still require `valxel/gates`, pinned to the platform's GitHub
   App. A repo that drifted becomes a sev2 security signal for its product (resolved once the rule is
