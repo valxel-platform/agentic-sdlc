@@ -288,6 +288,22 @@ def operator(text: str, *, key: str = "", resolved: bool = False, severity: str 
     return reached
 
 
+def operator_alert(text: str, *, key: str = "", resolved: bool = False, severity: str = "error") -> None:
+    """An `alert` callable that reaches the operator's channels (what the watcher and the health
+    check use unless given another)."""
+    operator(text, key=key, resolved=resolved, severity=severity)
+
+
+def say(alert: Callable[..., None], text: str, *, key: str = "", resolved: bool = False,
+        severity: str = "error") -> None:
+    """Tell the operator through `alert`: the operator's channels, with the problem's key so a page
+    resolves when it's over; any other alert (a test's, a caller's own) gets the text."""
+    if alert is operator_alert:
+        operator_alert(text, key=key, resolved=resolved, severity=severity)
+    else:
+        alert(text)
+
+
 def _post_json(url: str, body: dict) -> None:
     """POST JSON to the operator's webhook or PagerDuty (addresses from settings, not from users)."""
     req = Request(url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})

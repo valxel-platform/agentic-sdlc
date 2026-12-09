@@ -24,6 +24,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+from .notify import operator_alert, say
+
 log = logging.getLogger("valxel_sdlc.watcher")
 STALE_HOURS = 26
 DAILY = "daily"
@@ -129,19 +131,5 @@ class Jobs:
             log.exception("watcher alert not delivered")
 
 
-def _webhook_alert(text: str, *, key: str = "", resolved: bool = False, severity: str = "error") -> None:
-    """The tool's operator hears about the tool: webhook, PagerDuty and email, those that are set
-    (notify.operator). The name stays for the callers that pass it."""
-    from .notify import operator
-
-    operator(text, key=key, resolved=resolved, severity=severity)
-
-
-def say(alert: Callable[..., None], text: str, *, key: str = "", resolved: bool = False,
-        severity: str = "error") -> None:
-    """Tell the operator through `alert`: the operator's channels, with the problem's key so a page
-    resolves when it's over; any other alert (a test's, a caller's own) gets the text."""
-    if alert is _webhook_alert:
-        _webhook_alert(text, key=key, resolved=resolved, severity=severity)
-    else:
-        alert(text)
+# The operator's channels (notify.operator); the name stays for the callers that pass it.
+_webhook_alert = operator_alert

@@ -216,7 +216,7 @@ class Checker:
         backlog = audit.backlog() if audit is not None else 0
         found = findings(now, self.before if self.before is not None else now, depth, backlog)
         self.before = now
-        from .watcher_jobs import say
+        from .notify import say
 
         alert = self.alert or (lambda text: None)
         said = []
