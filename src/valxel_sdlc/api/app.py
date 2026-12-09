@@ -29,14 +29,14 @@ from ..config import load_settings
 from ..engine import FeatureEngine, InMemoryIndex, PostgresIndex
 from ..gateway import InMemoryLedger, PostgresLedger
 from ..services import build_services
-from ..worksync import PostgresLinkStore, WorkSync
 from ..web.auth import AuthConfig, GitHubOAuth
+from ..worksync import PostgresLinkStore, WorkSync
 from .context import make_context
-from .routers import auth as auth_routes, evals, events, features, findings, intake, reports, signals, threads, workspaces
+from .routers import auth as auth_routes
+from .routers import evals, events, features, findings, intake, repo_governance, reports, signals, threads, workspaces
 from .routers import support as support_routes
 from .routers import traces as trace_routes
 from .routers.signals import record_review_effort  # noqa: F401 - importable from here as before
-
 
 WEB_DIST = Path(
     os.environ.get("VALXEL_WEB_DIST")
@@ -129,7 +129,6 @@ def _create_engine_from_env() -> tuple[FeatureEngine, Any]:
                         os.environ.get("VALXEL_PUBLIC_URL") or "http://localhost:8080")
         from ..cluster import PostgresCluster
         from ..events import PostgresBus
-
         from ..run_queue import PostgresRunQueue, mode
 
         # VALXEL_RUN_QUEUE=postgres: work is queued for `valxel worker` processes (run_queue.py).
@@ -408,7 +407,7 @@ def create_app(engine: FeatureEngine | None = None, auth: AuthConfig | None = No
 
     api = APIRouter(prefix="/api")
     for group in (auth_routes, signals, evals, features, findings, workspaces, reports, threads, intake, events,
-                  support_routes, trace_routes):
+                  support_routes, trace_routes, repo_governance):
         api.include_router(group.build(ctx))
     app.include_router(api)
 

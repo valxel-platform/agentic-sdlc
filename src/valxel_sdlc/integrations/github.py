@@ -86,6 +86,9 @@ def ruleset_body(spec: dict, *, target: str = "branch") -> dict:
     # The merge train merges after the pipeline's own gates (G5 for high-risk changes).
     if spec.get("bypass_app_id"):
         bypass.append({"actor_id": int(spec["bypass_app_id"]), "actor_type": "Integration", "bypass_mode": "pull_request"})
+    # A break-glass merge, for its moment (break_glass.py).
+    bypass += [{"actor_id": int(app), "actor_type": "Integration", "bypass_mode": "pull_request"}
+               for app in spec.get("extra_bypass_app_ids") or [] if str(app) != str(spec.get("bypass_app_id") or "")]
     if spec.get("admin_bypass", "none") != "none" and target == "branch":
         bypass.append({"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": spec["admin_bypass"]})
     return {"name": spec.get("name", "valxel-default-branch" if target == "branch" else "valxel-release-tags"),

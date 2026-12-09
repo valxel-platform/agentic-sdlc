@@ -12,7 +12,6 @@ from ...web.auth import (
 )
 
 
-
 def build(ctx: SimpleNamespace) -> APIRouter:
     api = APIRouter()
     eng = ctx.eng
