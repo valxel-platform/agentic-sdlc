@@ -42,13 +42,14 @@ class NotPossible(Exception):
 
 def product_file(product_id: str, data_class: str, cloud: dict | None, workspace: str = "",
                  azure_plane: Callable[[str, str], dict] | None = None,
-                 dashboards: list[dict] | None = None) -> dict:
+                 dashboards: list[dict] | None = None, alerts: list[dict] | None = None) -> dict:
     """The file for a product, from product.yaml's runtime.cloud (where each plane's account is). On
     AWS the workspace names the role Grafana reads metrics as there (valxel-<workspace>-grafana-reader,
     deploy/customer-stack.yaml); the platform's own products have none. On Azure `azure_plane(account,
     kind)` says where a plane's metrics are (azure_plane below); it raises NotPossible until they are.
-    `dashboards`: the product's own, rendered from its G4 plan (ops/observability.py), which the
-    platform's sync puts in its Product folder."""
+    `dashboards` and `alerts`: the product's own, rendered from its G4 plan (ops/observability.py):
+    the platform's sync puts the dashboards in its Product folder and runs the rules, which notify
+    the tool's incident flow."""
     from .cloud import onboarding
     from .environments import names
 
@@ -67,6 +68,8 @@ def product_file(product_id: str, data_class: str, cloud: dict | None, workspace
         out["workspace"] = workspace
     if dashboards:
         out["dashboards"] = dashboards
+    if alerts is not None:
+        out["alerts"] = alerts
     return out
 
 
@@ -114,14 +117,15 @@ def azure_plane(services, product_id: str, cloud: dict | None) -> Callable[[str,
     return where
 
 
-def current_dashboards(gh, repo: str, product_id: str) -> list[dict] | None:
-    """The dashboards the product's file on the platform's main branch has, so a file proposed for
-    another reason (a new plane) keeps them."""
+def current_g4(gh, repo: str, product_id: str) -> dict:
+    """What G4 put in the product's file on the platform's main branch (its dashboards and alert
+    rules), so a file proposed for another reason (a new plane) keeps them."""
     try:
         text = gh.get_file(repo=repo, path=f"{PRODUCTS_DIR}/{product_id}.json", ref="")
-        return (json.loads(text) or {}).get("dashboards") if text else None
+        got = (json.loads(text) or {}) if text else {}
     except (ValueError, AttributeError):
-        return None
+        return {}
+    return {k: got[k] for k in ("dashboards", "alerts") if isinstance(got, dict) and k in got}
 
 
 def render(gh, repo: str, mine: dict, *, timeout: int = 60) -> dict[str, str]:
@@ -156,20 +160,23 @@ def render(gh, repo: str, mine: dict, *, timeout: int = 60) -> dict[str, str]:
 
 
 def propose(services, *, product_id: str, cloud: dict | None, infra_repo: str, thread_id: str = "",
-            dashboards: list[dict] | None = None) -> dict:
+            dashboards: list[dict] | None = None, alerts: list[dict] | None = None) -> dict:
     """Opens (or updates) the pull request with the product's file and the generator's outputs.
-    `dashboards` replaces the product's own (after G4); None keeps what its file has."""
+    `dashboards` and `alerts` replace the product's own (after G4); None keeps what its file has."""
     registry = getattr(getattr(services, "settings", None), "registry", None) or {}
     entry = registry.get(product_id)
     data_class = getattr(entry, "data_class", "") if entry is not None else ""
     if not infra_repo:
         return {"skipped": True, "why": "VALXEL_INFRA_REPO isn't set: add the product's file by hand (docs/grafana.md)"}
     try:
-        if dashboards is None:
-            dashboards = current_dashboards(services.github, infra_repo, product_id)
+        if dashboards is None or alerts is None:
+            kept = current_g4(services.github, infra_repo, product_id)
+            dashboards = kept.get("dashboards") if dashboards is None else dashboards
+            alerts = kept.get("alerts") if alerts is None else alerts
         files = render(services.github, infra_repo,
                        product_file(product_id, data_class, cloud, getattr(entry, "workspace", "") or "",
-                                    azure_plane=azure_plane(services, product_id, cloud), dashboards=dashboards))
+                                    azure_plane=azure_plane(services, product_id, cloud), dashboards=dashboards,
+                                    alerts=alerts))
     except NotPossible as exc:
         return {"skipped": True, "why": str(exc)}
     gh, branch = services.github, f"valxel/observability-{product_id.lower()}"
@@ -180,7 +187,7 @@ def propose(services, *, product_id: str, cloud: dict | None, infra_repo: str, t
                     labels=["valxel", "inception"],
                     body=(f"{product_id}'s file for the platform: its Grafana organization and metrics reader, its "
                           f"reviewed data class ({data_class}) for its agent traces"
-                          + (", and its dashboards as approved at G4" if dashboards else "")
+                          + (", and its dashboards and alert rules as approved at G4" if dashboards else "")
                           + ", with the platform generator's outputs (scripts/grafana-products.py), so CI passes "
                           "as it is."))
     return {"url": pr["url"], "repo": infra_repo, "files": sorted(files), "data_class": data_class}

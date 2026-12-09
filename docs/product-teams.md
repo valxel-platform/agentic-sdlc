@@ -1621,9 +1621,10 @@ Approving G4 opens one pull request to the product's governance repo, labelled `
 `runtime/observability/dashboard.json` (a Grafana dashboard, a row per component) and
 `runtime/observability/alerts.yaml` (Prometheus-style rules labelled `valxel_product` and
 `component`). The product owners and architects review it like capacity. The same approval opens a
-pull request to the platform repo with the dashboard in the product's file there: once it merges,
-the product's Grafana shows it in its Product folder, beside the platform's HTTP dashboard. The
-alert rules are recorded only: nothing runs them against the product's metrics yet. If the pull
+pull request to the platform repo with the dashboard and the rules in the product's file there:
+once it merges, the product's Grafana shows the dashboard in its Product folder, beside the
+platform's HTTP dashboard, and runs the rules on production every minute. Their alerts reach the
+tool's incident flow like any other signal, with the product's own signals token. If the pull
 request can't be opened, the feature goes on and an event says why. A feature stopped after G4
 leaves its pull request open: close it.
 

@@ -17,6 +17,9 @@ and `region`, a Google Cloud `project`, or an Azure Monitor workspace's `query_e
 the observability plan approved at G4 (each component's template and targets). The sync installs
 them in the product's Product folder, beside the platform's HTTP dashboard, and removes the ones no
 longer listed. They read only the product's planes: every data source in them is `$datasource`.
+`alerts` (optional): its alert rules, rendered from the same plan: name, PromQL, for, labels and
+annotations. Grafana runs them on the product's production plane and notifies the SDLC tool's
+incident flow; each is labelled with its product and component.
 
 Who may open what isn't here: the Valxel SDLC decides at each sign-in (its Support page), and
 Grafana and each MLflow accept only its sign-in.
@@ -55,6 +58,9 @@ WORKSPACE = re.compile(r"^[a-z0-9][a-z0-9-]{2,39}$")
 LABEL_PROXY = "quay.io/prometheuscommunity/prom-label-proxy:v0.16.2"
 SIGNER = "public.ecr.aws/aws-observability/aws-sigv4-proxy:1.13.1"
 DASHBOARD_UID = re.compile(r"^valxel-[a-z0-9]{2,12}-[a-z0-9-]{1,24}$")
+ALERT_NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
+DURATION = re.compile(r"^\d+[smhd]$")
+MAX_ALERTS = 200
 MAX_DASHBOARDS = 20
 MAX_PRODUCT_BYTES = 200_000   # one product's dashboards, as JSON
 MAX_CONFIGMAP_BYTES = 950_000  # Kubernetes keeps a ConfigMap under 1 MiB
@@ -94,6 +100,28 @@ def check(p: dict) -> list[str]:
     if "workspace" in p and not WORKSPACE.match(str(p["workspace"])):
         out.append("workspace must be the Valxel workspace whose connection made the plane accounts")
     out += check_dashboards(p)
+    out += check_alerts(p)
+    return out
+
+
+def check_alerts(p: dict) -> list[str]:
+    rules = p.get("alerts", [])
+    if not isinstance(rules, list) or not all(isinstance(r, dict) for r in rules):
+        return ["alerts must be a list of rules"]
+    out = [f"alerts: at most {MAX_ALERTS}"] if len(rules) > MAX_ALERTS else []
+    names = [str(r.get("alert", "")) for r in rules]
+    for r, name in zip(rules, names, strict=True):
+        labels = r.get("labels") or {}
+        if not ALERT_NAME.match(name):
+            out.append(f"alerts: {name or '(no name)'} must be lower case letters, digits and dashes")
+        if not str(r.get("expr", "")).strip():
+            out.append(f"alerts: {name} needs an expr")
+        if not DURATION.match(str(r.get("for", "5m"))):
+            out.append(f"alerts: {name}: for is a duration like 5m")
+        if not isinstance(labels, dict) or labels.get("valxel_product", p.get("product")) != p.get("product") \
+                or not labels.get("component"):
+            out.append(f"alerts: {name} is labelled with its product ({p.get('product')}) and a component")
+    out += [f"alerts: {n} twice" for n in sorted({n for n in names if names.count(n) > 1})]
     return out
 
 
@@ -165,8 +193,8 @@ def render(products: list[dict]) -> str:
            "---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: grafana-products\n  namespace: grafana\n"
            "data:\n  products.json: |\n"
            + _indent(json.dumps([_listed(p) for p in products], indent=2, sort_keys=True), 4)
-           + "".join(f"  dashboards-{p['product']}.json: |\n" + _indent(json.dumps(p["dashboards"], sort_keys=True), 4)
-                     for p in products if p.get("dashboards")))
+           + "".join(f"  {key}-{p['product']}.json: |\n" + _indent(json.dumps(p[key], sort_keys=True), 4)
+                     for p in products for key in ("dashboards", "alerts") if key in p))
     # The sign-in and products ConfigMaps together: an upper bound for the products one.
     if (size := len(out.encode())) > MAX_CONFIGMAP_BYTES:
         raise SystemExit(f"grafana-products would be {size} bytes, over Kubernetes' 1 MiB for a ConfigMap: "
@@ -182,8 +210,8 @@ def render(products: list[dict]) -> str:
 
 
 def _listed(product: dict) -> dict:
-    """A product as the sync reads products.json: its dashboards are keys of their own."""
-    return {k: v for k, v in product.items() if k != "dashboards"}
+    """A product as the sync reads products.json: its dashboards and alerts are keys of their own."""
+    return {k: v for k, v in product.items() if k not in ("dashboards", "alerts")}
 
 
 def _reader(account: str, region: str, role: str) -> str:

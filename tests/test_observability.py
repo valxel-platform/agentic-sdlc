@@ -246,7 +246,7 @@ def test_g4_proposes_a_plan_and_approving_records_it_in_a_pull_request(engine):
     assert opened["title"] == f"{fid}: observability" and set(opened["files"]) == set(obs.FILES)
     stored = next(c for (repo, branch, path), c in gh.files.items() if path == "runtime/observability.yaml")
     assert api["repo"] in obs.load_product(stored)["components"]
-    assert "nothing runs them against the product's metrics yet" in opened["body"]
+    assert "runs the rules on production" in opened["body"]
     # The dashboard goes to the product's Grafana through its file for the platform; with no platform
     # repo set here, G4 says why it didn't.
     said = [e for e in state["events"] if "observability_dashboard" in json.dumps(e)]

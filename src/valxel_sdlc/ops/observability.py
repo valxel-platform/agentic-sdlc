@@ -434,7 +434,8 @@ def alert_rules(product_id: str, plan: dict, catalog: dict, capacity: dict | Non
                 native: bool = False) -> dict:
     """Prometheus-style rules: each component's burn-rate alerts and its at-capacity alert, on the
     production plane's data source, labelled so the tool's incident flow opens or joins the right
-    incident. Not run yet: nothing evaluates them against the products' metrics stores (T-187)."""
+    incident. Grafana runs them on the product's production plane once they're in the product's file
+    for the platform (to_platform), notifying /api/signals/alertmanager with the product's token."""
     rules = []
     for repo in sorted(plan.get("components") or {}):
         p = plan["components"][repo]
@@ -510,15 +511,16 @@ def propose(services, state: FeatureState, plan: dict) -> dict | None:
                 if p.get("draft_template") else "")
              for repo, p in sorted(plan["components"].items())]
     body = (f"Approved at G4 for {state['feature_id']} ({state.get('title', '')}).\n\n" + "\n".join(lines)
-            + "\n\nMerge to record it. The dashboard reaches the product's Grafana through its file for the "
-              "platform (a pull request the tool opens there with it). The alert rules are recorded here; "
-              "nothing runs them against the product's metrics yet.")
+            + "\n\nMerge to record it. The dashboard and alert rules reach the product's Grafana through its "
+              "file for the platform (a pull request the tool opens there with them): Grafana shows the "
+              "dashboard and runs the rules on production, and their alerts open incidents here.")
     return open_pr(services, gov.full_name, out, branch=branch, title=title, body=body)
 
 
 def to_platform(services, state: FeatureState, plan: dict) -> dict:
-    """The approved dashboard into the product's file for the platform (platform_products.py), so
-    the product's Grafana shows it: one pull request to the platform repo, as at setup."""
+    """The approved dashboard and alert rules into the product's file for the platform
+    (platform_products.py): the product's Grafana shows the dashboard and runs the rules on its
+    production plane, notifying the tool's incident flow. One pull request to the platform repo."""
     import os
 
     from .. import platform_products
@@ -526,12 +528,14 @@ def to_platform(services, state: FeatureState, plan: dict) -> dict:
     pid = state["product_id"]
     snap = services.feature_snapshot(state)
     cloud = _cloud(snap)
-    board = dashboard(pid, merged(getattr(snap, "observability", None) or {}, plan),
-                      getattr(snap, "observability_catalog", None) or DEFAULT_CATALOG,
-                      native=native_histograms(cloud))
+    full = merged(getattr(snap, "observability", None) or {}, plan)
+    catalog = getattr(snap, "observability_catalog", None) or DEFAULT_CATALOG
+    native = native_histograms(cloud)
+    board = dashboard(pid, full, catalog, native=native)
+    rules = alert_rules(pid, full, catalog, getattr(snap, "capacity", None), native=native)["groups"][0]["rules"]
     return platform_products.propose(services, product_id=pid, cloud=cloud,
                                      infra_repo=os.environ.get("VALXEL_INFRA_REPO", ""),
-                                     thread_id=state.get("feature_id", ""), dashboards=[board])
+                                     thread_id=state.get("feature_id", ""), dashboards=[board], alerts=rules)
 
 
 def open_pr(services, repo: str, out: dict[str, str], *, branch: str, title: str, body: str) -> dict:
