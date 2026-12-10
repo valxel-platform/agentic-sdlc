@@ -154,9 +154,13 @@ def test_the_files_hold_the_plan_the_dashboard_and_the_rules():
     assert fast["labels"] == {"valxel_product": "FARM", "component": "farm-field-api", "severity": "critical",
                               "valxel_alert": "fast-burn"}
     assert "[1h]" in fast["expr"] and "[5m]" in fast["expr"] and "> 0.0144" in fast["expr"]
-    assert 'http_server_requests_seconds_count{component="farm-field-api", outcome="SERVER_ERROR"}' in fast["expr"]
+    # The rules read the collector's per-pod summaries, not every route's series (charged per sample).
+    bad = 'valxel_sli_http_requests_seconds_count{component="farm-field-api", outcome="SERVER_ERROR"}'
+    assert bad in fast["expr"]
+    assert "http_server_requests" not in json.dumps(rules)
     cap = next(r for r in rules if r["alert"] == "farm-field-api-at-capacity")
-    assert cap["expr"] == 'count(count by (pod) (http_server_requests_seconds_count{component="farm-field-api"})) >= 6'
+    pods = 'count(count by (pod) (valxel_sli_http_requests_seconds_count{component="farm-field-api"}))'
+    assert cap["expr"] == f"{pods} >= 6"
 
 
 def test_on_aws_the_share_within_budget_reads_native_histograms():
@@ -345,3 +349,27 @@ def test_g6_says_which_components_staging_saw_no_traffic_for(engine):
 def test_the_example_catalog_is_the_built_in_default():
     text = (EXAMPLES / "valxel-platform/sdlc-governance/platform/observability.yaml").read_text()
     assert obs.load_catalog(text)["templates"] == obs.DEFAULT_CATALOG["templates"]
+
+
+def test_slow_rules_run_less_often_and_hold_for_whole_intervals():
+    plan = obs.choose(recs(), [])
+    rules = obs.alert_rules("FARM", plan, CAT, CAPACITY)["groups"][0]["rules"]
+    by = {r["alert"].rsplit("-", 2)[-2] + "-" + r["alert"].rsplit("-", 2)[-1]: r for r in rules
+          if r["alert"].startswith("farm-field-api-")}
+    assert (by["fast-burn"]["every"], by["medium-burn"]["every"], by["slow-burn"]["every"]) == ("1m", "5m", "30m")
+    assert (by["fast-burn"]["for"], by["slow-burn"]["for"], by["at-capacity"]["every"]) == ("2m", "1h", "1m")
+    # A tuned confirmation time that isn't a whole number of the interval rounds up to one.
+    assert obs._pending("40m", "30m") == "1h" and obs._pending("7m", "5m") == "10m" and obs._pending("2m", "1m") == "2m"
+    worker = next(r for r in rules if r["alert"] == "farm-sync-worker-fast-burn")
+    assert 'valxel_sli_events_seconds_count{component="farm-sync-worker", error!="none"}' in worker["expr"]
+
+
+def test_a_platforms_own_queries_are_used_as_they_are_for_alerts():
+    own = {"total": "sum(rate(my_total{{{sel}}}[{window}]))", "bad": "sum(rate(my_bad{{{sel}}}[{window}]))",
+           "fast": "sum(rate(my_fast{{{sel}}}[{window}]))"}
+    cat = {"version": 1, "templates": {**CAT["templates"],
+                                       "http-service": {**CAT["templates"]["http-service"], "queries": own}}}
+    api = [{"name": "acme-farm/farm-field-api", "role": "provider"}]
+    plan = obs.choose(obs.recommend(cat, {"components": {}}, api), [])
+    [fast] = [r for r in obs.alert_rules("FARM", plan, cat)["groups"][0]["rules"] if r["alert"].endswith("fast-burn")]
+    assert 'my_bad{component="farm-field-api"}[1h]' in fast["expr"] and "valxel_sli" not in fast["expr"]

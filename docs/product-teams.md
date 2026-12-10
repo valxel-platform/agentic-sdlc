@@ -1651,7 +1651,8 @@ Approving G4 opens one pull request to the product's governance repo, labelled `
 `component`). The product owners and architects review it like capacity. The same approval opens a
 pull request to the platform repo with the dashboard and the rules in the product's file there:
 once it merges, the product's Grafana shows the dashboard in its Product folder, beside the
-platform's HTTP dashboard, and runs the rules on production every minute. Their alerts reach the
+platform's HTTP dashboard, and runs the rules on production: a fast burn every minute, a medium
+one every 5 minutes, a slow one every 30, each reading a few summary series per component. Their alerts reach the
 tool's incident flow like any other signal, with the product's own signals token. If the pull
 request can't be opened, the feature goes on and an event says why. A feature stopped after G4
 leaves its pull request open: close it.
