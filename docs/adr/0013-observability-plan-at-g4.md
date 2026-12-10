@@ -56,7 +56,13 @@ They are Prometheus-style rules labelled with the product and component, meant f
 incident flow (`/api/signals/alertmanager`). *Amended 2026-12-09:* Grafana runs them, as Grafana-managed rules in
 the product's organization on its production plane's data source (the one place that already reads
 each product's metrics store), and its webhook posts to `/api/signals/alertmanager` with the
-product's own signals token. They travel in the product's file for the platform with the dashboard. The platform's OpenChoreo log and memory rules stay as
+product's own signals token. They travel in the product's file for the platform with the dashboard.
+*Amended 2026-12-09 (cost):* each query is charged by the samples it scans on AWS ($0.01 per
+million), and reading every route's series every minute over windows up to 3 days came to roughly
+$350 a month per component. The rules read per-pod summaries the plane's collector makes (by
+outcome only) and run as often as their window needs: fast every minute, medium every 5 minutes,
+slow every 30; a dollar or two per component. A Prometheus of our own in each plane, as a rule
+engine only, is the option if that grows (T-195). The platform's OpenChoreo log and memory rules stay as
 they are.
 
 **Dashboards**: one per product, with a row per component from its dashboard template (requests or

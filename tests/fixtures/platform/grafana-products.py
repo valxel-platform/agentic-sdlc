@@ -17,9 +17,9 @@ and `region`, a Google Cloud `project`, or an Azure Monitor workspace's `query_e
 the observability plan approved at G4 (each component's template and targets). The sync installs
 them in the product's Product folder, beside the platform's HTTP dashboard, and removes the ones no
 longer listed. They read only the product's planes: every data source in them is `$datasource`.
-`alerts` (optional): its alert rules, rendered from the same plan: name, PromQL, for, labels and
-annotations. Grafana runs them on the product's production plane and notifies the SDLC tool's
-incident flow; each is labelled with its product and component.
+`alerts` (optional): its alert rules, rendered from the same plan: name, PromQL, for, every (how
+often it runs, 1m to 1h), labels and annotations. Grafana runs them on the product's production
+plane and notifies the SDLC tool's incident flow; each is labelled with its product and component.
 
 Who may open what isn't here: the Valxel SDLC decides at each sign-in (its Support page), and
 Grafana and each MLflow accept only its sign-in.
@@ -118,6 +118,11 @@ def check_alerts(p: dict) -> list[str]:
             out.append(f"alerts: {name} needs an expr")
         if not DURATION.match(str(r.get("for", "5m"))):
             out.append(f"alerts: {name}: for is a duration like 5m")
+        every = str(r.get("every", "1m"))
+        if not DURATION.match(every) or not 60 <= _seconds(every) <= 3600:
+            out.append(f"alerts: {name}: every is how often it runs, 1m to 1h")
+        elif DURATION.match(str(r.get("for", "5m"))) and _seconds(str(r.get("for", "5m"))) % _seconds(every):
+            out.append(f"alerts: {name}: for is a whole number of every ({every})")
         if not isinstance(labels, dict) or labels.get("valxel_product", p.get("product")) != p.get("product") \
                 or not labels.get("component"):
             out.append(f"alerts: {name} is labelled with its product ({p.get('product')}) and a component")
@@ -148,6 +153,10 @@ def check_dashboards(p: dict) -> list[str]:
                        "planes, as $datasource")
     out += [f"dashboards: uid {u} twice" for u in sorted({u for u in uids if uids.count(u) > 1})]
     return out
+
+
+def _seconds(duration: str) -> int:
+    return int(duration[:-1]) * {"s": 1, "m": 60, "h": 3600, "d": 86400}[duration[-1]]
 
 
 def _foreign_sources(node: object) -> set[str]:

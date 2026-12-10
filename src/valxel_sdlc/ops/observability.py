@@ -31,11 +31,13 @@ NO_RUNTIME = ("library", "mobile", "acceptance")
 
 # Multi-window burn rates (Google SRE workbook), against a 30-day error budget.
 BURN_RATES: tuple[dict[str, Any], ...] = (
-    {"name": "fast-burn", "rate": 14.4, "long": "1h", "short": "5m", "for": "2m", "severity": "critical",
+    # `every`: how often Grafana runs it. Each run is charged by the samples it scans on AWS, and a
+    # budget spent over 3 days needn't be looked at every minute.
+    {"name": "fast-burn", "rate": 14.4, "long": "1h", "short": "5m", "for": "2m", "every": "1m", "severity": "critical",
      "says": "2% of the month's error budget in an hour"},
-    {"name": "medium-burn", "rate": 6.0, "long": "6h", "short": "30m", "for": "15m", "severity": "high",
+    {"name": "medium-burn", "rate": 6.0, "long": "6h", "short": "30m", "for": "15m", "every": "5m", "severity": "high",
      "says": "5% of the month's error budget in 6 hours"},
-    {"name": "slow-burn", "rate": 1.0, "long": "3d", "short": "6h", "for": "1h", "severity": "warning",
+    {"name": "slow-burn", "rate": 1.0, "long": "3d", "short": "6h", "for": "1h", "every": "30m", "severity": "warning",
      "says": "10% of the month's error budget in 3 days"},
 )
 TIER_AVAILABILITY = {1: 99.95, 2: 99.9, 3: 99.5}
@@ -154,6 +156,28 @@ PANELS = {
                        "sum by (event) (increase(valxel_events_total{{{sel}}}[1h]))", "short"),
 }
 _COUNT_METRIC = {"http": "http_server_requests_seconds_count", "messaging": "spring_kafka_listener_seconds_count"}
+
+# What the alert rules read: per-pod summaries the plane's collector makes from the series above,
+# by outcome only (platform-foundation product-telemetry metricstransform/sli), a few series per
+# component instead of one per route, method and status. Dashboards keep the detailed series.
+_ALERT_SLI = {
+    "http": {"total": "sum(rate(valxel_sli_http_requests_seconds_count{{{sel}}}[{window}]))",
+             "bad": 'sum(rate(valxel_sli_http_requests_seconds_count{{{sel}, outcome="SERVER_ERROR"}}[{window}]))'},
+    "messaging": {"total": "sum(rate(valxel_sli_events_seconds_count{{{sel}}}[{window}]))",
+                  "bad": 'sum(rate(valxel_sli_events_seconds_count{{{sel}, error!="none"}}[{window}]))'},
+}
+_ALERT_COUNT_METRIC = {"http": "valxel_sli_http_requests_seconds_count", "messaging": "valxel_sli_events_seconds_count"}
+
+
+def _seconds(duration: str) -> int:
+    return int(duration[:-1]) * {"s": 1, "m": 60, "h": 3600, "d": 86400}[duration[-1]]
+
+
+def _pending(duration: str, every: str) -> str:
+    """How long a rule must hold, as a whole number of its interval (Grafana's rule)."""
+    step = _seconds(every)
+    whole = max(1, -(-_seconds(duration) // step)) * step
+    return f"{whole // 3600}h" if whole % 3600 == 0 else f"{whole // 60}m"
 
 
 class ObservabilityError(ValueError):
@@ -441,30 +465,35 @@ def alert_rules(product_id: str, plan: dict, catalog: dict, capacity: dict | Non
         p = plan["components"][repo]
         comp = repo.split("/", 1)[-1]
         t = _template(catalog, p)
-        q = _queries(t)
+        # A platform's own queries for a template, as they are; otherwise the summaries.
+        q = dict(t["queries"]) if t.get("queries") else _ALERT_SLI.get(t.get("sli", ""), {})
         sel = f'component="{comp}"'
         labels = {"valxel_product": product_id, "component": comp}
         for a in alerts(p["availability_pct"], t.get("sli", ""), _max_replicas(capacity, repo)):
             if a["name"] == "at-capacity":
-                metric = _COUNT_METRIC.get(t.get("sli", ""))
+                metric = _ALERT_COUNT_METRIC.get(t.get("sli", ""))
                 if not metric:
                     continue
                 rules.append({"alert": f"{comp}-at-capacity",
                               "expr": f"count(count by (pod) ({metric}{{{sel}}})) >= {a['replicas_at']}",
-                              "for": (p.get("alert_for") or {}).get("at-capacity", "15m"),
+                              "for": _pending((p.get("alert_for") or {}).get("at-capacity", "15m"), "1m"),
+                              "every": "1m",
                               "labels": {**labels, "severity": "warning", "valxel_alert": "at-capacity"},
                               "annotations": {"summary": f"{comp}: {a['says']}"}})
                 continue
             b = next(x for x in BURN_RATES if x["name"] == a["name"])
             budget = int(p.get("latency_ms") or t.get("latency_ms") or BUCKETS_MS[-1])
-            long_q = _sli(q, sel=sel, component=comp, window=b["long"], budget_ms=budget, native=native)
-            short_q = _sli(q, sel=sel, component=comp, window=b["short"], budget_ms=budget, native=native)
+            long_q = _sli({"fast": "", **q}, sel=sel, component=comp, window=b["long"], budget_ms=budget,
+                          native=native)
+            short_q = _sli({"fast": "", **q}, sel=sel, component=comp, window=b["short"], budget_ms=budget,
+                           native=native)
             long_r = f"(({long_q['bad']}) / ({long_q['total']}))"
             short_r = f"(({short_q['bad']}) / ({short_q['total']}))"
             rules.append({"alert": f"{comp}-{a['name']}",
                           "expr": f"{long_r} > {a['error_share_over']:.6g} and {short_r} > {a['error_share_over']:.6g}",
                           # A tuned confirmation time (ops/tuning.py) replaces the default.
-                          "for": (p.get("alert_for") or {}).get(a["name"], b["for"]),
+                          "for": _pending((p.get("alert_for") or {}).get(a["name"], b["for"]), b["every"]),
+                          "every": b["every"],
                           "labels": {**labels, "severity": a["severity"], "valxel_alert": a["name"]},
                           "annotations": {"summary": f"{comp}: {a['says']}",
                                           "target": f"{p['availability_pct']:g}% available"}})
