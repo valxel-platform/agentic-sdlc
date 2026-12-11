@@ -25,12 +25,69 @@ def search_assets(connect: Any) -> Callable[..., list[dict]]:
     return search
 
 
+MONITORING = "https://monitoring.googleapis.com/v3"
+OPEN_ALERTS = "state%3D%22OPEN%22"  # state="OPEN"
+
+
+def monitoring_get(connect: Any) -> Callable[..., dict]:
+    """GET a Cloud Monitoring v3 path as the project's valxel-agents account (roles/monitoring.viewer)."""
+    def get(project: str, path: str, workspace: str = "") -> dict:
+        import json
+        from urllib.request import Request, urlopen
+
+        req = Request(f"{MONITORING}/{path}",  # noqa: S310
+                      headers={"Authorization": f"Bearer {connect.token(project, 'agents', workspace=workspace)}"})
+        with urlopen(req, timeout=30) as resp:  # noqa: S310 - fixed host
+            return json.loads(resp.read())
+
+    return get
+
+
 class GcpAssets:
     """`workspace_of(product_id)`: the product's workspace from the registry, whose own account the
-    search runs as (ADR 0014)."""
+    search runs as (ADR 0014). `get(project, path, workspace)`: Cloud Monitoring, for the alerts."""
 
-    def __init__(self, search: Callable[..., list[dict]], workspace_of: Callable[[str], str] | None = None) -> None:
-        self.search, self.workspace_of = search, workspace_of
+    def __init__(self, search: Callable[..., list[dict]], workspace_of: Callable[[str], str] | None = None,
+                 get: Callable[..., dict] | None = None) -> None:
+        self.search, self.workspace_of, self.get = search, workspace_of, get
+
+    def firing(self, *, account: str, region: str = "", product_id: str = "") -> list[dict]:
+        """Every open alert in the project, as its webhook channel would send the incident
+        (ops.signals.from_cloud_monitoring keeps Valxel's: the policy's documentation says whose)."""
+        if self.get is None:
+            return []
+        from datetime import datetime
+        from urllib.parse import quote
+
+        ws = self.workspace_of(product_id) if self.workspace_of and product_id else ""
+        alerts, page = [], ""
+        while True:
+            got = self.get(account, f"projects/{quote(account)}/alerts?filter={OPEN_ALERTS}"
+                                    + (f"&pageToken={quote(page)}" if page else ""), ws)
+            alerts += list(got.get("alerts") or [])
+            page = got.get("nextPageToken") or ""
+            if not page:
+                break
+        policies: dict[str, dict] = {}
+        out = []
+        for a in alerts:
+            name = str((a.get("policy") or {}).get("name") or "")
+            if not name.startswith(f"projects/{account}/alertPolicies/"):
+                continue
+            if name not in policies:
+                policies[name] = self.get(account, quote(name), ws)
+            pol = policies[name]
+            opened = str(a.get("openTime") or "")
+            try:
+                started = str(int(datetime.fromisoformat(opened.replace("Z", "+00:00")).timestamp()))
+            except ValueError:
+                started = ""
+            out.append({"incident": {
+                "state": "open", "documentation": pol.get("documentation") or {},
+                "policy_name": pol.get("displayName") or "", "scoping_project_id": account,
+                "condition_name": next((c.get("displayName", "") for c in pol.get("conditions") or []), ""),
+                "started_at": started, "summary": "", "url": ""}})
+        return out
 
     def _found(self, product_id: str, account: str) -> list[dict]:
         query = f"labels.{PRODUCT}={label_value(product_id)}"
@@ -53,4 +110,4 @@ def from_env(env: Any = None, workspace_of: Callable[[str], str] | None = None) 
     from .accounts import GcpConnect
 
     connect = GcpConnect.from_env(env)
-    return GcpAssets(search_assets(connect), workspace_of) if connect else None
+    return GcpAssets(search_assets(connect), workspace_of, monitoring_get(connect)) if connect else None

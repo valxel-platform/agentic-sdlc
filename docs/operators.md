@@ -675,8 +675,29 @@ step does elsewhere must therefore converge, or be asked once (`tests/test_repea
 | Production change log | One record per key, keyed by what happened (`<feature>:g6:<n>`, a rollout step, the reading that found a regression) |
 | ServiceNow receipts | Found by correlation id before one is created; receipts lost with a stopped process are sent by the watcher's hourly catch-up |
 | Pages (PagerDuty) | Deduplicated by key, and remembered as sent |
+| Alerts sent while the tool was down | Found by the watcher's signal catch-up (below): after any gap, then hourly |
 | Work tracker items (Jira, OpenProject) | Found by the feature's label or marker before one is created. A comment posted just before a crash may appear twice |
 | Email notices | Remembered as sent; one sent just before a crash may go twice |
+
+**Alerts sent while the tool couldn't receive them** are caught up (`ops/catch_up.py`, the
+watcher's `catch_up_signals` job, every five minutes; real work after a gap of 10 minutes or more,
+and hourly). Senders differ: EventBridge retries CloudWatch alarms for a day and Grafana resends at
+every group interval, but an Azure action group gives up within minutes, a Cloud Monitoring webhook
+and GlitchTip try once, and every sender may drop a resolution. So the job asks each source what is
+firing now and opens or resolves incidents to match, through the same path as the webhooks:
+
+| Source | How the catch-up finds what it missed | Needs |
+| --- | --- | --- |
+| CloudWatch alarms | `DescribeAlarms` in ALARM in each product account, against the alarm board | `VALXEL_AWS_INVENTORY_ROLE` with `cloudwatch:DescribeAlarms` (platform-foundation's account baseline) |
+| Azure Monitor alerts | Fired alerts and their rules, from Resource Graph | The subscription's connection (`valxel-agents`, Reader) |
+| Cloud Monitoring alerts | Open alerts and their policies (Monitoring API) | The project's connection (`valxel-agents`, `roles/monitoring.viewer`) |
+| Grafana alerts | One the tool hasn't heard about within Grafana's repeat interval (4 hours) has cleared | Nothing: no Grafana credential |
+| GlitchTip issues | After a gap only: unresolved production issues first seen during it | The product's API token (`VALXEL_GLITCHTIP_TOKENS`) |
+
+What it opens or resolves carries the label `caught_up`. A source it can't read is skipped and
+logged ("catch-up: … unreadable"), never taken as nothing firing. Not caught up yet: budget
+alerts (the tool's own hourly cost review still sees overspend) and image vulnerability findings
+(Inspector, Security Command Center, Defender).
 
 **In production, each session runs in a sandbox of its own** (`valxel_sdlc/session_runner.py`,
 `VALXEL_SESSION_EXECUTOR=kubernetes`; strict mode requires it in live mode). The tool claims a fresh

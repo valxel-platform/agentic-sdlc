@@ -167,12 +167,13 @@ CAPS = [
         "incidents",
         "Incidents and signals",
         "Signals from alerts, errors and tickets, worked into incidents to a postmortem; paging, alarms, change"
-        " receipts, lookback.",
+        " receipts, lookback, catching up after downtime.",
         [
             "ops.incident",
             "ops.signals",
             "ops.signal_tokens",
             "ops.alarms",
+            "ops.catch_up",
             "ops.error_tracking",
             "ops.trace_evidence",
             "ops.paging",

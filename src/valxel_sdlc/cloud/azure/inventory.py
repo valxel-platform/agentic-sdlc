@@ -59,6 +59,31 @@ class AzureResources:
         return [{"arn": r["id"], "resource": r["tags"].get(RESOURCE, ""), "feature": r["tags"].get(FEATURE, "")}
                 for r in self._found(product_id, account)]
 
+    def firing(self, *, account: str, region: str = "") -> list[dict]:
+        """Every metric alert fired in the subscription, in the common alert schema an action group
+        sends (ops.signals.from_azure_monitor keeps Valxel's: the rule's description says whose).
+        Reader is enough: both are Resource Graph tables."""
+        alerts = self.query(account, "alertsmanagementresources "
+                                     "| where properties.essentials.monitorCondition == 'Fired' "
+                                     "| project id, e = properties.essentials")
+        rules = {str(r.get("id", "")).lower(): r for r in self.query(
+            account, "resources | where type =~ 'microsoft.insights/metricalerts' "
+                     "| project id, name, description = tostring(properties.description)")}
+        out = []
+        for a in alerts:
+            e = dict(a.get("e") or {})
+            rule = rules.get(str(e.get("alertRule") or "").lower())
+            if rule is None:
+                continue
+            out.append({"schemaId": "azureMonitorCommonAlertSchema", "data": {"essentials": {
+                "monitorCondition": "Fired", "description": rule.get("description") or "",
+                # shortcut: the webhook's target IDs may differ in case; a mismatch only means the
+                # catch-up's signal and the webhook's are two entries for one alarm until the next run.
+                "alertTargetIDs": [str(e.get("targetResource") or "")], "alertRule": rule.get("name") or "",
+                "severity": str(e.get("severity") or ""), "alertId": str(a.get("id") or ""),
+                "firedDateTime": str(e.get("startDateTime") or "")}}})
+        return out
+
 
 def from_env(env: Any = None, connect: Any = None) -> AzureResources | None:
     from .accounts import AzureConnect
