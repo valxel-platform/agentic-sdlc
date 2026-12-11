@@ -55,6 +55,7 @@ def from_alertmanager(payload: dict) -> list[dict]:
             "detail": ann.get("description") or "",
             "fingerprint": f"prometheus:{a.get('fingerprint') or labels.get('alertname', '')}",
             "url": a.get("generatorURL") or "", "at": a.get("startsAt") or now(),
+            "seen": now(),  # Grafana resends a firing alert every repeat interval (ops/catch_up.py)
             "labels": {k: str(v) for k, v in labels.items()},
         })
     return out
