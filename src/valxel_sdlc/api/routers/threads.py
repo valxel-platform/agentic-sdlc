@@ -13,7 +13,19 @@ from ...web.auth import (
     User,
     can_decide,
 )
-from ..models import InitiativeIn, StartCandidateIn, InceptionIn, ReleaseIn, NotifyIn, WatchIn, RequestIn, StartIn, ShipIn
+from ..models import (
+    InceptionIn,
+    InitiativeIn,
+    NotifyIn,
+    ProgramIn,
+    RecoveryIn,
+    ReleaseIn,
+    RequestIn,
+    ShipIn,
+    StartCandidateIn,
+    StartIn,
+    WatchIn,
+)
 
 
 def build(ctx: SimpleNamespace) -> APIRouter:
@@ -22,6 +34,10 @@ def build(ctx: SimpleNamespace) -> APIRouter:
     current_user = ctx.current_user
     founder_of = ctx.founder_of
     member_of = ctx.member_of
+    lanes_for = ctx.lanes_for
+    may_start = ctx.may_start
+    role_in = ctx.role_in
+    admin_of = ctx.admin_of
 
     @api.post("/initiatives", status_code=201)
     def create_initiative(body: InitiativeIn, user: User = Depends(current_user)) -> dict:
@@ -33,6 +49,93 @@ def build(ctx: SimpleNamespace) -> APIRouter:
         except GovernanceError as exc:
             raise HTTPException(424, f"Product governance could not be loaded: {exc}") from exc
         return {"feature_id": iid}
+
+    # --- programs: initiatives across a workspace's domains (ADR 0016) ---
+    def _program_workspaces(user: User) -> list[str]:
+        """Workspaces whose programs the person sees: those of the products they see."""
+        reg = eng().services.settings.registry
+        return sorted({reg[p].workspace for p in lanes_for(user) if p in reg})
+
+    @api.post("/programs", status_code=201)
+    def create_program(body: ProgramIn, user: User = Depends(current_user)) -> dict:
+        from ...estate import EstateError, domains_in
+        from ...integrations.recover import RecoverError
+        from ...roadmap.sequence import SequenceError
+
+        mine = [p for p in domains_in(eng().services.settings, body.workspace) if p in lanes_for(user)]
+        if not mine:  # not a member of any of its products: as if it didn't exist
+            raise HTTPException(404, f"Unknown workspace {body.workspace}")
+        may_start(user, mine[0])  # viewers see programs but don't start them
+        try:
+            pid = eng().create_program(workspace=body.workspace, title=body.title, request=body.request,
+                                       changes=[c.model_dump() for c in body.changes],
+                                       contracts=[c.model_dump() for c in body.contracts],
+                                       plans=[p.model_dump() for p in body.plans],
+                                       created_by=user.login, background=True)
+        except EstateError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        except SequenceError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        except RecoverError as exc:
+            raise HTTPException(502, str(exc)) from exc
+        return {"program_id": pid}
+
+    @api.get("/programs")
+    def programs(user: User = Depends(current_user)) -> list[dict]:
+        return eng().program_summaries(_program_workspaces(user))
+
+    @api.get("/programs/{program_id}")
+    def program(program_id: str, user: User = Depends(current_user)) -> dict:
+        try:
+            v = eng().program_view(program_id)
+        except KeyError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        if v["workspace"] not in _program_workspaces(user):
+            raise HTTPException(404, f"Unknown program {program_id}")
+        return v
+
+    # --- recoveries: reading a workspace's existing systems with Recover (ADR 0016) ---
+    def _member_workspaces(user: User) -> list[str]:
+        """Workspaces the person belongs to, whether or not they have products yet."""
+        return sorted(w for w, role in (user.roles or {}).items() if role)
+
+    @api.post("/recoveries", status_code=201)
+    def create_recovery(body: RecoveryIn, user: User = Depends(current_user)) -> dict:
+        from ...integrations.recover import RecoverError
+
+        if not role_in(user, body.workspace):  # not a member: as if it didn't exist
+            raise HTTPException(404, f"Unknown workspace {body.workspace}")
+        if not user.matches(f"group:{body.workspace}/architecture"):
+            admin_of(user, body.workspace)  # its admins or Architecture start one; another architect approves it
+        try:
+            rid = eng().create_recovery(workspace=body.workspace, repos=body.repos, prefix=body.prefix,
+                                        estate_org=body.estate_org, created_by=user.login, background=True)
+        except RecoverError as exc:
+            raise HTTPException(503, str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return {"recovery_id": rid}
+
+    @api.get("/recoveries")
+    def recoveries(user: User = Depends(current_user)) -> list[dict]:
+        return eng().recovery_summaries(_member_workspaces(user))
+
+    @api.get("/recoveries/coverage")
+    def recovery_coverage(workspace: str, user: User = Depends(current_user)) -> list[dict]:
+        """The repos already recovered in a workspace: what the next batch needn't name."""
+        if not role_in(user, workspace):
+            raise HTTPException(404, f"Unknown workspace {workspace}")
+        return eng().recovered_repos(workspace)
+
+    @api.get("/recoveries/{recovery_id}")
+    def recovery(recovery_id: str, user: User = Depends(current_user)) -> dict:
+        try:
+            v = eng().recovery_view(recovery_id)
+        except KeyError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        if not role_in(user, v["workspace"]):
+            raise HTTPException(404, f"Unknown recovery {recovery_id}")
+        return v
 
     @api.get("/me/notifications")
     def my_notifications(user: User = Depends(current_user)) -> dict:
@@ -211,8 +314,14 @@ def build(ctx: SimpleNamespace) -> APIRouter:
             org = body.org
         v = Vision(name=body.name, org=org, vision=body.vision, goals=body.goals, users=body.users,
                    constraints=body.constraints, budget_usd=body.budget_usd, product_id=body.product_id,
-                   existing=existing, research_depth=body.research, workspace="" if existing else body.workspace)
-        return {"feature_id": eng().create_inception(v, created_by=user.login, background=True)}
+                   existing=existing, research_depth=body.research, workspace="" if existing else body.workspace,
+                   estate_org=body.estate_org, architects=list(body.architects))
+        from ...estate import EstateError
+
+        try:
+            return {"feature_id": eng().create_inception(v, created_by=user.login, background=True)}
+        except EstateError as exc:  # its workspace's second domain, and no estate yet (ADR 0016)
+            raise HTTPException(409, str(exc)) from exc
 
     @api.get("/inceptions")
     def inceptions(user: User = Depends(current_user)) -> list[dict]:

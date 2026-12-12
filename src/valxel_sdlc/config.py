@@ -146,6 +146,18 @@ class RegistryEntry:
     data_class: str
     workspace: str
     kind: str = "product"
+    # The workspace's domain map entry this product came from (estate-governance/domains/<id>.yaml);
+    # "" in a workspace with one domain and no estate (valxel_sdlc.estate).
+    domain: str = ""
+
+
+@dataclass(frozen=True)
+class WorkspaceEntry:
+    """What the registry says about a workspace itself: where its estate repo is, once it has more
+    than one domain (valxel_sdlc.estate). A workspace without an entry has one domain and no estate."""
+
+    workspace: str
+    estate: RepoPointer | None = None
 
 
 @dataclass(frozen=True)
@@ -262,6 +274,8 @@ class Settings:
     skills_dir: str = ""
     # Product inception: {starters: [...], council: [...], budget_usd} (registry.yaml `inception`).
     inception: dict = field(default_factory=dict)
+    # Workspaces with an estate (registry.yaml `workspaces`): valxel_sdlc.estate.
+    workspaces: dict[str, WorkspaceEntry] = field(default_factory=dict)
     # The platform's default alert rules; unset, alert-rules.yaml next to the AWS catalog.
     platform_alert_rules_path: str = ""
     # Tiers, headroom and starting throughput for capacity plans; unset, capacity.yaml next to the AWS catalog.
@@ -355,9 +369,17 @@ def load_settings(
             data_class=p["data_class"],
             workspace=p["workspace"],
             kind=p.get("kind", "product"),
+            domain=str(p.get("domain") or ""),
         )
         for pid, p in reg["products"].items()
     }
+    workspaces = {}
+    for ws, w in (reg.get("workspaces") or {}).items():
+        e = (w or {}).get("estate")
+        ptr = None
+        if e:
+            ptr = RepoPointer(org=e["org"], repo=e.get("repo", "estate-governance"), ref=e.get("ref", "main"))
+        workspaces[ws] = WorkspaceEntry(workspace=ws, estate=ptr)
     settings = Settings(
         mode=(mode or os.environ.get("VALXEL_MODE") or "stub").lower(),
         database_url=database_url if database_url is not None else (_secret("DATABASE_URL") or None),
@@ -401,6 +423,7 @@ def load_settings(
         plugins=_load_plugins(config_file(cfg_dir, "plugins.yaml")),
         skills_dir=os.environ.get("VALXEL_SKILLS_DIR", ""),
         inception=dict(reg.get("inception") or {}),
+        workspaces=workspaces,
     )
     from .models import validate
 

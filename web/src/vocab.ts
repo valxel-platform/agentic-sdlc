@@ -110,9 +110,13 @@ export function threadPath(id: string): string {
         ? `/products/${id}`
         : kind === "REV"
           ? `/reviews/${id}`
-          : kind === "INC"
-            ? `/incidents/${id}`
-            : `/features/${id}`;
+          : kind === "PRG"
+            ? `/programs/${id}`
+            : kind === "RCV"
+              ? `/recoveries/${id}`
+              : kind === "INC"
+                ? `/incidents/${id}`
+                : `/features/${id}`;
 }
 
 export function gateLabel(gate?: string): string {

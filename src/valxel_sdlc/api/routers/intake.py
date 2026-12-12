@@ -204,7 +204,12 @@ def build(ctx: SimpleNamespace) -> APIRouter:
                            users=[] if d.users == AGENT_PROPOSES else [d.users], budget_usd=d.budget_usd,
                            attachments_text="", research_depth=d.research or "quick", workspace=s.workspace,
                            cloud=cloud)
-                s.feature_id = eng().create_inception(v, created_by=user.login, background=True)
+                from ...estate import EstateError
+
+                try:
+                    s.feature_id = eng().create_inception(v, created_by=user.login, background=True)
+                except EstateError as exc:  # its workspace's second domain, and no estate yet (ADR 0016)
+                    raise HTTPException(409, str(exc)) from exc
                 s.kind, what = "inception", "a new product: research first, then the brief for the product council"
         except GovernanceError as exc:
             raise HTTPException(424, f"Product governance could not be loaded: {exc}") from exc

@@ -1,0 +1,6 @@
+id: shop
+name: Shop
+org: acme-shop
+owners: [acme-shop/product-owners]
+product: SHOP
+purpose: The storefront, carts and checkout.
