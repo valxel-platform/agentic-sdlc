@@ -167,7 +167,7 @@ CAPS = [
         "incidents",
         "Incidents and signals",
         "Signals from alerts, errors and tickets, worked into incidents to a postmortem; paging, alarms, change"
-        " receipts, lookback, catching up after downtime.",
+        " receipts, lookback, catching up after downtime, synthetic checks.",
         [
             "ops.incident",
             "ops.signals",
@@ -179,6 +179,7 @@ CAPS = [
             "ops.paging",
             "ops.lookback",
             "ops.servicenow",
+            "ops.synthetic",
         ],
     ),
     (

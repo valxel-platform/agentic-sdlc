@@ -1525,6 +1525,16 @@ protection. `valxel_sdlc.upkeep` handles those, by the `upkeep:` policy in `conf
 
 `valxel upkeep sweep|tick|list` runs the same by hand.
 
+## Synthetic checks: can users reach the product?
+
+Every minute the tool requests the product's production BFF (its only way in from outside) at the
+address OpenChoreo gives it, without credentials and without following redirects. Any answer below
+500 counts as up, so a 401 or 404 at the root is fine; a DNS, TLS or connection error, a timeout or
+a 5xx is a failure. Three failures in a row open a SEV1 incident (source `synthetic`), which is what
+catches an expired certificate, a broken DNS record or a gateway that stopped routing, when no
+metric inside the product changes. The next success resolves it. Products without a BFF aren't
+probed.
+
 ## One incident per failure
 
 A failure people see in the app and the error behind it arrive as separate signals from different

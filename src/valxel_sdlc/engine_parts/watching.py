@@ -188,7 +188,7 @@ class WatchingMixin:
     def watcher_jobs(self) -> list:
         """The watcher's housekeeping, and how often each runs (watcher_jobs.py records how it goes)."""
         from .. import standards_upkeep
-        from ..ops import catch_up
+        from ..ops import catch_up, synthetic
         from ..watcher_jobs import DAILY, Job
 
         return [
@@ -197,6 +197,8 @@ class WatchingMixin:
             Job("check_tool_metrics", self._metrics_checker().run, 300, stale_hours=1),  # alerts (metrics.py)
             # Alerts sent while the tool couldn't receive them, and resolutions it missed (T-196).
             Job("catch_up_signals", lambda: catch_up.run(self), 300, stale_hours=2),
+            # Each product's way in (its BFF), probed from outside every minute (T-190).
+            Job("synthetic_checks", lambda: synthetic.run(self), 60, stale_hours=1),
             Job("anchor_audit_chains", self._audit_anchorer().run, 3600, stale_hours=3),  # (audit_anchors.py)
             Job("snapshot_inventories", self.snapshot_inventories, DAILY),  # one inventory snapshot a day
             Job("collect_outcomes", self.collect_outcomes, DAILY),  # readouts and goal trends move daily
