@@ -155,7 +155,7 @@ def aws_plan(services, state: FeatureState, snap, ref) -> list[dict]:
         hld, snap.aws_catalog or {}, _resource_owner(snap), product_id=state["product_id"],
         feature_id=state["feature_id"], data_class=snap.product.data_class, code_sandboxes=sandboxes,
         existing=_existing_types(services, snap), reporting=reporting)
-    return out + realm_plan(services, state, snap, hld)
+    return out + realm_plan(services, state, snap, hld) + uptime_plan(services, state, snap)
 
 
 def realm_plan(services, state: FeatureState, snap, hld: str) -> list[dict]:
@@ -174,6 +174,67 @@ def realm_plan(services, state: FeatureState, snap, hld: str) -> list[dict]:
     return [{"name": f"{params['realm']}-realm", "type": access_model.RESOURCE_TYPE, "project": project,
              "namespace": namespace, "owner": owner, "stateful": True, "parameters": params, "sizes": {},
              "outputs": {"issuer": "the realm's issuer URL, which every API's token check is set to"}}]
+
+
+UPTIME_TYPE = "uptime-check"
+UPTIME_PATH = "/auth/me"  # every BFF answers it with 200, signed in or not (template-bff AuthController)
+
+
+def uptime_plan(services, state: FeatureState, snap) -> list[dict]:
+    """Can people reach the product from outside (T-190): one uptime-check Resource per BFF, the
+    product's only way in, until OpenChoreo already runs it. The cloud's own checker requests the
+    BFF's address once uptime_addresses sets it."""
+    from ..cloud import tags_for
+    from ..repo_policy import component_name
+
+    existing = _existing_types(services, snap)
+    rt = snap.product.runtime or {}
+    cloud = str((rt.get("cloud") or rt.get("aws") or {}).get("provider") or "aws")
+    owner = _resource_owner(snap)
+    out = []
+    for r in snap.product.repos or []:
+        if r.role != "bff":
+            continue
+        comp = component_name(snap.product, r.name)
+        name = f"{comp}-uptime"[:63].rstrip("-")
+        if name in existing:
+            continue
+        project, namespace = owner(r.name.split("/", 1)[-1])
+        out.append({"name": name, "type": UPTIME_TYPE, "project": project, "namespace": namespace, "owner": comp,
+                    "stateful": False, "sizes": {},
+                    "parameters": {"component": comp, "tags": tags_for(cloud, {
+                        "valxel:product": state["product_id"], "valxel:resource": name})},
+                    "outputs": {"id": "the cloud's check, from several places on the internet"}})
+    return out
+
+
+def uptime_addresses(services, state: FeatureState, stage: str) -> str:
+    """Once a stage's components are deployed: each uptime check's address there, the BFF's address
+    and UPTIME_PATH, so the cloud's checker starts. Re-binding is idempotent; production is re-bound
+    on behalf of the person who bound it at G6."""
+    done = []
+    for d in (state.get("deployments") or {}).values():
+        spec = d.get("spec") or {}
+        if d.get("kind") != "resource" or spec.get("type") != UPTIME_TYPE:
+            continue
+        env = d["env"]
+        try:
+            url = str(services.openchoreo.deployment(component=spec["parameters"]["component"], env=env,
+                                                     project=spec["project"], namespace=spec.get("namespace"))
+                      .get("url") or "")
+        except Exception:  # not deployed there yet: checked once it is
+            log.warning("no address for %s in %s", spec["parameters"]["component"], env, exc_info=True)
+            continue
+        if not url.startswith("https://"):
+            continue
+        production = stage == "production"
+        services.openchoreo.bind_resource(
+            name=spec["name"], env=env, size=d.get("size") or "small", project=spec["project"],
+            namespace=spec.get("namespace"), pipeline=tuple(d.get("pipeline") or PIPELINE), retain=False,
+            actor=d.get("bound_by") or f"agent:{stage}", actor_type="human" if production else "agent",
+            configs={"url": url.rstrip("/") + UPTIME_PATH})
+        done.append(f"{spec['parameters']['component']} at {url}")
+    return f"uptime checks on {', '.join(done)}" if done else ""
 
 
 def _existing_types(services, snap) -> dict[str, str]:

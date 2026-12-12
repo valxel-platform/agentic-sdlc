@@ -192,6 +192,7 @@ def test_every_role_trusts_only_valxel_with_the_external_id_and_acts_only_on_tag
         "CatalogAlarms": "alarm:vx-*", "ReadAlarms": "cloudwatch:DescribeAlarms",
         "AlarmRouting": "api-destination/vx-*", "AlarmRoutingConnectionSecret": "events!connection/vx-*",
         "PassAlarmRoutingRoleToEventBridge": "events.amazonaws.com",
+        "UptimeChecks": "route53:CreateHealthCheck",               # Route 53 has no tag conditions
     }
     for k in ("DeployRoleLite", "DeployRoleFull", "CrossplaneRole"):
         stmts = [s for p in roles[k]["Policies"] for s in p["PolicyDocument"]["Statement"]]

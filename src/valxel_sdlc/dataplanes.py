@@ -146,7 +146,7 @@ def plane_vars(product_id: str, kind: str, cloud: dict, s: dict, *, zones: int =
         "acme_email": s["acme_email"], "admin_cidrs": s["admin_cidrs"], "gitops_branch": s["gitops_branch"],
         # Non-production: spot, one zone; production: never spot, the region's zones.
         "nodes": {"min": 2 if prod else 1, "max": 10, "spot": not prod},
-        "cluster_vars": {"db_logins_image": s["db_logins_image"], "signals_url": s["signals_url"]},
+        "cluster_vars": {"db_logins_image": s["db_logins_image"], "signals_url": s.get("signals_url", "")},
     }
     account = onboarding.plane_accounts(cloud)[kind]
     if provider == "gcp":
