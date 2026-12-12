@@ -4,6 +4,7 @@
 # root wires them together and may use any of them.
 seams:
   intake: [intake, inception, attachments]
+  # roadmap.programs (ADR 0016) reaches domains only through records: intake, MCP and status events.
   roadmap: [roadmap, outcomes.read, outcomes.readouts, outcomes.review]  # reading and reviewing goals' metrics
   delivery: [graph, provisioning, provision_queue, repo_standards, standards_upkeep, break_glass, changeset_env,
              records, drafts, traceability, fit, mockups, sketch, prototype, preview, current_screens, screens, scaffolding,
@@ -16,7 +17,7 @@ seams:
 # (opens a PR, turns a flag off) does so only through the services it's handed, never a store or
 # client of its own. `quality` and `upkeep` are the packages' own modules (their policy): their
 # sources and services stay in delivery and ops.
-core: [template_contract, resources, outcomes, inception.formats, roadmap.record, ops.changes, ops.alert_rules,
+core: [template_contract, resources, outcomes, estate, inception.formats, roadmap.record, ops.changes, ops.alert_rules,
        capacity, repo_policy, repo_files, error_tracking_policy, governance.prs, duplicates, performance,
        sandboxes, jobs, agent_tools, acceptance, ops.cohorts, quality, upkeep, ops.rollout,
        environments, product_security, design_record, ops.remediation, ops.correlate, ops.cost_plan, ops.firing,

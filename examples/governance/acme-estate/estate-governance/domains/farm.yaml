@@ -1,0 +1,6 @@
+id: farm
+name: Farm
+org: acme-farm
+owners: [acme-farm/product-owners]
+product: FARM
+purpose: Field records and crop plans for growers.

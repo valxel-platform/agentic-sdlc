@@ -60,7 +60,8 @@ def check(state: dict, item: dict, decision: dict, data_class: str, limits) -> s
     """Raise SeparationOfDuties when the decider may not approve this; return 'checked' when the rule
     applied and they may, '' when it doesn't apply."""
     gate = str(item.get("gate") or "")
-    if item.get("type") not in ("gate", "handback") or not applies(limits, data_class, gate):
+    recovery_repos = item.get("kind") == "recovery" and gate == "repos"  # who asked doesn't approve what's read
+    if item.get("type") not in ("gate", "handback") or not (recovery_repos or applies(limits, data_class, gate)):
         return ""
     who = _norm(decision.get("approver", ""))
     approving = decision.get("decision") == "approve" or (
@@ -68,7 +69,13 @@ def check(state: dict, item: dict, decision: dict, data_class: str, limits) -> s
         and not _changed(item.get("content", ""), decision.get("artifact_content")))
     if approving and who and who in authors(state, item):
         rewrote = who == _norm(item.get("rewritten_by", "")) or who in _rewriters(state, item)
-        why = "you rewrote this document" if rewrote else "you started this feature"
+        why = (
+            "you rewrote this document"
+            if rewrote
+            else "you asked for it"
+            if recovery_repos
+            else "you started this feature"
+        )
         if getattr(limits, "separation_of_duties_waiver", False):
             if len((decision.get("waiver_reason") or "").strip()) >= WAIVER_MIN:
                 return "waived"

@@ -11,8 +11,12 @@ Initiatives and releases are Markdown with YAML front matter, like ADRs: people 
 the tool reads data. They change through pull requests, which the pipeline opens when an
 initiative is approved at its gate and when a release is created or completes.
 
-Scope is the product today. Ids carry the product (INI-CLN-1), goals may name a `parent`, and the
-`scope` field is reserved, so a portfolio level can sit above products later without a rewrite.
+Scope is the product, or the portfolio: a program (ADR 0016) is an initiative across a workspace's
+domains, kept in its estate repo (valxel_sdlc.estate) rather than any product's:
+
+    programs/ESTATE-PRG-1.md   scope: portfolio; its steps, waves, status and who approved it
+
+Each domain's share is an ordinary initiative in that product's roadmap, naming its `program`.
 """
 
 from __future__ import annotations
@@ -24,6 +28,9 @@ import yaml
 from ..agents.parse import section
 
 HORIZONS = ("now", "next", "later")
+SCOPES = ("product", "portfolio")
+PROGRAM_STATUSES = ("proposed", "approved", "active", "done", "dropped", "rolled_back")
+STEP_KINDS = ("change", "expand", "migrate", "contract")
 INITIATIVE_STATUSES = ("proposed", "approved", "active", "done", "dropped")
 RELEASE_MODELS = ("launch", "train")
 SHIP_MODELS = (*RELEASE_MODELS, "each")  # an initiative's: each = every feature ships on its own
@@ -97,7 +104,8 @@ def parse_initiative(text: str, path: str = "") -> dict | None:
         "release_model": model if model in SHIP_MODELS else "launch",
         "target_date": str(meta.get("target_date") or ""),
         "measure": str(meta.get("measure") or ""), "owner": str(meta.get("owner") or ""),
-        "scope": str(meta.get("scope") or "product"),
+        "scope": str(meta.get("scope") or "product") if str(meta.get("scope") or "product") in SCOPES else "product",
+        "program": str(meta.get("program") or ""),  # the portfolio program this initiative is a domain's share of
         "approved_by": str(meta.get("approved_by") or ""), "approved_at": str(meta.get("approved_at") or ""),
         # When the product council reviews whether its goal is moving (outcome loop, step 5).
         "review_by": str(meta.get("review_by") or ""),
@@ -109,7 +117,8 @@ def parse_initiative(text: str, path: str = "") -> dict | None:
 
 def render_initiative(i: dict, *, body: str = "") -> str:
     meta = {k: i.get(k) for k in ("id", "title", "goal", "horizon", "status", "budget_usd", "lanes", "release_model",
-                                  "target_date", "measure", "owner", "scope", "approved_by", "approved_at", "review_by")}
+                                  "target_date", "measure", "owner", "scope", "program", "approved_by", "approved_at",
+                                  "review_by")}
     meta = {k: v for k, v in meta.items() if v not in (None, "", [])}
     front = yaml.safe_dump(meta, sort_keys=False, allow_unicode=True).strip()
     if not body:
@@ -168,6 +177,70 @@ def update_initiative(text: str, changes: dict, review_line: str = "") -> str:
             body += f"\n\n## Reviews\n\n- {review_line}"
     front = yaml.safe_dump(meta, sort_keys=False, allow_unicode=True).strip()
     return f"---\n{front}\n---\n{body}\n"
+
+
+def parse_program(text: str, path: str = "") -> dict | None:
+    """programs/<id>.md: a portfolio initiative across domains (scope: portfolio)."""
+    sp = _split(text)
+    if not sp:
+        return None
+    meta, body = sp
+    status = str(meta.get("status") or "proposed").lower()
+    steps = []
+    for st in meta.get("steps") or []:
+        if isinstance(st, dict) and st.get("id") and st.get("domain"):
+            kind = str(st.get("kind") or "change").lower()
+            steps.append({"id": str(st["id"]), "domain": str(st["domain"]),
+                          "kind": kind if kind in STEP_KINDS else "change", "what": str(st.get("what") or ""),
+                          "contract": str(st.get("contract") or ""), "needs": [str(n) for n in st.get("needs") or []]})
+    return {"id": str(meta["id"]), "title": str(meta.get("title") or ""), "scope": "portfolio",
+            "workspace": str(meta.get("workspace") or ""),
+            "status": status if status in PROGRAM_STATUSES else "proposed", "steps": steps,
+            "waves": [[str(x) for x in w] for w in meta.get("waves") or []],
+            "children": {str(k): str(v) for k, v in (meta.get("children") or {}).items()},
+            "owner": str(meta.get("owner") or ""), "approved_by": str(meta.get("approved_by") or ""),
+            "approved_at": str(meta.get("approved_at") or ""), "outcome": section(body, "Outcome"), "path": path}
+
+
+def render_program(prog: dict, *, body: str = "") -> str:
+    meta = {k: prog.get(k) for k in ("id", "title", "workspace", "status", "owner", "approved_by", "approved_at")}
+    meta = {"scope": "portfolio", **{k: v for k, v in meta.items() if v not in (None, "", [])}}
+    meta["steps"] = [{k: v for k, v in st.items() if v not in (None, "", [])} for st in prog.get("steps") or []]
+    if prog.get("waves"):
+        meta["waves"] = prog["waves"]
+    if prog.get("children"):
+        meta["children"] = dict(prog["children"])
+    front = yaml.safe_dump(meta, sort_keys=False, allow_unicode=True).strip()
+    if not body:
+        body = (f"## Outcome\n\n{prog.get('outcome') or prog['title']}\n\n## Steps\n\n"
+                + "\n".join(f"- {st['id']} ({st['kind']}, {st['domain']}): {st.get('what', '')}"
+                             + (f" [needs: {', '.join(st['needs'])}]" if st.get("needs") else "")
+                             for st in prog.get("steps") or []) + "\n")
+    return f"---\n{front}\n---\n# {prog['id']}: {prog['title']}\n\n{body.strip()}\n"
+
+
+def program_path(program_id: str) -> str:
+    """Where a program's record lives in its estate repo; its other documents go in programs/<id>/."""
+    from ..estate import PROGRAMS_DIR
+
+    return f"{PROGRAMS_DIR}/{program_id}.md"
+
+
+def read_programs(services, workspace: str) -> dict:
+    """A workspace's programs at its estate repo's current head (valxel_sdlc.estate)."""
+    from ..estate import PROGRAMS_DIR, estate_of
+
+    ptr = estate_of(services.settings, workspace)
+    if ptr is None:
+        return {"repo": "", "sha": "", "programs": []}
+    src = services.governance.source
+    sha = src.resolve(ptr.org, ptr.repo, ptr.ref)
+    programs = []
+    for path in src.list(ptr.org, ptr.repo, PROGRAMS_DIR, sha):
+        prog = parse_program(src.read(ptr.org, ptr.repo, path, sha) or "", path) if path.endswith(".md") else None
+        if prog:
+            programs.append(prog)
+    return {"repo": ptr.full_name, "sha": sha, "programs": programs}
 
 
 ROADMAP_DIR = "roadmap"
