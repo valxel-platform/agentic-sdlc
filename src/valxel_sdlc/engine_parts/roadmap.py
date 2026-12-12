@@ -959,7 +959,7 @@ class RoadmapMixin:
             return ""
         for row in self._rows(PRODUCT_ID, "recovery"):
             s = self._state(row["feature_id"])
-            if s.get("workspace") != workspace:
+            if (s.get("workspace") or row.get("workspace")) != workspace:  # a just-created one has no state yet
                 continue
             fid, status = row["feature_id"], s.get("status", "awaiting_scope")
             if status == "recorded" and s.get("estate_repo"):
