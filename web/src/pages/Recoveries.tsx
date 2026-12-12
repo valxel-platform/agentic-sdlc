@@ -16,15 +16,27 @@ const STATUS: Record<string, string> = {
 };
 
 function Start({ me }: { me: Me }) {
+  // a workspace's admins or its Architecture group start one; another architect approves what's read
   const admin = Object.entries(me.roles ?? {})
-    .filter(([, role]) => role === "admin" || role === "owner")
+    .filter(
+      ([ws, role]) =>
+        role === "admin" || role === "owner" || (me.groups ?? []).includes(`${ws}/architecture`),
+    )
     .map(([ws]) => ws);
   const [workspace, setWorkspace] = useState(admin[0] ?? "");
   const [repos, setRepos] = useState("");
   const [prefix, setPrefix] = useState("");
   const [estateOrg, setEstateOrg] = useState("");
   const [err, setErr] = useState("");
+  const [covered, setCovered] = useState<{ repo: string; recovery: string }[]>([]);
   const nav = useNavigate();
+  useEffect(() => {
+    if (!workspace) return;
+    api
+      .recoveryCoverage(workspace)
+      .then(setCovered)
+      .catch(() => setCovered([]));
+  }, [workspace]);
   if (admin.length === 0) return null;
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -56,6 +68,20 @@ function Start({ me }: { me: Me }) {
           ))}
         </select>
       </label>
+      {covered.length > 0 && (
+        <details className="small">
+          <summary>
+            {covered.length} repos already recovered in {workspace}: the next batch needn't name them
+          </summary>
+          <ul className="plain-list">
+            {covered.map((c) => (
+              <li key={c.repo}>
+                {c.repo} <Link to={`/recoveries/${c.recovery}`}>{c.recovery}</Link>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
       <label>
         Repos (org/repo, one per line)
         <textarea value={repos} onChange={(e) => setRepos(e.target.value)} rows={4} required />
@@ -74,7 +100,7 @@ function Start({ me }: { me: Me }) {
         </p>
       )}
       <button className="btn" type="submit">
-        Ask to recover them
+        {covered.length > 0 ? "Ask to recover this batch" : "Ask to recover them"}
       </button>
     </form>
   );
@@ -124,6 +150,58 @@ function List({ me }: { me: Me }) {
   );
 }
 
+const GATE: Record<string, { ask: string; yes: string }> = {
+  repos: { ask: "Approve which repos Recover reads", yes: "Approve" },
+  domains: { ask: "Approve the domain map", yes: "Approve" },
+  retry: { ask: "Recover's job failed: start it again?", yes: "Retry" },
+};
+
+function Gate({ id, g, onDone }: { id: string; g: Recovery["pending"][number]; onDone: () => void }) {
+  const [org, setOrg] = useState("");
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const yes = (g.allowed ?? []).find((a) => a !== "abort") ?? "approve";
+  const needsOrg = (g.needs ?? []).includes("estate_org");
+  const send = (decision: string) => {
+    setBusy(true);
+    api
+      .decide(id, g.interrupt_id, {
+        decision,
+        ...(decision === yes && needsOrg ? { estate_org: org.trim() } : {}),
+      })
+      .then(onDone)
+      .catch((x: Error) => setErr(x.message))
+      .finally(() => setBusy(false));
+  };
+  const what = GATE[g.gate ?? ""] ?? { ask: g.gate ?? "Decide", yes: "Approve" };
+  return (
+    <div className="panel" aria-label={what.ask}>
+      <p>
+        <strong>{what.ask}</strong>
+        {g.label && <span className="small muted"> · {g.label}</span>}
+      </p>
+      <p className="small muted">Decided by {(g.approvers ?? []).join(", ")}</p>
+      {needsOrg && (
+        <label>
+          GitHub org to create the estate in (this recovery found more than one domain)
+          <input value={org} onChange={(e) => setOrg(e.target.value)} placeholder="acme-estate" />
+        </label>
+      )}
+      {err && (
+        <p className="error-note" role="alert">
+          {err}
+        </p>
+      )}
+      <button className="btn" disabled={busy || (needsOrg && !org.trim())} onClick={() => send(yes)}>
+        {what.yes}
+      </button>{" "}
+      <button className="btn secondary" disabled={busy} onClick={() => send("abort")}>
+        Stop
+      </button>
+    </div>
+  );
+}
+
 function Detail({ id }: { id: string }) {
   const [r, setR] = useState<Recovery | null>(null);
   const [err, setErr] = useState("");
@@ -161,11 +239,21 @@ function Detail({ id }: { id: string }) {
           </Link>
         </div>
       </div>
-      {gates.length > 0 && (
-        <p className="panel">
-          Waiting for {gates.map((g) => `${g.gate === "repos" ? "the repos" : "the domain map"}`).join(", ")}{" "}
-          to be approved by {(gates[0].approvers ?? []).join(", ")}:{" "}
-          <Link to="/inbox">decide it in the inbox</Link>.
+      {gates.map((g) => (
+        <Gate key={g.interrupt_id} id={r.id} g={g} onDone={load} />
+      ))}
+      {r.delta.new && (
+        <p className="panel small">
+          Against the estate's map: {r.delta.new.length} new
+          {r.delta.new.length > 0 && ` (${r.delta.new.join(", ")})`},{" "}
+          {Object.keys(r.delta.changed ?? {}).length} with repos added, {(r.delta.unchanged ?? []).length}{" "}
+          unchanged.
+          {Object.entries(r.delta.changed ?? {}).map(([d, rs]) => (
+            <span key={d}>
+              {" "}
+              {d} adds {rs.join(", ")}.
+            </span>
+          ))}
         </p>
       )}
       {r.job.error && (
@@ -218,7 +306,18 @@ function Detail({ id }: { id: string }) {
             <li key={x}>{x}</li>
           ))}
         </ul>
+        {r.repos.length > 20 && (
+          <p className="small muted">
+            Read in batches of 20, each with tokens made when it starts; batch {r.batch + 1} of{" "}
+            {Math.ceil(r.repos.length / 20)}.
+          </p>
+        )}
         {r.estate_repo && <p className="small muted">The estate repo, if approved: {r.estate_repo}</p>}
+        {r.status === "recorded" && (
+          <p>
+            <Link to="/recoveries">Recover another batch in this workspace</Link>
+          </p>
+        )}
       </section>
     </>
   );

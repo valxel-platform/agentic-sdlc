@@ -678,13 +678,14 @@ class FeatureEngine(WatchingMixin, RoadmapMixin, OperationsMixin, CostsMixin, Re
     def _separation(self, feature_id: str, item: dict, d: dict) -> None:
         """Whoever wrote the work doesn't approve it (valxel_sdlc.separation): every way a decision
         arrives comes through here. Recorded on the decision when the rule applied."""
-        if item.get("type") not in ("gate", "handback") or kind_of(feature_id) != "feature":
+        kind = kind_of(feature_id)
+        if item.get("type") not in ("gate", "handback") or kind not in ("feature", "recovery"):
             d.pop("waiver_reason", None)
             return
         from . import separation
 
         state = self._state(feature_id)
-        data_class = self.services.feature_snapshot(state).product.data_class
+        data_class = self.services.feature_snapshot(state).product.data_class if kind == "feature" else ""
         result = separation.check(state, item, d, data_class, self.services.settings.limits)
         if result:
             d["separation"] = result

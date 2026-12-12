@@ -927,6 +927,11 @@ class RoadmapMixin:
         bad = [r for r in repos if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+", r)]
         if not repos or bad:
             raise ValueError(f"Name repos as org/repo: {', '.join(bad) or 'none given'}")
+        if busy := self._estate_in_flight(workspace):
+            raise ValueError(
+                f"{busy} may create {workspace}'s estate and its registry pull request isn't merged yet: "
+                "start the next batch once it is, so the workspace doesn't get two estates"
+            )
         title = f"Recover {len(repos)} repos in {', '.join(sorted({r.split('/', 1)[0] for r in repos}))}"
         tid = self._new_id(PRODUCT_ID, "recovery", title, workspace=workspace)
         inp = {
@@ -943,6 +948,38 @@ class RoadmapMixin:
         self.bus.publish({"type": "feature.created", "feature_id": tid, "product_id": PRODUCT_ID})
         (self._submit if background else self._execute)(tid, inp)
         return tid
+
+    def _estate_in_flight(self, workspace: str) -> str:
+        """A recovery in a workspace with no estate yet that may still create one: unfinished, or
+        recorded with an estate whose registry entry isn't merged. '' when there's none."""
+        from .. import estate
+        from ..roadmap.recovery import PRODUCT_ID
+
+        if estate.estate_of(self.services.settings, workspace) is not None:
+            return ""
+        for row in self._rows(PRODUCT_ID, "recovery"):
+            s = self._state(row["feature_id"])
+            if s.get("workspace") != workspace:
+                continue
+            fid, status = row["feature_id"], s.get("status", "awaiting_scope")
+            if status == "recorded" and s.get("estate_repo"):
+                return fid
+            if status == "failed" and (self.pending(fid) or self.is_running(fid)):  # its retry gate is open
+                return fid
+            if status not in ("recorded", "dropped", "failed"):
+                return fid
+        return ""
+
+    def recovered_repos(self, workspace: str) -> list[dict]:
+        """The repos a workspace's recorded recoveries read, and which recovery read each last."""
+        from ..roadmap.recovery import PRODUCT_ID
+
+        out: dict[str, str] = {}
+        for row in self._rows(PRODUCT_ID, "recovery"):
+            s = self._state(row["feature_id"])
+            if s.get("workspace") == workspace and s.get("status") == "recorded":
+                out |= dict.fromkeys(s.get("repos") or [], row["feature_id"])
+        return [{"repo": r, "recovery": rid} for r, rid in sorted(out.items())]
 
     def recovery_summaries(self, workspaces: list[str] | None = None) -> list[dict]:
         from ..roadmap.recovery import PRODUCT_ID
@@ -979,6 +1016,8 @@ class RoadmapMixin:
             "prefix": s.get("prefix", ""),
             "estate_org": s.get("estate_org", ""),
             "estate_repo": s.get("estate_repo", ""),
+            "batch": s.get("batch") or 0,
+            "delta": s.get("delta") or {},
             "job": s.get("job") or {},
             "record": s.get("record") or {},
             "domains": [
@@ -993,7 +1032,7 @@ class RoadmapMixin:
                 for did, d in sorted((s.get("domains") or {}).items())
             ],
             "pending": [
-                {k: p.get(k) for k in ("interrupt_id", "type", "gate", "wait", "label", "approvers")}
+                {k: p.get(k) for k in _PENDING_KEYS}
                 for p in self.pending(recovery_id)
             ],
             "events": (s.get("events") or [])[-30:],
@@ -1008,11 +1047,13 @@ class RoadmapMixin:
         except RecoverError as exc:
             log.warning("%s: Recover job %s: %s", packet.get("feature_id"), packet["job_id"], exc)
             return None  # unreachable for now: the watcher asks again
-        summary = {k: job.get(k) for k in ("stage", "repos", "error", "counts")}
+        summary = {k: job.get(k) for k in ("stage", "repos", "error", "counts", "updated_at")}
         if job.get("stage") == "done":
             return {"status": "success", "job": summary}
         if job.get("stage") == "failed":
             return {"status": "failure", "job": summary, "reason": str(job.get("error") or "the job failed")}
+        if stalled := _stalled(job.get("updated_at")):
+            return {"status": "failure", "job": summary, "reason": stalled}
         return None
 
     def _program_waits(self, packet: dict) -> dict | None:
@@ -1073,3 +1114,19 @@ def summary_line(counts: dict, total: int, musts: list, missing: list) -> str:
     if musts:
         parts.append(f"must-haves {len(musts) - len(missing)} of {len(musts)} ready")
     return "; ".join(parts)
+
+
+_PENDING_KEYS = ("interrupt_id", "type", "gate", "wait", "label", "approvers", "allowed", "needs")
+RECOVER_STALL_S = 30 * 60  # Recover saves its job after every mapped unit: this long without one, it's stuck
+
+
+def _stalled(updated_at, now=None) -> str:
+    """Why a Recover job counts as stalled, or '' while it's still moving (or doesn't say)."""
+    try:
+        at = datetime.fromisoformat(str(updated_at).replace("Z", "+00:00"))
+    except ValueError:
+        return ""
+    if at.tzinfo is None:
+        at = at.replace(tzinfo=UTC)
+    idle = ((now or datetime.now(UTC)) - at).total_seconds()
+    return f"stalled: no progress from Recover for {int(idle // 60)} minutes" if idle > RECOVER_STALL_S else ""

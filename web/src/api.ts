@@ -1907,6 +1907,8 @@ export interface Recovery {
   prefix: string;
   estate_org: string;
   estate_repo: string;
+  batch: number;
+  delta: { new?: string[]; changed?: Record<string, string[]>; unchanged?: string[] };
   job: { stage?: string; error?: string | null };
   record: Record<string, unknown>;
   domains: {
@@ -1924,12 +1926,19 @@ export interface Recovery {
     wait?: string;
     label?: string;
     approvers?: string[];
+    allowed?: string[];
+    needs?: string[];
   }[];
 }
 
 export const api = {
   recoveries: () => request<RecoverySummary[]>("GET", "/recoveries"),
   recovery: (id: string) => request<Recovery>("GET", `/recoveries/${encodeURIComponent(id)}`),
+  recoveryCoverage: (workspace: string) =>
+    request<{ repo: string; recovery: string }[]>(
+      "GET",
+      `/recoveries/coverage?workspace=${encodeURIComponent(workspace)}`,
+    ),
   startRecovery: (body: { workspace: string; repos: string[]; prefix: string; estate_org: string }) =>
     request<{ recovery_id: string }>("POST", "/recoveries", body),
   programs: () => request<ProgramSummary[]>("GET", "/programs"),

@@ -32,6 +32,8 @@ const recovery: Recovery = {
   prefix: "acme-",
   estate_org: "acme-estate",
   estate_repo: "acme-estate/estate-governance",
+  batch: 0,
+  delta: { new: ["pay"], changed: { orders: ["acme-orders/web"] }, unchanged: [] },
   job: { stage: "done" },
   record: {},
   domains: [
@@ -52,7 +54,16 @@ const recovery: Recovery = {
       record_supports: "",
     },
   ],
-  pending: [{ interrupt_id: "i", type: "gate", gate: "domains", approvers: ["group:wrkspc-a/architecture"] }],
+  pending: [
+    {
+      interrupt_id: "i",
+      type: "gate",
+      gate: "domains",
+      approvers: ["group:wrkspc-a/architecture"],
+      allowed: ["approve", "abort"],
+      needs: ["estate_org"],
+    },
+  ],
 };
 
 function at(path: string, me: Me) {
@@ -74,6 +85,7 @@ describe("RecoveriesPage", () => {
 
   it("lets a workspace admin ask to recover repos", async () => {
     (api.recoveries as unknown as MockFn).mockResolvedValue([]);
+    (api.recoveryCoverage as unknown as MockFn).mockResolvedValue([]);
     (api.startRecovery as unknown as MockFn).mockResolvedValue({ recovery_id: "ESTATE-RCV-2" });
     at("/recoveries", admin);
     expect(await screen.findByText("No recoveries yet.")).toBeInTheDocument();
@@ -92,6 +104,17 @@ describe("RecoveriesPage", () => {
     );
   });
 
+  it("lets an architect start the next batch, listing what's already recovered", async () => {
+    (api.recoveries as unknown as MockFn).mockResolvedValue([]);
+    (api.recoveryCoverage as unknown as MockFn).mockResolvedValue([
+      { repo: "acme-pay/ledger", recovery: "ESTATE-RCV-1" },
+    ]);
+    at("/recoveries", { ...member, groups: ["wrkspc-a/architecture"] } as Me);
+    expect(await screen.findByText(/1 repos already recovered in wrkspc-a/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Ask to recover this batch" })).toBeInTheDocument();
+    expect(api.recoveryCoverage).toHaveBeenCalledWith("wrkspc-a");
+  });
+
   it("offers no form to a member who isn't an admin", async () => {
     (api.recoveries as unknown as MockFn).mockResolvedValue([]);
     at("/recoveries", member);
@@ -105,7 +128,26 @@ describe("RecoveriesPage", () => {
     expect(await screen.findByRole("heading", { name: recovery.title })).toBeInTheDocument();
     expect(screen.getByRole("rowheader", { name: "orders" })).toBeInTheDocument();
     expect(screen.getByText("L0 only")).toBeInTheDocument();
-    expect(screen.getByText(/approved by group:wrkspc-a\/architecture/)).toBeInTheDocument();
+    expect(screen.getByText(/Decided by group:wrkspc-a\/architecture/)).toBeInTheDocument();
     expect(screen.getByText(/acme-estate\/estate-governance/)).toBeInTheDocument();
+    expect(screen.getByText(/orders adds acme-orders\/web/)).toBeInTheDocument();
+  });
+
+  it("asks for the estate's org before the domain map can be approved", async () => {
+    (api.recovery as unknown as MockFn).mockResolvedValue(recovery);
+    (api.decide as unknown as MockFn).mockResolvedValue({ accepted: true });
+    at("/recoveries/ESTATE-RCV-1", member);
+    const approve = await screen.findByRole("button", { name: "Approve" });
+    expect(approve).toBeDisabled();
+    fireEvent.change(screen.getByLabelText(/GitHub org to create the estate in/), {
+      target: { value: "acme-estate" },
+    });
+    fireEvent.click(approve);
+    await waitFor(() =>
+      expect(api.decide).toHaveBeenCalledWith("ESTATE-RCV-1", "i", {
+        decision: "approve",
+        estate_org: "acme-estate",
+      }),
+    );
   });
 });

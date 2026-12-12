@@ -282,9 +282,15 @@ products:
   run `valxel estate create --workspace wrkspc-acme --org acme-estate --architects acme-estate/architects`
   with the Provisioning App. Without `VALXEL_CONFIG_REPO` the registry change is shown instead.
 - **Recovering existing systems.** With `VALXEL_RECOVER_URL` and `VALXEL_RECOVER_API_KEY` (secret
-  store) set, a workspace admin starts a recovery (`POST /api/recoveries`); Recover
+  store) set, a workspace admin or architect starts a recovery (`POST /api/recoveries`); Recover
   (valxel-adoption/recover, `serve --per-workspace`) reads the repos its Architecture group
-  approved, with read-only tokens the tool mints per job, and the tool writes the domain map.
+  approved, 20 per job, with read-only tokens the tool mints as each job starts, and the tool
+  writes the domain map. Recover estates in batches: each later recovery adds repos, its domain map
+  gate shows what changes against the estate's map, and the Recoveries page lists what's already
+  read. A job cut off by a Recover restart is marked failed when Recover starts again, and one that
+  stops making progress for 30 minutes counts as stalled; either way the recovery's `retry` gate
+  starts it again, and Recover's cache keeps what it had already mapped. Until a workspace's estate
+  is registered, it takes one recovery at a time.
 - **Keeping it in step.** The domain map is the source. `valxel estate check` (and the watcher's
   daily `check_estates`, which tells the operators when it starts and stops failing) reports a
   registry line with no map entry, an organization that differs, a map entry naming a product that

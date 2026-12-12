@@ -1,9 +1,14 @@
 """A recovery: reading a workspace's existing systems with Recover, run as a LangGraph thread (ADR 0016).
 
-    repos gate (the workspace's Architecture group: which repos Recover may read)
-      -> start the Recover job, with a read-only token per org minted for these repos only
-      -> wait for the job -> fetch Recover's draft: domains, catalogs, what each record supports
-      -> domains gate (the Architecture group approves the domain map)
+    repos gate (the workspace's Architecture group: which repos Recover may read; not whoever asked)
+      -> start a Recover job for the next BATCH repos, with read-only tokens per org minted for them
+         just then (so a long recovery never outlives its tokens) -> wait for it -> the next batch
+         -> a job that fails or stalls: the retry gate (retry starts it again with fresh tokens;
+            what Recover already mapped is cached, so it picks up roughly where it stopped)
+      -> fetch Recover's draft: domains, catalogs, what each record supports, and what changed
+         against the estate's map (a later recovery adds repos to what earlier ones recorded)
+      -> domains gate (the Architecture group approves the domain map; it can name the estate's
+         org there if this recovery is the first to find a second domain)
       -> record: more than one domain, or an estate already there: the estate repo gets the
          map entries (at L0) and catalogs, by pull request; with no estate yet, this approval
          is what the provisioning worker creates the estate repo against. One domain and no
@@ -17,6 +22,7 @@ raises it, and the daily estate check reports a raised domain that isn't set up 
 from __future__ import annotations
 
 import operator
+import re
 from functools import partial
 from typing import Annotated, Any, TypedDict
 
@@ -29,6 +35,11 @@ from ..state import last
 
 PRODUCT_ID = "ESTATE"  # a recovery belongs to a workspace: ESTATE-RCV-<n>
 DECISIONS = ("approve", "abort")
+RETRY = ("retry", "abort")
+BATCH = 20  # repos per Recover job: each job's tokens are minted when it starts
+
+
+_ORG = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}")
 
 
 def architecture(workspace: str) -> list[str]:
@@ -54,8 +65,10 @@ class RecoveryState(TypedDict, total=False):
     prefix: str  # stripped from org names to get domain ids ("acme-")
     estate_org: str  # where the estate repo goes, if the recovery finds more than one domain
     estate_repo: Annotated[str, last]  # <estate_org>/estate-governance, when it's to be created
+    batch: Annotated[int, last]  # which BATCH of `repos` the current Recover job reads
     job_id: Annotated[str, last]
     job: Annotated[dict, last]
+    delta: Annotated[dict, last]  # against the estate's map: new domains, repos added to existing ones
     domains: Annotated[dict, last]  # Recover's map entries, by domain id
     catalogs: Annotated[dict, last]
     status: Annotated[str, last]  # awaiting_scope | recovering | awaiting_approval | recorded | dropped | failed
@@ -118,24 +131,31 @@ def repos_gate(services, state: RecoveryState) -> Command:
     )
 
 
+def batch_of(state: Any) -> list[str]:
+    b = state.get("batch") or 0
+    return state["repos"][b * BATCH : (b + 1) * BATCH]
+
+
 def start(services, state: RecoveryState) -> dict:
-    """Mint a read-only token per org for exactly these repos, and start the Recover job with them.
-    The tokens go to Recover with the job and are kept nowhere here."""
+    """Mint a read-only token per org for exactly this batch's repos, and start its Recover job with
+    them. The tokens go to Recover with the job and are kept nowhere here."""
+    repos = batch_of(state)
     tokens = getattr(services.github, "tokens", None)
     credentials = {}
     if tokens is not None and callable(getattr(tokens, "scoped", None)):
-        for org, names in by_org(state["repos"]).items():
+        for org, names in by_org(repos).items():
             credentials[f"github.com/{org}"] = tokens.scoped(org, names, {"contents": "read"})
-    job = services.recover.start(state["workspace"], state["repos"], credentials)
+    job = services.recover.start(state["workspace"], repos, credentials)
     return {
         "job_id": job["job_id"],
         "job": {k: job.get(k) for k in ("stage", "repos", "error")},
         "status": "recovering",
-        "events": [event("start", "job_started", job["job_id"], repos=len(state["repos"]))],
+        "events": [event("start", "job_started", job["job_id"], repos=len(repos), batch=state.get("batch") or 0)],
     }
 
 
 def wait_job(services, state: RecoveryState) -> Command:
+    b, n = state.get("batch") or 0, len(state["repos"])
     res = interrupt(
         {
             "type": "external",
@@ -145,20 +165,51 @@ def wait_job(services, state: RecoveryState) -> Command:
             "workspace": state["workspace"],
             "job_id": state["job_id"],
             "since": now(),
-            "label": f"Recover is reading {len(state['repos'])} repos",
+            "label": f"Recover is reading repos {b * BATCH + 1}-{min(n, (b + 1) * BATCH)} of {n}",
         }
     )
     job = res.get("job") or {}
     if res.get("status") != "success":
         return Command(
-            goto=END,
+            goto="retry_gate",
             update={
                 "status": "failed",
                 "job": job,
                 "events": [event("wait", "job_failed", res.get("reason") or str(job.get("error") or ""))],
             },
         )
+    if (b + 1) * BATCH < n:
+        return Command(
+            goto="start", update={"job": job, "batch": b + 1, "events": [event("wait", "batch_done", state["job_id"])]}
+        )
     return Command(goto="draft", update={"job": job, "events": [event("wait", "job_done", state["job_id"])]})
+
+
+def retry_gate(services, state: RecoveryState) -> Command:
+    """A failed or stalled job: start it again (fresh tokens; Recover's cache keeps what it mapped)."""
+    from ..gate_decisions import normalize
+
+    job = state.get("job") or {}
+    d = normalize(
+        interrupt(
+            _gate(
+                state,
+                "retry",
+                allowed=list(RETRY),
+                label=f"Recover's job failed: {str(job.get('error') or 'no reason given')[:300]}",
+            )
+        ),
+        RETRY,
+    )
+    rec = {"gate": "retry", "lane": state["workspace"], "at": now(), **d}
+    if d["decision"] != "retry":
+        return Command(
+            goto=END,
+            update={"gate_decisions": [rec], "events": [event("retry", "stopped", approver=d["approver"])]},
+        )
+    return Command(
+        goto="start", update={"gate_decisions": [rec], "events": [event("retry", "retried", approver=d["approver"])]}
+    )
 
 
 def draft(services, state: RecoveryState) -> dict:
@@ -171,15 +222,43 @@ def draft(services, state: RecoveryState) -> dict:
     return {
         "domains": domains,
         "catalogs": dict(d.get("catalogs") or {}),
+        "delta": delta(services, state["workspace"], domains) if has_estate else {},
         "estate_repo": estate_repo,
         "status": "awaiting_approval",
         "events": [event("draft", "drafted", f"{len(domains)} domains: {', '.join(sorted(domains))}")],
     }
 
 
+def _repos(d: dict) -> set[str]:
+    return {str(r.get("repo") or "") if isinstance(r, dict) else str(r) for r in d.get("repos") or []} - {""}
+
+
+def delta(services, ws: str, domains: dict) -> dict:
+    """What this recovery changes in the estate's map: domains it doesn't have, and repos added to
+    ones it has. Recover drafts the whole workspace, so a later batch's draft repeats the earlier ones."""
+    try:
+        have = {d["id"]: d for d in estate.read_estate(services, ws)["domains"]}
+    except Exception:  # noqa: BLE001 - map unreadable: everything reads as new
+        have = {}
+    new = sorted(did for did in domains if did not in have)
+    added = {did: sorted(_repos(d) - _repos(have[did])) for did, d in domains.items() if did in have}
+    changed = {did: rs for did, rs in added.items() if rs}
+    return {"new": new, "changed": changed, "unchanged": sorted(set(domains) - set(new) - set(changed))}
+
+
 def summary(state: Any) -> str:
     lines = []
+    dl = state.get("delta") or {}
+    if dl:
+        lines.append(
+            f"Against the estate's map: {len(dl['new'])} new, {len(dl['changed'])} with repos added, "
+            f"{len(dl['unchanged'])} unchanged (not listed)."
+        )
+        lines += [f"- {did}: adds {', '.join(rs)}" for did, rs in sorted(dl["changed"].items())]
+    shown = set(dl["new"]) if dl else None
     for did, d in sorted((state.get("domains") or {}).items()):
+        if shown is not None and did not in shown:
+            continue
         deps = ", ".join(sorted(d.get("depends_on") or {})) or "none"
         lines.append(
             f"- {did} ({d.get('org') or 'no org'}): {len(d.get('repos') or [])} repos; depends on {deps}; "
@@ -191,12 +270,14 @@ def summary(state: Any) -> str:
 def domains_gate(services, state: RecoveryState) -> Command:
     domains = state.get("domains") or {}
     has_estate = estate.estate_of(services.settings, state["workspace"]) is not None
-    findings = []
-    if len(domains) > 1 and not has_estate and not state.get("estate_repo"):
-        findings.append("More than one domain and no estate: start the recovery again naming estate_org")
-    allowed = DECISIONS if not findings else ("abort",)
+    needs_org = len(domains) > 1 and not has_estate and not state.get("estate_repo")
+    findings = (
+        ["More than one domain and no estate: approving needs estate_org, the GitHub org to create it in"]
+        if needs_org
+        else []
+    )
     where = (
-        "the estate repo " + (state.get("estate_repo") or "")
+        "the estate repo " + (state.get("estate_repo") or "in the org you name")
         if not has_estate and len(domains) > 1
         else "the workspace's estate repo"
         if has_estate
@@ -207,13 +288,13 @@ def domains_gate(services, state: RecoveryState) -> Command:
         "domains",
         domains=sorted(domains),
         findings=findings,
-        allowed=list(allowed),
+        needs=["estate_org"] if needs_org else [],
         preview=f"# {state['title']}\n\nEvery domain starts at L0. Approving writes the map to {where}.\n\n"
         f"{summary(state)}",
     )
     from ..gate_decisions import normalize
 
-    d = normalize(interrupt(packet), allowed)
+    d = normalize(interrupt(packet), DECISIONS)
     rec = {"gate": "domains", "lane": state["workspace"], "at": now(), **d}
     if d["decision"] != "approve":
         return Command(
@@ -224,10 +305,16 @@ def domains_gate(services, state: RecoveryState) -> Command:
                 "events": [event("domains", "dropped", d.get("feedback", ""), approver=d["approver"])],
             },
         )
-    return Command(
-        goto="record",
-        update={"gate_decisions": [rec], "events": [event("domains", "approved", approver=d["approver"])]},
-    )
+    org = str(d.get("estate_org") or "")
+    if needs_org and not _ORG.fullmatch(org):  # asked again: the map can't be recorded without it
+        return Command(
+            goto="domains_gate",
+            update={"events": [event("domains", "needs_estate_org", approver=d["approver"])]},
+        )
+    update: dict = {"gate_decisions": [rec], "events": [event("domains", "approved", approver=d["approver"])]}
+    if needs_org:
+        update |= {"estate_org": org, "estate_repo": f"{org}/{estate.DEFAULT_REPO}"}
+    return Command(goto="record", update=update)
 
 
 def _entries(state: Any) -> list[dict]:
@@ -335,9 +422,10 @@ def build_recovery_graph(services, checkpointer=None):
     g = StateGraph(RecoveryState)
     g.add_node("repos_gate", partial(repos_gate, services), destinations=("start", END))
     g.add_node("start", partial(start, services))
-    g.add_node("wait_job", partial(wait_job, services), destinations=("draft", END))
+    g.add_node("wait_job", partial(wait_job, services), destinations=("draft", "start", "retry_gate"))
+    g.add_node("retry_gate", partial(retry_gate, services), destinations=("start", END))
     g.add_node("draft", partial(draft, services))
-    g.add_node("domains_gate", partial(domains_gate, services), destinations=("record", END))
+    g.add_node("domains_gate", partial(domains_gate, services), destinations=("record", "domains_gate", END))
     g.add_node("record", partial(record, services))
     g.add_edge(START, "repos_gate")
     g.add_edge("start", "wait_job")

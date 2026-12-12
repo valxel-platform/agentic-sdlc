@@ -224,6 +224,8 @@ class DecisionIn(BaseModel):
     alert_verdicts: list[AlertVerdict] | None = Field(
         default=None, max_length=50,
         description="An incident's postmortem only: each SLO alert judged useful or noise, and missed alerts")
+    estate_org: str | None = Field(default=None, max_length=39, pattern=r"^[A-Za-z0-9][A-Za-z0-9-]*$",
+                                   description="A recovery's domain map: the GitHub org to create the estate in")
     comments: list[LineComment] | None = Field(default=None, max_length=50,
                                                description="Revise: comments on specific lines of the document")
 

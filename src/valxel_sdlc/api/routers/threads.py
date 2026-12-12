@@ -105,7 +105,8 @@ def build(ctx: SimpleNamespace) -> APIRouter:
 
         if not role_in(user, body.workspace):  # not a member: as if it didn't exist
             raise HTTPException(404, f"Unknown workspace {body.workspace}")
-        admin_of(user, body.workspace)  # its admins start one; its Architecture group approves it
+        if not user.matches(f"group:{body.workspace}/architecture"):
+            admin_of(user, body.workspace)  # its admins or Architecture start one; another architect approves it
         try:
             rid = eng().create_recovery(workspace=body.workspace, repos=body.repos, prefix=body.prefix,
                                         estate_org=body.estate_org, created_by=user.login, background=True)
@@ -118,6 +119,13 @@ def build(ctx: SimpleNamespace) -> APIRouter:
     @api.get("/recoveries")
     def recoveries(user: User = Depends(current_user)) -> list[dict]:
         return eng().recovery_summaries(_member_workspaces(user))
+
+    @api.get("/recoveries/coverage")
+    def recovery_coverage(workspace: str, user: User = Depends(current_user)) -> list[dict]:
+        """The repos already recovered in a workspace: what the next batch needn't name."""
+        if not role_in(user, workspace):
+            raise HTTPException(404, f"Unknown workspace {workspace}")
+        return eng().recovered_repos(workspace)
 
     @api.get("/recoveries/{recovery_id}")
     def recovery(recovery_id: str, user: User = Depends(current_user)) -> dict:

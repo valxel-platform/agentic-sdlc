@@ -130,28 +130,110 @@ def test_nothing_is_read_when_the_repos_are_refused(tmp_path, gov_root):
     assert eng.recovery_view(rid)["status"] == "dropped" and svc.recover.credentials == []
 
 
-def test_more_than_one_domain_without_an_estate_org_can_only_be_stopped(tmp_path, gov_root):
-    eng, _ = make(tmp_path, gov_root)
+def test_the_domain_map_gate_can_name_the_estate_org_when_the_recovery_didnt(tmp_path, gov_root, monkeypatch):
+    eng, svc = make(tmp_path, gov_root)
+    monkeypatch.setenv("VALXEL_CONFIG_REPO", "acme/config")
+    svc.github.files[("acme/config", "main", "config/registry.yaml")] = (
+        svc.settings.config_dir / "registry.yaml"
+    ).read_text()
     rid = eng.create_recovery(workspace="wrkspc-new", repos=REPOS, prefix="acme-", created_by="asha")
     approve(eng, rid, "repos")
     g = gate(eng, rid, "domains")
-    assert g["allowed"] == ["abort"] and "naming estate_org" in g["findings"][0]
+    assert g["allowed"] == ["approve", "abort"] and g["needs"] == ["estate_org"] and "estate_org" in g["findings"][0]
+    approve(eng, rid, "domains")  # no org: asked again, nothing written
+    g = gate(eng, rid, "domains")
+    assert eng._state(rid)["events"][-1]["kind"] == "needs_estate_org" and not svc.github.prs
+    eng.decide(rid, g["interrupt_id"], {"decision": "approve", "approver": "arch", "estate_org": "acme-estate"})
+    idle(eng)
+    v = eng.recovery_view(rid)
+    assert v["estate_repo"] == "acme-estate/estate-governance" and v["status"] in ("recorded", "failed")
+    assert v["record"].get("estate_repo") == "acme-estate/estate-governance"
 
 
-def test_a_failed_job_fails_the_recovery(tmp_path, gov_root):
+def test_the_person_who_asked_doesnt_approve_which_repos_are_read(tmp_path, gov_root):
+    from valxel_sdlc.separation import SeparationOfDuties
+
+    eng, _ = make(tmp_path, gov_root)
+    rid = eng.create_recovery(workspace="wrkspc-new", repos=["acme-mono/monolith"], created_by="asha")
+    with pytest.raises(SeparationOfDuties, match="you asked for it"):
+        eng.decide(rid, gate(eng, rid, "repos")["interrupt_id"], {"decision": "approve", "approver": "asha"})
+
+
+def test_a_long_recovery_reads_in_batches_each_with_tokens_minted_when_it_starts(tmp_path, gov_root):
+    from valxel_sdlc.roadmap.recovery import BATCH
+
     eng, svc = make(tmp_path, gov_root)
+    svc.github.tokens = Tokens()
+    repos = [f"acme-big/r{i}" for i in range(BATCH + 5)]
+    rid = eng.create_recovery(workspace="wrkspc-new", repos=repos, created_by="asha")
+    approve(eng, rid, "repos")
+    assert [len(a[1]) for a in svc.github.tokens.asked] == [BATCH, 5]  # one mint per batch, for its repos
+    assert [len(c) for c in svc.recover.credentials] == [1, 1]
+    assert gate(eng, rid, "domains")
+
+
+def test_a_failed_job_can_be_retried_with_fresh_tokens_or_stopped(tmp_path, gov_root):
+    eng, svc = make(tmp_path, gov_root)
+    svc.github.tokens = Tokens()
     rid = eng.create_recovery(workspace="wrkspc-new", repos=["acme-mono/monolith"], created_by="asha")
     real = svc.recover.start
+    fail = [True]
 
-    def failing(*a, **kw):
+    def flaky(*a, **kw):
         job = real(*a, **kw)
-        job.update(stage="failed", error="clone failed")
+        if fail.pop() if fail else False:
+            job.update(stage="failed", error="interrupted: Recover restarted mid-job")
         return job
 
-    svc.recover.start = failing
+    svc.recover.start = flaky
     approve(eng, rid, "repos")
     v = eng.recovery_view(rid)
-    assert v["status"] == "failed" and "clone failed" in v["events"][-1]["detail"]
+    assert v["status"] == "failed" and "interrupted" in v["events"][-1]["detail"]
+    g = gate(eng, rid, "retry")
+    assert g["allowed"] == ["retry", "abort"] and "interrupted" in g["label"]
+    assert eng._estate_in_flight("wrkspc-new") == rid  # its retry gate is open: it may still create the estate
+    eng.decide(rid, g["interrupt_id"], {"decision": "retry", "approver": "arch"})
+    idle(eng)
+    assert len(svc.github.tokens.asked) == 2  # fresh tokens for the retry
+    approve(eng, rid, "domains")
+    assert eng.recovery_view(rid)["status"] == "recorded"
+
+
+def test_a_job_that_stops_changing_counts_as_stalled():
+    from datetime import UTC, datetime, timedelta
+
+    from valxel_sdlc.engine_parts.roadmap import RECOVER_STALL_S, _stalled
+
+    now = datetime(2026, 12, 12, tzinfo=UTC)
+    assert _stalled((now - timedelta(seconds=RECOVER_STALL_S + 60)).isoformat(), now).startswith("stalled")
+    assert _stalled((now - timedelta(seconds=60)).isoformat(), now) == ""
+    assert _stalled(None, now) == "" and _stalled("garbage", now) == ""
+
+
+def test_a_later_batch_shows_what_it_changes_and_coverage_lists_what_was_read(tmp_path, gov_root):
+    eng, svc = make(tmp_path, gov_root)
+    svc.recover.repos["wrkspc-shared"] = ["acme-farm/fields"]  # an earlier batch
+    rid = eng.create_recovery(
+        workspace="wrkspc-shared", repos=["acme-farm/crops", "acme-tools/barn"], prefix="acme-", created_by="asha"
+    )
+    approve(eng, rid, "repos")
+    g = gate(eng, rid, "domains")
+    d = eng.recovery_view(rid)["delta"]
+    assert d["new"] == ["tools"] and d["changed"] == {"farm": ["acme-farm/crops", "acme-farm/fields"]}
+    assert "1 new, 1 with repos added" in g["preview"] and "farm: adds acme-farm/crops" in g["preview"]
+    approve(eng, rid, "domains")
+    assert eng.recovered_repos("wrkspc-shared") == [
+        {"repo": "acme-farm/crops", "recovery": rid},
+        {"repo": "acme-tools/barn", "recovery": rid},
+    ]
+
+
+def test_no_second_batch_while_an_earlier_one_may_still_create_the_estate(tmp_path, gov_root):
+    eng, _ = make(tmp_path, gov_root)
+    eng.create_recovery(workspace="wrkspc-new", repos=REPOS, prefix="acme-", estate_org="acme-estate", created_by="a")
+    with pytest.raises(ValueError, match="two estates"):
+        eng.create_recovery(workspace="wrkspc-new", repos=["acme-hr/people"], created_by="a")
+    eng.create_recovery(workspace="wrkspc-shared", repos=["acme-hr/people"], created_by="a")  # has an estate: fine
 
 
 def test_a_recovery_names_repos_as_org_and_repo_and_needs_recover(tmp_path, gov_root):
@@ -366,7 +448,7 @@ def client(engine):
         yield c
 
 
-def test_only_a_workspaces_admin_starts_a_recovery(client, engine):
+def test_only_a_workspaces_admins_or_architects_start_a_recovery(client, engine):
     from test_api import sign_in
 
     body = {"workspace": "wrkspc-clinic", "repos": ["acme-orders/orders"]}
@@ -380,12 +462,20 @@ def test_only_a_workspaces_admin_starts_a_recovery(client, engine):
     sign_in(client, "meg")
     r = client.post("/api/recoveries", json=body)
     assert r.status_code == 403 and "admins" in r.json()["detail"]
-    sign_in(client, "ada")  # an admin (a dev sign-in counts as a passkey one)
+    meg = next(m for m in ws.members("wrkspc-clinic") if m.get("github_login") == "meg")
+    if not ws.group("wrkspc-clinic", "architecture"):
+        ws.create_group("wrkspc-clinic", "Architecture", actor="t")
+    ws.set_group("wrkspc-clinic", "architecture", members=[meg["id"]], actor="t")
     r = client.post("/api/recoveries", json=body)
-    assert r.status_code == 201, r.text
+    assert r.status_code == 201, r.text  # an architect may
     rid = r.json()["recovery_id"]
+    assert client.get("/api/recoveries/coverage", params={"workspace": "wrkspc-clinic"}).json() == []
+    sign_in(client, "ada")  # an admin may too (a dev sign-in counts as a passkey one), but not while the
+    r = client.post("/api/recoveries", json=body)  # first may still create the workspace's estate
+    assert r.status_code == 422 and "two estates" in r.json()["detail"]
     assert client.post("/api/recoveries", json={**body, "repos": ["not a repo"]}).status_code == 422
     assert [x["id"] for x in client.get("/api/recoveries").json()] == [rid]  # a member sees it
     assert client.get(f"/api/recoveries/{rid}").json()["repos"] == ["acme-orders/orders"]
     sign_in(client, "stranger", orgs=["acme-farm"])
     assert client.get(f"/api/recoveries/{rid}").status_code == 404
+    assert client.get("/api/recoveries/coverage", params={"workspace": "wrkspc-clinic"}).status_code == 404
