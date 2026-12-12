@@ -24,7 +24,7 @@ SETTINGS = {"image": "ghcr.io/valxel-platform/plane-builder:main@sha256:" + "a" 
             "service_account": "valxel", "domain": "planes.example.com", "control_plane_domain": "cp.example.com",
             "acme_email": "ops@example.com", "admin_cidrs": {"valxel-0": "203.0.113.10/32"}, "gitops_branch": "main",
             "db_logins_image": "ghcr.io/valxel-platform/db-logins:main@sha256:" + "b" * 64,
-            "observer_secret": ("plane-observer-client", "observer")}
+            "observer_secret": ("plane-observer-client", "observer"), "signals_url": "https://valxel.example.com"}
 
 
 # ------------------------------------------------------------------------------ onboarding
@@ -138,7 +138,8 @@ def test_plane_vars_follow_the_stacks_variables():
     np_ = dataplanes.plane_vars("CLN", "non_production", GCP, SETTINGS)
     assert np_["project"] == "acme-cln-nonprod" and np_["name"] == "cln-nonprod" and np_["zone_count"] == 1
     assert np_["nodes"]["spot"] and np_["domain"] == "cln-nonprod.planes.example.com"
-    assert np_["cluster_vars"] == {"db_logins_image": SETTINGS["db_logins_image"]}
+    assert np_["cluster_vars"] == {"db_logins_image": SETTINGS["db_logins_image"],
+                                   "signals_url": "https://valxel.example.com"}
     p = dataplanes.plane_vars("CLN", "production", AZURE, SETTINGS, zones=3)
     assert p["location"] == "eastus2" and p["zones"] == ["1", "2", "3"] and not p["nodes"]["spot"]
     with pytest.raises(ValueError):
@@ -412,3 +413,39 @@ def test_a_product_whose_data_class_cant_be_read_gets_hsm_keys():
         def snapshot(self, _pid):
             raise LookupError("no such product")
     assert dataplanes._data_class(Broken(), "CLN") == "phi"
+
+
+@pytest.mark.parametrize(("cloud", "kind", "names"), [
+    (GCP, "project", ("acme-cln-nonprod", "acme-cln-prod")),
+    (AZURE, "subscription", (SUB_NP, SUB_P)),
+])
+def test_each_plane_sends_its_alarms_with_a_token_for_its_own_account_only(monkeypatch, cloud, kind, names):
+    """T-199: the plane's alarms reach the tool with a token scoped to its project or subscription,
+    passed through a Secret (deleted once the Job has run), never in the Job's files."""
+    from valxel_sdlc.ops.signal_tokens import derive
+
+    monkeypatch.setenv("VALXEL_SIGNALS_TOKEN", "s3cret")
+    runner = FakeRunner()
+    provider = cloud["provider"]
+    svc = _services([_conn(provider, names[0]), _conn(provider, names[1])])
+    kw = dict(product_id="CLN", cloud=cloud, approver="maria", runner=runner, s=SETTINGS, infra_repo="acme/infra")
+    dataplanes.build(svc, **kw)
+    job = runner.started["plane-apply-cln-prod"]
+    assert job["secrets"]["TF_VAR_signals_token"] == ("plane-signals-cln-prod", "token")
+    token = runner.secrets["plane-signals-cln-prod"]["token"]
+    assert token == derive("s3cret", kind, names[1]) != runner.secrets["plane-signals-cln-nonprod"]["token"]
+    assert token not in json.dumps(job["vars"]) and token not in json.dumps(job["env"])
+    assert job["vars"]["cluster_vars"]["signals_url"] == "https://valxel.example.com"
+    for j in list(runner.states):
+        runner.states[j] = {"state": "succeeded", "output": {}, "log": ""}
+    dataplanes.build(svc, **kw)
+    assert "plane-signals-cln-prod" not in runner.secrets and "plane-signals-cln-prod" in runner.deleted
+
+
+def test_without_a_signals_secret_a_plane_is_built_with_nowhere_to_send_alarms(monkeypatch):
+    monkeypatch.delenv("VALXEL_SIGNALS_TOKEN", raising=False)
+    runner = FakeRunner()
+    svc = _services([_conn("gcp", "acme-cln-nonprod"), _conn("gcp", "acme-cln-prod")])
+    dataplanes.build(svc, product_id="CLN", cloud=GCP, approver="maria", runner=runner, s=SETTINGS,
+                     infra_repo="acme/infra")
+    assert "TF_VAR_signals_token" not in runner.started["plane-apply-cln-prod"]["secrets"]

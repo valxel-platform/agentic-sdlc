@@ -181,8 +181,9 @@ class GitHubInstalls:
                 "suspended": bool(inst.get("suspended_at"))}
 
 
-# deploy/customer-stack.yaml's valxel:stack-version tag: 2 = trusts only the tool's role; 3 = data planes.
-STACK_VERSION = 3
+# deploy/customer-stack.yaml's valxel:stack-version tag: 2 = trusts only the tool's role; 3 = data planes;
+# 4 = the catalog's alarms and the plane's alarm routing.
+STACK_VERSION = 4
 
 
 class AwsConnect:

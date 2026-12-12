@@ -1700,9 +1700,12 @@ sides:
   (`/api/signals/openchoreo`).
 - **From the service.** Every resource comes with its catalog type's standard CloudWatch alarms
   (platform catalog `alarms`, built by the Compositions in `valxel-platform/platform-resources`).
-  Each data plane's `AlarmRouting` sends their state changes through EventBridge to
-  `/api/signals/cloudwatch`. An alarm's description says whose it is (product, feature, resource,
-  environment, the components that use it, severity).
+  Each data plane sends their state changes to the tool, set up when the tool builds the plane
+  with a token for that account, project or subscription only: on AWS an `AlarmRouting`
+  (EventBridge to `/api/signals/cloudwatch`), on Google Cloud a webhook channel
+  (`/api/signals/cloud-monitoring`), on Azure an action group (`/api/signals/azure-monitor`). An
+  alarm's description says whose it is (product, feature, resource, environment, the components
+  that use it, severity).
 
 | Where the alarm is | What happens |
 | --- | --- |

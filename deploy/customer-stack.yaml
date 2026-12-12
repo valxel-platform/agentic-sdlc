@@ -76,7 +76,7 @@ Resources:
                 Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/valxel/valxel-${WorkspaceId}-*"
       Tags:
         - { Key: "valxel:workspace", Value: !Ref WorkspaceId }
-        - { Key: "valxel:stack-version", Value: "3" }  # connections.py STACK_VERSION
+        - { Key: "valxel:stack-version", Value: "4" }  # connections.py STACK_VERSION
 
   # Lite: the VMs the products run on, created and managed only with the workspace's tag, reached
   # over SSH with a key EC2 Instance Connect accepts for 60 seconds (no key is stored anywhere).
@@ -154,7 +154,7 @@ Resources:
                     "ec2:osuser": valxel
       Tags:
         - { Key: "valxel:workspace", Value: !Ref WorkspaceId }
-        - { Key: "valxel:stack-version", Value: "3" }  # connections.py STACK_VERSION
+        - { Key: "valxel:stack-version", Value: "4" }  # connections.py STACK_VERSION
 
   # Full: EKS clusters with the workspace's tag, and only the roles this stack makes for them.
   DeployRoleFull:
@@ -346,7 +346,7 @@ Resources:
                 Condition: { StringEquals: { "aws:ResourceTag/valxel:workspace": !Ref WorkspaceId } }
       Tags:
         - { Key: "valxel:workspace", Value: !Ref WorkspaceId }
-        - { Key: "valxel:stack-version", Value: "3" }  # connections.py STACK_VERSION
+        - { Key: "valxel:stack-version", Value: "4" }  # connections.py STACK_VERSION
 
   ClusterRole:
     Type: AWS::IAM::Role
@@ -452,6 +452,39 @@ Resources:
                 Action: [iam:DeleteRolePermissionsBoundary, iam:CreatePolicyVersion, iam:DeletePolicy,
                          iam:SetDefaultPolicyVersion]
                 Resource: "*"
+              # The catalog's alarms (vx-* only) and the plane's AlarmRouting (platform-resources
+              # aws/alarm-routing-composition.yaml): EventBridge sends their state changes to the tool
+              # with this account's signals token, which EventBridge keeps as its connection's secret.
+              - Sid: CatalogAlarms
+                Effect: Allow
+                Action: [cloudwatch:PutMetricAlarm, cloudwatch:DeleteAlarms, cloudwatch:TagResource,
+                         cloudwatch:UntagResource, cloudwatch:ListTagsForResource]
+                Resource: !Sub "arn:${AWS::Partition}:cloudwatch:*:${AWS::AccountId}:alarm:vx-*"
+              - Sid: ReadAlarms  # DescribeAlarms has no resource-level scoping
+                Effect: Allow
+                Action: cloudwatch:DescribeAlarms
+                Resource: "*"
+              - Sid: AlarmRouting
+                Effect: Allow
+                Action: [events:CreateConnection, events:UpdateConnection, events:DeleteConnection, events:DescribeConnection,
+                         events:CreateApiDestination, events:UpdateApiDestination, events:DeleteApiDestination,
+                         events:DescribeApiDestination, events:PutRule, events:DeleteRule, events:DescribeRule,
+                         events:PutTargets, events:RemoveTargets, events:ListTargetsByRule, events:TagResource,
+                         events:UntagResource, events:ListTagsForResource]
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:events:*:${AWS::AccountId}:connection/vx-*"
+                  - !Sub "arn:${AWS::Partition}:events:*:${AWS::AccountId}:api-destination/vx-*"
+                  - !Sub "arn:${AWS::Partition}:events:*:${AWS::AccountId}:rule/vx-*"
+              - Sid: AlarmRoutingConnectionSecret
+                Effect: Allow
+                Action: [secretsmanager:CreateSecret, secretsmanager:UpdateSecret, secretsmanager:PutSecretValue,
+                         secretsmanager:DeleteSecret, secretsmanager:DescribeSecret, secretsmanager:TagResource]
+                Resource: !Sub "arn:${AWS::Partition}:secretsmanager:*:${AWS::AccountId}:secret:events!connection/vx-*"
+              - Sid: PassAlarmRoutingRoleToEventBridge
+                Effect: Allow
+                Action: iam:PassRole
+                Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/vx-*"
+                Condition: { StringEquals: { "iam:PassedToService": events.amazonaws.com } }
               - Sid: ComponentPodIdentities
                 Effect: Allow
                 Action: [eks:CreatePodIdentityAssociation, eks:DeletePodIdentityAssociation, eks:DescribePodIdentityAssociation,
@@ -518,6 +551,11 @@ Resources:
                      "kms:GenerateDataKey*", "kms:DescribeKey", "rds-db:connect", "elasticache:Connect"]
             Resource: "*"
             Condition: { StringEquals: { "aws:ResourceAccount": !Ref "AWS::AccountId" } }
+          # The AlarmRouting's role (EventBridge's): calling the tool's API destination, vx-* only.
+          - Sid: AlarmRouting
+            Effect: Allow
+            Action: events:InvokeApiDestination
+            Resource: !Sub "arn:${AWS::Partition}:events:*:${AWS::AccountId}:api-destination/vx-*/*"
           - Sid: NoIam
             Effect: Deny
             Action: ["iam:*", "sts:AssumeRole", "organizations:*"]

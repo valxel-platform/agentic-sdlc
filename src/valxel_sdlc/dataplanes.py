@@ -83,6 +83,8 @@ def settings(env: Any = None) -> dict:
         # plane's observer signs in to OpenChoreo's identity provider with (openchoreo-observer-resource-
         # reader-client): the build passes it to the plane's secret store, never through a file.
         "observer_secret": _secret_ref(env.get("VALXEL_PLANE_OBSERVER_SECRET", "")),
+        # Where each plane's alarms reach the tool (its signals endpoints): the tool's public address.
+        "signals_url": (env.get("VALXEL_PUBLIC_URL") or "").rstrip("/"),
     }
 
 
@@ -111,7 +113,7 @@ def missing_settings(s: dict) -> list[str]:
     names = {"image": "VALXEL_PLANE_BUILDER_IMAGE", "domain": "VALXEL_PLANE_DOMAIN",
              "control_plane_domain": "VALXEL_CONTROL_PLANE_DOMAIN", "acme_email": "VALXEL_PLANE_ACME_EMAIL",
              "admin_cidrs": "VALXEL_PLANE_ADMIN_CIDRS", "db_logins_image": "VALXEL_DB_LOGINS_IMAGE",
-             "observer_secret": "VALXEL_PLANE_OBSERVER_SECRET"}
+             "observer_secret": "VALXEL_PLANE_OBSERVER_SECRET", "signals_url": "VALXEL_PUBLIC_URL"}
     return [env for key, env in names.items() if not s.get(key)]
 
 
@@ -144,7 +146,7 @@ def plane_vars(product_id: str, kind: str, cloud: dict, s: dict, *, zones: int =
         "acme_email": s["acme_email"], "admin_cidrs": s["admin_cidrs"], "gitops_branch": s["gitops_branch"],
         # Non-production: spot, one zone; production: never spot, the region's zones.
         "nodes": {"min": 2 if prod else 1, "max": 10, "spot": not prod},
-        "cluster_vars": {"db_logins_image": s["db_logins_image"]},
+        "cluster_vars": {"db_logins_image": s["db_logins_image"], "signals_url": s["signals_url"]},
     }
     account = onboarding.plane_accounts(cloud)[kind]
     if provider == "gcp":
@@ -378,7 +380,7 @@ def build(services, *, product_id: str, cloud: dict | None, approver: str, zones
             waiting.append(f"{name} is being built")
             continue
         # The Job has read its secrets: they only exist while a Job runs (a retry puts them back).
-        for secret in (signin_secret_name(name), external_secret_name(name)):
+        for secret in (signin_secret_name(name), external_secret_name(name), signals_secret_name(name)):
             runner.delete_secret(secret)  # an AWS plane's external ID; gone already is fine
         if st["state"] == "failed":
             planes[name] = {"state": "failed", "account": account, "job": job, "log": st.get("log", "")}
@@ -436,6 +438,7 @@ def _start(services, runner: Runner, job: str, *, plane: str, kind: str, account
     vars_ = plane_vars(product_id, kind, cloud, s, zones=zones, workspace=str(rec.get("workspace", "")),
                        data_class=_data_class(services, product_id))
     secrets = _job_secrets(runner, plane, s)
+    secrets.update(_signals_secret(runner, plane, provider, account))
     if provider == "aws":
         secrets.update(_aws_job_secrets(services, runner, plane, rec))
     runner.start(job, args=[provider, "apply"], env=_job_env(provider, account, plane, rec, region=cloud["region"]),
@@ -452,6 +455,29 @@ def _job_secrets(runner: Runner, plane: str, s: dict) -> dict[str, tuple[str, st
         runner.put_secret(signin_secret_name(plane), {"mlflow": signin})
         secrets["TF_VAR_mlflow_signin_client_secret"] = (signin_secret_name(plane), "mlflow")
     return secrets
+
+
+# Whose alarms a plane sends: its account's, project's or subscription's (ops/signal_tokens.py).
+SIGNALS_SCOPE = {"aws": "account", "gcp": "project", "azure": "subscription"}
+
+
+def signals_secret_name(plane: str) -> str:
+    return f"plane-signals-{plane}"[:63].rstrip("-")
+
+
+def _signals_secret(runner: Runner, plane: str, provider: str, account: str) -> dict[str, tuple[str, str]]:
+    """The token the plane's alarms reach the tool with, scoped to its account, project or
+    subscription: in a Secret of its own (deleted once the Job has run), never in the Job's files.
+    Without VALXEL_SIGNALS_TOKEN the plane is built with nowhere to send its alarms, and says so."""
+    from .ops.signal_tokens import token_for
+
+    token = token_for(SIGNALS_SCOPE[provider], account.lower() if provider == "azure" else account)
+    if not token:
+        log.warning("VALXEL_SIGNALS_TOKEN isn't set: %s's alarms won't reach the tool until it is and the "
+                    "plane is applied again", plane)
+        return {}
+    runner.put_secret(signals_secret_name(plane), {"token": token})
+    return {"TF_VAR_signals_token": (signals_secret_name(plane), "token")}
 
 
 def external_secret_name(plane: str) -> str:

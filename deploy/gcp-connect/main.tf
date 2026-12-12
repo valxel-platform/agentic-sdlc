@@ -46,6 +46,8 @@ locals {
     "roles/container.admin", "roles/compute.networkAdmin", "roles/iam.serviceAccountUser",
     "roles/pubsub.admin", "roles/datastore.owner", "roles/storage.admin", "roles/managedkafka.admin",
     "roles/monitoring.alertPolicyEditor", "roles/iam.serviceAccountAdmin",
+    # The plane's channel for its alerts to the tool (platform-foundation gcp-data-plane alarms.tf).
+    "roles/monitoring.notificationChannelEditor",
     # The data plane: its network, firewall, keys, DNS zone and private service access.
     "roles/compute.securityAdmin", "roles/cloudkms.admin", "roles/dns.admin",
     "roles/servicenetworking.networksAdmin", "roles/serviceusage.serviceUsageConsumer",
