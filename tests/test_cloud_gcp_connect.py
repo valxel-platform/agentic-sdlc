@@ -274,21 +274,11 @@ def signals_client(engine, monkeypatch):
     return TestClient(create_app(engine, auth=AuthConfig(mode="dev", secret="x" * 40), web_dist=None))
 
 
-def test_a_projects_token_sends_that_projects_events_only(signals_client):
+def test_a_projects_token_sends_that_projects_findings_only(signals_client):
     good = token_for("project", PROJECT, "s" * 40)
-    incident = fixture("monitoring-incident-open.json")
-    r = signals_client.post(f"/api/signals/cloud-monitoring?token={good}", json=incident)
-    assert r.status_code == 202, r.text
-    import base64
-
-    basic = {"authorization": "Basic " + base64.b64encode(f"valxel:{good}".encode()).decode()}
-    assert signals_client.post("/api/signals/cloud-monitoring", headers=basic, json=incident).status_code == 202
-    other = token_for("project", "farm-staging", "s" * 40)
-    assert signals_client.post(f"/api/signals/cloud-monitoring?token={other}",
-                               json=fixture("monitoring-incident-open.json")).status_code == 401
-    no_token = signals_client.post("/api/signals/cloud-monitoring", json=fixture("monitoring-incident-open.json"))
-    assert no_token.status_code == 401
     assert signals_client.post(f"/api/signals/scc?token={good}", json=fixture("scc-finding.json")).status_code == 202
+    other = token_for("project", "farm-staging", "s" * 40)
+    assert signals_client.post(f"/api/signals/scc?token={other}", json=fixture("scc-finding.json")).status_code == 401
 
 
 def test_budgets_take_the_platform_token(signals_client):

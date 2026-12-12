@@ -190,8 +190,7 @@ def test_every_role_trusts_only_valxel_with_the_external_id_and_acts_only_on_tag
         # The catalog's alarms and the plane's AlarmRouting: vx-* names (connections and API
         # destinations take no tags); DescribeAlarms has no resource-level scoping and only reads.
         "CatalogAlarms": "alarm:vx-*", "ReadAlarms": "cloudwatch:DescribeAlarms",
-        "AlarmRouting": "api-destination/vx-*", "AlarmRoutingConnectionSecret": "events!connection/vx-*",
-        "PassAlarmRoutingRoleToEventBridge": "events.amazonaws.com",
+        "AlarmRouting": "rule/vx-*",
         "UptimeChecks": "route53:CreateHealthCheck",               # Route 53 has no tag conditions
     }
     for k in ("DeployRoleLite", "DeployRoleFull", "CrossplaneRole"):

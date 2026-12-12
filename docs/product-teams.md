@@ -958,7 +958,7 @@ root-cause analysis agrees with triage's suspect (`require_agreement`).
 | Sentry (internal integration: issues created or regressed, alert rules) | `POST /api/signals/sentry` | `Sentry-Hook-Signature`, HMAC with `VALXEL_SENTRY_CLIENT_SECRET` |
 | Support tickets (any tool that can post JSON) | `POST /api/signals/ticket` | `Authorization: Bearer <the product's token>` |
 | OpenChoreo alert rules (log, metric and FinOps budget rules; webhook channel without `payloadTemplate`) | `POST /api/signals/openchoreo` | channel header `Authorization: Bearer <the product's token>` |
-| CloudWatch alarms on AWS resources (each data plane's `AlarmRouting`: an EventBridge API destination) | `POST /api/signals/cloudwatch` | connection header `Authorization: Bearer <the data plane account's token>` |
+| Cloud alarms on the catalog's resources (CloudWatch, Cloud Monitoring, Azure Monitor) | none: read from each data plane's queue (`ops/alarm_queues.py`) | the tool's own identity in the account, project or subscription |
 | AWS Budgets (through an SNS topic) | `POST /api/signals/aws-budgets` | HTTPS subscription `https://valxel:$VALXEL_SIGNALS_TOKEN@<host>/api/signals/aws-budgets`; topic listed in `VALXEL_AWS_BUDGET_TOPICS` |
 | People in the web app | "Report a problem" on the Incidents page | signed-in member of the product's org |
 
@@ -966,7 +966,7 @@ root-cause analysis agrees with triage's suspect (`require_agreement`).
 `VALXEL_SIGNALS_TOKEN`: `valxel signals-token product <id>` for a product's Alertmanager, OpenChoreo
 channel and support tool, which then raise that product's signals only (a signal for another
 product is refused with 403); `valxel signals-token account <12 digits>` for a data plane account's
-CloudWatch and Inspector destinations, which then send that account's events only. A leaked token
+Inspector destination, which then sends that account's findings only. A leaked token
 reaches one product or one account. The platform-wide token keeps working on these endpoints
 until `VALXEL_SIGNALS_TOKENS=scoped` (strict mode asks for it); AWS Budgets keep it, as their topic
 is the platform's own. Rotating `VALXEL_SIGNALS_TOKEN` rotates every derived token, and the previous
@@ -1700,12 +1700,14 @@ sides:
   (`/api/signals/openchoreo`).
 - **From the service.** Every resource comes with its catalog type's standard CloudWatch alarms
   (platform catalog `alarms`, built by the Compositions in `valxel-platform/platform-resources`).
-  Each data plane sends their state changes to the tool, set up when the tool builds the plane
-  with a token for that account, project or subscription only: on AWS an `AlarmRouting`
-  (EventBridge to `/api/signals/cloudwatch`), on Google Cloud a webhook channel
-  (`/api/signals/cloud-monitoring`), on Azure an action group (`/api/signals/azure-monitor`). An
-  alarm's description says whose it is (product, feature, resource, environment, the components
-  that use it, severity).
+  Each data plane puts their state changes in a queue in its own account, project or
+  subscription, made when the tool builds the plane, and the tool reads it every 30 seconds with
+  the identity it already has there (`ops/alarm_queues.py`): on AWS an SQS queue the plane's
+  `AlarmRouting` fills, on Google Cloud the Pub/Sub topic that is the plane's notification channel,
+  on Azure the event hub the plane's action group publishes to. No credential of ours is kept in a
+  plane, and an alarm raised while the tool is down waits for it (7 to 14 days). An alarm counts
+  only if it names the account it came from and a product that runs there. Its description says
+  whose it is (product, feature, resource, environment, the components that use it, severity).
 
 | Where the alarm is | What happens |
 | --- | --- |

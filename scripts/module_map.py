@@ -171,6 +171,7 @@ CAPS = [
         [
             "ops.incident",
             "ops.signals",
+            "ops.alarm_queues",
             "ops.alarms",
             "ops.catch_up",
             "ops.error_tracking",

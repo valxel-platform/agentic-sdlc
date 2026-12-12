@@ -5,12 +5,14 @@ tool stores one secret and each sender holds only its own:
 
   product:<PRODUCT>   a product's own alert sources: Alertmanager, OpenChoreo notification
                       channels, a support tool's tickets. Signals for that product only.
-  account:<ACCOUNT>   a data plane account's EventBridge senders: CloudWatch alarms (AlarmRouting)
-                      and Inspector findings. Events from that AWS account only.
-  project:<PROJECT>   a Google Cloud project's senders: Cloud Monitoring's webhook channel and
-                      Security Command Center's Pub/Sub push. Events from that project only.
-  subscription:<ID>   an Azure subscription's senders: Azure Monitor's action group and Defender for
-                      Cloud's workflow automation. Events from that subscription only.
+  account:<ACCOUNT>   a data plane account's EventBridge sender: Inspector findings. Events from
+                      that AWS account only.
+  project:<PROJECT>   a Google Cloud project's sender: Security Command Center's Pub/Sub push.
+                      Events from that project only.
+  subscription:<ID>   an Azure subscription's sender: Defender for Cloud's workflow automation.
+                      Events from that subscription only.
+
+Cloud alarms need no token: the tool reads them from each plane's own queue (ops/alarm_queues.py).
 
 `valxel signals-token product CLN` or `valxel signals-token account 123456789012` prints one. A
 leaked token can then raise or resolve signals for its own product or account and nothing else;

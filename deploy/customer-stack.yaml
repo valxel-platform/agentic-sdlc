@@ -453,8 +453,8 @@ Resources:
                          iam:SetDefaultPolicyVersion]
                 Resource: "*"
               # The catalog's alarms (vx-* only) and the plane's AlarmRouting (platform-resources
-              # aws/alarm-routing-composition.yaml): EventBridge sends their state changes to the tool
-              # with this account's signals token, which EventBridge keeps as its connection's secret.
+              # aws/alarm-routing-composition.yaml): an EventBridge rule putting their state changes in
+              # a queue in this account (made under CreateTaggedOnly), which the tool reads.
               - Sid: CatalogAlarms
                 Effect: Allow
                 Action: [cloudwatch:PutMetricAlarm, cloudwatch:DeleteAlarms, cloudwatch:TagResource,
@@ -466,20 +466,9 @@ Resources:
                 Resource: "*"
               - Sid: AlarmRouting
                 Effect: Allow
-                Action: [events:CreateConnection, events:UpdateConnection, events:DeleteConnection, events:DescribeConnection,
-                         events:CreateApiDestination, events:UpdateApiDestination, events:DeleteApiDestination,
-                         events:DescribeApiDestination, events:PutRule, events:DeleteRule, events:DescribeRule,
-                         events:PutTargets, events:RemoveTargets, events:ListTargetsByRule, events:TagResource,
-                         events:UntagResource, events:ListTagsForResource]
-                Resource:
-                  - !Sub "arn:${AWS::Partition}:events:*:${AWS::AccountId}:connection/vx-*"
-                  - !Sub "arn:${AWS::Partition}:events:*:${AWS::AccountId}:api-destination/vx-*"
-                  - !Sub "arn:${AWS::Partition}:events:*:${AWS::AccountId}:rule/vx-*"
-              - Sid: AlarmRoutingConnectionSecret
-                Effect: Allow
-                Action: [secretsmanager:CreateSecret, secretsmanager:UpdateSecret, secretsmanager:PutSecretValue,
-                         secretsmanager:DeleteSecret, secretsmanager:DescribeSecret, secretsmanager:TagResource]
-                Resource: !Sub "arn:${AWS::Partition}:secretsmanager:*:${AWS::AccountId}:secret:events!connection/vx-*"
+                Action: [events:PutRule, events:DeleteRule, events:DescribeRule, events:PutTargets, events:RemoveTargets,
+                         events:ListTargetsByRule, events:TagResource, events:UntagResource, events:ListTagsForResource]
+                Resource: !Sub "arn:${AWS::Partition}:events:*:${AWS::AccountId}:rule/vx-*"
               # The uptime-check type's Route 53 health checks (T-190). Route 53 has no tag conditions
               # and health checks have no names to narrow by; a health check only requests a URL.
               - Sid: UptimeChecks
@@ -488,11 +477,6 @@ Resources:
                          route53:GetHealthCheck, route53:GetHealthCheckStatus, route53:ChangeTagsForResource,
                          route53:ListTagsForResource]
                 Resource: "*"
-              - Sid: PassAlarmRoutingRoleToEventBridge
-                Effect: Allow
-                Action: iam:PassRole
-                Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/vx-*"
-                Condition: { StringEquals: { "iam:PassedToService": events.amazonaws.com } }
               - Sid: ComponentPodIdentities
                 Effect: Allow
                 Action: [eks:CreatePodIdentityAssociation, eks:DeletePodIdentityAssociation, eks:DescribePodIdentityAssociation,
@@ -559,11 +543,6 @@ Resources:
                      "kms:GenerateDataKey*", "kms:DescribeKey", "rds-db:connect", "elasticache:Connect"]
             Resource: "*"
             Condition: { StringEquals: { "aws:ResourceAccount": !Ref "AWS::AccountId" } }
-          # The AlarmRouting's role (EventBridge's): calling the tool's API destination, vx-* only.
-          - Sid: AlarmRouting
-            Effect: Allow
-            Action: events:InvokeApiDestination
-            Resource: !Sub "arn:${AWS::Partition}:events:*:${AWS::AccountId}:api-destination/vx-*/*"
           - Sid: NoIam
             Effect: Deny
             Action: ["iam:*", "sts:AssumeRole", "organizations:*"]
