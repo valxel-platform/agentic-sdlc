@@ -63,6 +63,7 @@ class Services:
     release_waits: object = None  # resolves release waits (feature trains, release readiness), set by the engine
     program_ask: object = None  # a program asks a domain for its share: a child initiative (roadmap.programs)
     program_roll_back: object = None  # turns off a program wave's flags in every domain, set by the engine
+    recover: object = None  # Recover, which reads existing code (integrations/recover.py); None: not set up
     release_for: object = None  # feature_id -> the release it belongs to, set by the engine
     roadmap_fit: object = None  # feature state -> its initiative and budget, set by the engine
     flags: object = None  # valxel_sdlc.integrations.flags.FlagService
@@ -334,6 +335,9 @@ def build_services(
 
     svc.notifier = Notifier(settings.artifact_dir)
     svc.connections = make_connections(svc)
+    from .integrations.recover import recover_client
+
+    svc.recover = recover_client(stub=settings.mode != "live")
     svc.canary = default_canary(settings, ledger)
     from .evals import InMemoryEvalStore
 

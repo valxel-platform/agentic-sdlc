@@ -218,7 +218,8 @@ class WaitChecker:
         wait = packet["wait"]
         if wait in ("release_ready", "release_train", "incident_recovery", "analysis_report", "flag_step",
                     "fix_window", "corroboration", "dependencies",  # resolved from the engine's own threads
-                    "program_children", "program_ready", "program_release", "program_launched"):  # programs (ADR 0016)
+                    "program_children", "program_ready", "program_release", "program_launched",  # programs (ADR 0016)
+                    "recover_job"):  # a recovery's Recover job
             fn = getattr(self.services, "release_waits", None)
             return fn(packet) if callable(fn) else None
         if wait == "today_screens":  # today's screens for the G3 prototype (valxel_sdlc.current_screens)

@@ -4,7 +4,7 @@ the tool reads ids, so this is the core's, not the engine's."""
 from __future__ import annotations
 
 KINDS = {"FEAT": "feature", "INI": "initiative", "REL": "release", "INC": "incident", "PRD": "inception",
-         "REV": "review", "PRG": "program"}
+         "REV": "review", "PRG": "program", "RCV": "recovery"}
 
 
 def kind_of(thread_id: str) -> str:

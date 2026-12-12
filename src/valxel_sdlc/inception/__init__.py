@@ -56,6 +56,10 @@ class Vision:
     # Where it runs (cloud/onboarding.py): {provider, region, accounts: {non_production, production}}, or
     # {provider, later: True} when the accounts come after inception.
     cloud: dict = field(default_factory=dict)
+    # A workspace's second domain: the org its estate is created in, and who approves the estate's
+    # programs and domain map (valxel_sdlc.estate, ADR 0016). Ignored while the workspace has one domain.
+    estate_org: str = ""
+    architects: list[str] = field(default_factory=list)
 
     @staticmethod
     def from_markdown(text: str, *, org: str = "", product_id: str = "", existing: bool = False) -> "Vision":

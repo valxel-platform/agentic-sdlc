@@ -345,6 +345,8 @@ class WatchingMixin:
     def _release_waits(self, packet: dict) -> dict | None:
         if str(packet.get("wait", "")).startswith("program_"):  # programs and their releases (ADR 0016)
             return self._program_waits(packet)  # type: ignore[attr-defined]
+        if packet.get("wait") == "recover_job":
+            return self._wait_recover_job(packet)  # type: ignore[attr-defined]
         if packet["wait"] == "flag_step":
             from ..ops import rollout as ro
 

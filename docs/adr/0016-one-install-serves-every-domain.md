@@ -42,9 +42,19 @@ release reaches every domain.
   program records (`programs/<id>.md`), named by the registry's `workspaces:` entry. A workspace
   with one domain needs none. The domain map is the source of the domain list: each registry line
   in an estate's workspace names its map entry (`domain:`), and a daily check (`valxel estate
-  check`, the watcher's `check_estates`) reports where they disagree. Inception refuses a
-  workspace's second domain until the estate exists; an operator creates it with `valxel estate
-  create` and the Provisioning App (`valxel_sdlc.estate`).
+  check`, the watcher's `check_estates`) reports where they disagree, including a domain raised
+  above L0 that isn't set up yet. The tool creates an estate, through the provisioning worker,
+  against a person's approval: an inception's product gate for a workspace's second product (the
+  inception names the estate's org), or a recovery's domain map gate. `valxel estate create` stays
+  as the operators' fallback.
+- **Recover is its own service, driven by the tool** (`roadmap/recovery.py`, ids
+  `ESTATE-RCV-<n>`; `integrations/recover.py`). A workspace admin starts a recovery; its
+  Architecture group approves the exact repos; the tool mints a read-only token per org for those
+  repos and starts the Recover job; Recover reads and returns drafts (domains, catalogs,
+  `record_supports`); the Architecture group approves the domain map; the tool writes it. More than
+  one domain makes the estate. Every domain starts at L0 and is raised by its owner. Recover keeps a
+  store per workspace and writes nothing to GitHub. A program can take its steps from Recover's
+  draft plan for a domain.
 - **Programs run in the tool** as portfolio-scope initiatives in the roadmap seam
   (`roadmap/programs.py`, thread ids `ESTATE-PRG-<n>`). The estate's architects approve a program
   at G1-P. Its steps come from plain domain changes and contract changes, ordered into waves:

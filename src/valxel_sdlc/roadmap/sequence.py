@@ -25,7 +25,7 @@ class SequenceError(ValueError):
 
 
 def _slug(text: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:30] or "step"
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:48] or "step"
 
 
 def steps_from(changes: list[dict], contracts: list[dict]) -> list[dict]:
@@ -68,6 +68,21 @@ def steps_from(changes: list[dict], contracts: list[dict]) -> list[dict]:
             for d in consumers:
                 add(f"{d}-use-{tag}", d, "change", f"Use {what}", name, [first])
     return steps
+
+
+def steps_from_plan(domain: str, plan: dict) -> list[dict]:
+    """Steps from Recover's draft plan for one domain: each fully specified package is a step in that
+    domain, needing the packages it depends on. Outline packages wait for a later plan (the rolling
+    horizon), so they and anything that needs them are left out."""
+    firm = [p for p in plan.get("packages") or [] if p.get("status") != "outline"]
+    ids = {p["id"]: _slug(p["id"])[:48] for p in firm}
+    if len(set(ids.values())) != len(ids):
+        raise SequenceError("Two of the plan's packages have the same id once shortened")
+    steps = [{"id": ids[p["id"]], "domain": domain, "kind": "change", "contract": "",
+              "what": f"{p['id']}: {', '.join(p.get('capabilities') or []) or 'see the package'}",
+              "needs": [ids[d] for d in p.get("depends_on") or [] if d in ids]} for p in firm]
+    left_out = {p["id"] for p in firm for d in p.get("depends_on") or [] if d not in ids}
+    return without(steps, {ids[i] for i in left_out})
 
 
 def waves(steps: list[dict], done: set[str] | None = None) -> list[list[str]]:

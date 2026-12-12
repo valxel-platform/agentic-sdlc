@@ -13,6 +13,7 @@ import { FeaturePage } from "./pages/Feature";
 import { Intake } from "./pages/Intake";
 import { RoadmapPage } from "./pages/Roadmap";
 import { ProgramsPage } from "./pages/Programs";
+import { RecoveriesPage } from "./pages/Recoveries";
 import { InitiativePage, ReleasePage, ReviewPage } from "./pages/Thread";
 import { IncidentPage, IncidentsPage } from "./pages/Incidents";
 import { CostsPage } from "./pages/Costs";
@@ -97,6 +98,8 @@ function Shell({ me, onSignOut, onChanged }: { me: Me; onSignOut: () => void; on
       <Route path="/roadmap" element={<RoadmapPage me={me} />} />
       <Route path="/programs" element={<ProgramsPage />} />
       <Route path="/programs/:id" element={<ProgramsPage />} />
+      <Route path="/recoveries" element={<RecoveriesPage me={me} />} />
+      <Route path="/recoveries/:id" element={<RecoveriesPage me={me} />} />
       <Route path="/products" element={<ProductsPage me={me} />} />
       <Route path="/products/:id" element={<InceptionPage />} />
       <Route path="/initiatives/:id" element={<InitiativePage />} />

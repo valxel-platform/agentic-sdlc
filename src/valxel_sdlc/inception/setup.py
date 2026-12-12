@@ -323,8 +323,22 @@ def run(services, vision: Vision, *, brief: str, architecture: str, roadmap: str
 
         config_repo = config_repo if config_repo is not None else os.environ.get("VALXEL_CONFIG_REPO", "")
         est = estate.estate_of(services.settings, vision.workspace) if vision.workspace else None
-        domain = estate.domain_id(i["product_id"]) if est is not None else ""
+        starting = est is None and estate.needs_estate(services.settings, vision.workspace)
+        domain = estate.domain_id(i["product_id"]) if est is not None or starting else ""
         line = registry_line(brief, vision.workspace, domain)
+        if starting:  # its second domain: the product gate approved the workspace's estate too (ADR 0016)
+            def start_estate() -> dict:
+                res = estate.create(
+                    services, vision.workspace, vision.estate_org, name=f"{vision.workspace} estate",
+                    architects=list(vision.architects) or [f"group:{vision.workspace}/architecture"],
+                    by=approved_by, config_repo=config_repo, backed_by=thread_id,
+                    domains=[{"id": domain, "name": vision.name, "org": i["org"], "product": i["product_id"],
+                              "owners": [f"{i['org']}/product-owners"]}])
+                if not res["ok"]:
+                    raise RuntimeError("; ".join(f"{s['step']}: {s['error']}" for s in res["steps"] if not s["ok"]))
+                return {"repo": res["estate_repo"], "steps": res["steps"]}
+
+            step("estate", start_estate)
         if est is not None:  # the workspace's domain map gains the product before the registry does
             def domain_map_pr() -> dict:
                 path = f"{estate.DOMAINS_DIR}/{domain}.yaml"
@@ -342,7 +356,8 @@ def run(services, vision: Vision, *, brief: str, architecture: str, roadmap: str
             step("domain_map_pr", domain_map_pr)
 
         def registry_pr() -> dict:
-            estate.require_for_new_domain(services.settings, vision.workspace)  # its second domain: the estate first
+            # Its second domain: the estate first (created above when the inception named its org).
+            estate.require_for_new_domain(services.settings, vision.workspace, vision.estate_org)
             if not config_repo:
                 return {"skipped": True, "line": line,
                         "why": "VALXEL_CONFIG_REPO isn't set: add the line to config/registry.yaml yourself"}

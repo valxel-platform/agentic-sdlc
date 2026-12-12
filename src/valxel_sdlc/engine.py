@@ -74,6 +74,7 @@ class FeatureEngine(WatchingMixin, RoadmapMixin, OperationsMixin, CostsMixin, Re
         from .outcomes.review import build_review_graph
         from .roadmap.graphs import build_initiative_graph, build_release_graph
         from .roadmap.programs import build_program_graph
+        from .roadmap.recovery import build_recovery_graph
         from .tenancy import thread_bound
 
         # Writes LangGraph commits from its own worker threads carry no scope: they belong to the
@@ -88,7 +89,8 @@ class FeatureEngine(WatchingMixin, RoadmapMixin, OperationsMixin, CostsMixin, Re
                        "incident": build_incident_graph(services, checkpointer=checkpointer),
                        "inception": build_inception_graph(services, checkpointer=checkpointer),
                        "review": build_review_graph(services, checkpointer=checkpointer),
-                       "program": build_program_graph(services, checkpointer=checkpointer)}
+                       "program": build_program_graph(services, checkpointer=checkpointer),
+                       "recovery": build_recovery_graph(services, checkpointer=checkpointer)}
         if getattr(services, "signals", None) is None:
             services.signals = InMemorySignalStore()
         if getattr(services, "readings", None) is None:
@@ -383,7 +385,7 @@ class FeatureEngine(WatchingMixin, RoadmapMixin, OperationsMixin, CostsMixin, Re
         try:
             s = self._state(feature_id)
             kind = kind_of(feature_id)
-            result = ({} if not s or kind == "program" else self.work.sync(s) if kind == "feature" else
+            result = ({} if not s or kind in ("program", "recovery") else self.work.sync(s) if kind == "feature" else
                       self.work.sync_initiative(s) if kind == "initiative" else
                       self.work.sync_incident(s) if kind == "incident" else self.work.sync_release(s))
             self.sync_errors.pop(feature_id, None)

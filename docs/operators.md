@@ -274,15 +274,22 @@ products:
   SHOP: { ..., workspace: wrkspc-acme, domain: shop }   # its domain map entry
 ```
 
-- **Creating one.** Inception refuses a workspace's second product until the estate exists. Run
-  `valxel estate create --workspace wrkspc-acme --org acme-estate --architects acme-estate/architects`
-  with the Provisioning App: it creates the repo and opens two pull requests, the estate's first
-  files (with a map entry for each existing domain) and the registry's `workspaces:` entry with each
-  product's `domain:`. Without `VALXEL_CONFIG_REPO` it prints the registry change instead.
+- **Creating one.** The tool does it, through the provisioning worker, against a person's approval:
+  an inception of a workspace's second product names the estate's org (`estate_org`), and its
+  product gate approves both; or a recovery that finds more than one domain, whose domain map gate
+  approves it. Either opens two pull requests: the estate's first files (a map entry for each
+  domain) and the registry's `workspaces:` entry with each product's `domain:`. Operators can still
+  run `valxel estate create --workspace wrkspc-acme --org acme-estate --architects acme-estate/architects`
+  with the Provisioning App. Without `VALXEL_CONFIG_REPO` the registry change is shown instead.
+- **Recovering existing systems.** With `VALXEL_RECOVER_URL` and `VALXEL_RECOVER_API_KEY` (secret
+  store) set, a workspace admin starts a recovery (`POST /api/recoveries`); Recover
+  (valxel-adoption/recover, `serve --per-workspace`) reads the repos its Architecture group
+  approved, with read-only tokens the tool mints per job, and the tool writes the domain map.
 - **Keeping it in step.** The domain map is the source. `valxel estate check` (and the watcher's
   daily `check_estates`, which tells the operators when it starts and stops failing) reports a
   registry line with no map entry, an organization that differs, a map entry naming a product that
-  isn't registered, an unreadable estate, and a workspace with two domains and no estate.
+  isn't registered, a domain raised above L0 that isn't set up yet, an unreadable estate, and a
+  workspace with two domains and no estate.
 - **Programs.** `POST /api/programs` starts one across the estate's domains (the Programs page shows
   them). Its architects approve it at G1-P; each domain accepts or declines its share at its own G0;
   a wave's releases launch together after one portfolio release gate, approved by each product's

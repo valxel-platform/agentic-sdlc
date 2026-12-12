@@ -477,10 +477,16 @@ class RoadmapMixin:
         from ..inception.graph import PRODUCT_ID
 
         if not vision.existing and vision.workspace:  # a workspace's second domain needs its estate first (ADR 0016)
-            estate.require_for_new_domain(self.services.settings, vision.workspace)
+            estate.require_for_new_domain(self.services.settings, vision.workspace, vision.estate_org)
         tid = self._new_id(PRODUCT_ID, "inception", vision.name, workspace=vision.workspace or "")
-        inp = {"inception_id": tid, "product_id": PRODUCT_ID, "title": vision.name, "vision": asdict(vision),
-               "created_by": created_by, "status": "researching"}
+        inp = {
+            "inception_id": tid,
+            "product_id": PRODUCT_ID,
+            "title": vision.name,
+            "vision": asdict(vision),
+            "created_by": created_by,
+            "status": "researching",
+        }
         self.bus.publish({"type": "feature.created", "feature_id": tid, "product_id": PRODUCT_ID})
         (self._submit if background else self._execute)(tid, inp)
         return tid
@@ -775,8 +781,18 @@ class RoadmapMixin:
 
     # ------------------------------------------------------------------ programs (ADR 0016)
 
-    def create_program(self, *, workspace: str, title: str, request: str, changes: list[dict] | None = None,
-                       contracts: list[dict] | None = None, created_by: str = "", background: bool = False) -> str:
+    def create_program(
+        self,
+        *,
+        workspace: str,
+        title: str,
+        request: str,
+        changes: list[dict] | None = None,
+        contracts: list[dict] | None = None,
+        created_by: str = "",
+        background: bool = False,
+        plans: list[dict] | None = None,
+    ) -> str:
         """Start a program across a workspace's domains: its steps from plain changes and contract
         changes (roadmap.sequence), then G1-P. Needs the workspace's estate."""
         from .. import estate
@@ -784,15 +800,35 @@ class RoadmapMixin:
         from ..roadmap.programs import PRODUCT_ID
 
         if estate.estate_of(self.services.settings, workspace) is None:
-            raise estate.EstateError(f"{workspace} has no estate: a program runs across an estate's domains "
-                                     f"(valxel estate create --workspace {workspace})")
+            raise estate.EstateError(
+                f"{workspace} has no estate: a program runs across an estate's domains "
+                f"(valxel estate create --workspace {workspace})"
+            )
         steps = sequence.steps_from(list(changes or []), list(contracts or []))
+        for ask in plans or []:  # Recover's draft plans ({domain, program}): their packages become steps
+            if self.services.recover is None:
+                raise estate.EstateError("Recover isn't set up here, so its plans can't be read")
+            have = {st["id"] for st in steps}
+            more = sequence.steps_from_plan(
+                ask["domain"], self.services.recover.plan(workspace, ask["domain"], ask["program"])
+            )
+            if have & {st["id"] for st in more}:
+                raise sequence.SequenceError(f"{ask['domain']}'s plan repeats a step id already in this program")
+            steps += more
         if not steps:
             raise sequence.SequenceError("A program needs at least one domain change or contract change")
         sequence.waves(steps)  # refuses a cycle or an unknown need now, not at G1-P
         tid = self._new_id(PRODUCT_ID, "program", title, workspace=workspace)
-        inp = {"program_id": tid, "product_id": PRODUCT_ID, "workspace": workspace, "title": title,
-               "request": request, "created_by": created_by, "steps": steps, "status": "planning"}
+        inp = {
+            "program_id": tid,
+            "product_id": PRODUCT_ID,
+            "workspace": workspace,
+            "title": title,
+            "request": request,
+            "created_by": created_by,
+            "steps": steps,
+            "status": "planning",
+        }
         self.bus.publish({"type": "feature.created", "feature_id": tid, "product_id": PRODUCT_ID})
         (self._submit if background else self._execute)(tid, inp)
         return tid
@@ -869,6 +905,115 @@ class RoadmapMixin:
                     except Exception:
                         log.warning("%s: rollback of %s not recorded", program_id, key, exc_info=True)
         return off
+
+    def create_recovery(
+        self,
+        *,
+        workspace: str,
+        repos: list[str],
+        prefix: str = "",
+        estate_org: str = "",
+        created_by: str = "",
+        background: bool = False,
+    ) -> str:
+        """Read a workspace's existing systems with Recover: a person approves the repos first."""
+        import re
+
+        from ..integrations.recover import RecoverError
+        from ..roadmap.recovery import PRODUCT_ID
+
+        if self.services.recover is None:
+            raise RecoverError("Recover isn't set up here (VALXEL_RECOVER_URL)")
+        bad = [r for r in repos if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+", r)]
+        if not repos or bad:
+            raise ValueError(f"Name repos as org/repo: {', '.join(bad) or 'none given'}")
+        title = f"Recover {len(repos)} repos in {', '.join(sorted({r.split('/', 1)[0] for r in repos}))}"
+        tid = self._new_id(PRODUCT_ID, "recovery", title, workspace=workspace)
+        inp = {
+            "recovery_id": tid,
+            "product_id": PRODUCT_ID,
+            "workspace": workspace,
+            "title": title,
+            "created_by": created_by,
+            "repos": list(dict.fromkeys(repos)),
+            "prefix": prefix,
+            "estate_org": estate_org,
+            "status": "awaiting_scope",
+        }
+        self.bus.publish({"type": "feature.created", "feature_id": tid, "product_id": PRODUCT_ID})
+        (self._submit if background else self._execute)(tid, inp)
+        return tid
+
+    def recovery_summaries(self, workspaces: list[str] | None = None) -> list[dict]:
+        from ..roadmap.recovery import PRODUCT_ID
+
+        out = []
+        for row in self._rows(PRODUCT_ID, "recovery"):
+            s = self._state(row["feature_id"])
+            if workspaces is not None and s.get("workspace") not in workspaces:
+                continue
+            out.append(
+                {
+                    "id": row["feature_id"],
+                    "title": s.get("title") or row["title"],
+                    "workspace": s.get("workspace", ""),
+                    "status": s.get("status", "awaiting_scope"),
+                    "repos": len(s.get("repos") or []),
+                    "domains": sorted(s.get("domains") or {}),
+                    "created_by": s.get("created_by", ""),
+                    "running": self.is_running(row["feature_id"]),
+                }
+            )
+        return out
+
+    def recovery_view(self, recovery_id: str) -> dict:
+        s = self._state(recovery_id)
+        if not s or "recovery_id" not in s:
+            raise KeyError(f"Unknown recovery {recovery_id}")
+        return {
+            "id": recovery_id,
+            "title": s.get("title", ""),
+            "workspace": s.get("workspace", ""),
+            "status": s.get("status", ""),
+            "repos": s.get("repos") or [],
+            "prefix": s.get("prefix", ""),
+            "estate_org": s.get("estate_org", ""),
+            "estate_repo": s.get("estate_repo", ""),
+            "job": s.get("job") or {},
+            "record": s.get("record") or {},
+            "domains": [
+                {
+                    "id": did,
+                    "org": d.get("org") or "",
+                    "repos": [r.get("repo") for r in d.get("repos") or []],
+                    "depends_on": sorted(d.get("depends_on") or {}),
+                    "level": d.get("level") or "L0",
+                    "record_supports": d.get("record_supports") or "",
+                }
+                for did, d in sorted((s.get("domains") or {}).items())
+            ],
+            "pending": [
+                {k: p.get(k) for k in ("interrupt_id", "type", "gate", "wait", "label", "approvers")}
+                for p in self.pending(recovery_id)
+            ],
+            "events": (s.get("events") or [])[-30:],
+        }
+
+    def _wait_recover_job(self, packet: dict) -> dict | None:
+        """A recovery's Recover job: done, failed, or still reading."""
+        from ..integrations.recover import RecoverError
+
+        try:
+            job = self.services.recover.job(packet["workspace"], packet["job_id"])
+        except RecoverError as exc:
+            log.warning("%s: Recover job %s: %s", packet.get("feature_id"), packet["job_id"], exc)
+            return None  # unreachable for now: the watcher asks again
+        summary = {k: job.get(k) for k in ("stage", "repos", "error", "counts")}
+        if job.get("stage") == "done":
+            return {"status": "success", "job": summary}
+        if job.get("stage") == "failed":
+            return {"status": "failure", "job": summary, "reason": str(job.get("error") or "the job failed")}
+        return None
 
     def _program_waits(self, packet: dict) -> dict | None:
         """The program's waits and its releases' (roadmap.programs): domains answering at G0, their

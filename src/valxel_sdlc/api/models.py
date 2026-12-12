@@ -53,6 +53,22 @@ class ProgramContractIn(BaseModel):
     what: str = Field("", max_length=500)
 
 
+class ProgramPlanIn(BaseModel):
+    domain: str = Field(pattern=r"^[a-z][a-z0-9-]{0,39}$")
+    program: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,62}$", description="Recover's plan id for the domain")
+
+
+class RecoveryIn(BaseModel):
+    """Read a workspace's existing systems with Recover (ADR 0016): its Architecture group approves the
+    repos first, then the domain map."""
+
+    workspace: str = Field(min_length=1, max_length=100)
+    repos: list[str] = Field(min_length=1, max_length=200, description="org/repo, each")
+    prefix: str = Field("", max_length=40, description="Stripped from org names to get domain ids (acme-)")
+    estate_org: str = Field("", max_length=100, pattern=r"^$|^[A-Za-z0-9][A-Za-z0-9-]*$",
+                            description="Where the estate repo goes if Recover finds more than one domain")
+
+
 class ProgramIn(BaseModel):
     """A program across a workspace's domains (ADR 0016): its architects approve it at G1-P."""
 
@@ -61,6 +77,7 @@ class ProgramIn(BaseModel):
     request: str = Field(min_length=10, max_length=4000, description="The outcome wanted across domains")
     changes: list[ProgramChangeIn] = Field(default_factory=list, max_length=40)
     contracts: list[ProgramContractIn] = Field(default_factory=list, max_length=20)
+    plans: list[ProgramPlanIn] = Field(default_factory=list, max_length=20, description="Recover's draft plans")
 
 
 class ProblemIn(BaseModel):
@@ -86,6 +103,14 @@ class InceptionIn(BaseModel):
     budget_usd: float = Field(0.0, ge=0)
     product_id: str = Field("", pattern=r"^$|^[A-Z]{2,6}$", description="An existing product to describe, or a proposed id")
     workspace: str = Field("", max_length=40, description="A new product in this workspace, decided by its Product group")
+    estate_org: str = Field(
+        "", max_length=100, pattern=r"^$|^[A-Za-z0-9][A-Za-z0-9-]*$",
+        description="The workspace's second domain: the GitHub org its estate is created in",
+    )
+    architects: list[str] = Field(
+        default_factory=list, max_length=20,
+        description="Who approves the estate's programs and domain map (default: Architecture)",
+    )
     research: str = Field("quick", pattern="^(quick|thorough|own)$",
                           description="quick or thorough web research, or 'own': your research is in the vision")
 

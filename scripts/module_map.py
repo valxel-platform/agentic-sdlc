@@ -151,10 +151,11 @@ CAPS = [
     (
         "roadmap",
         "initiatives",
-        "Initiatives, releases and programs",
-        "Goals, initiatives and releases above features, and programs across a workspace's domains: their "
-        "drafts, workflows, ordering and views.",
-        ["roadmap", "roadmap.graphs", "roadmap.initiative", "roadmap.views", "roadmap.programs", "roadmap.sequence"],
+        "Initiatives, releases, programs and recoveries",
+        "Goals, initiatives and releases above features; programs across a workspace's domains; reading "
+        "existing systems with Recover: their drafts, workflows, ordering and views.",
+        ["roadmap", "roadmap.graphs", "roadmap.initiative", "roadmap.views", "roadmap.programs", "roadmap.sequence",
+         "roadmap.recovery"],
     ),
     (
         "roadmap",

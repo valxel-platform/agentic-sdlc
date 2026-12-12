@@ -49,13 +49,16 @@ def needs_estate(settings, workspace: str) -> bool:
     return bool(workspace) and bool(domains_in(settings, workspace)) and estate_of(settings, workspace) is None
 
 
-def require_for_new_domain(settings, workspace: str) -> None:
-    """Refuse a workspace's second domain until its estate exists."""
-    if needs_estate(settings, workspace):
+def require_for_new_domain(settings, workspace: str, estate_org: str = "") -> None:
+    """Refuse a workspace's second domain unless its estate exists, or the request names the org its
+    estate is to be created in (an inception's setup creates it, against the product gate)."""
+    if needs_estate(settings, workspace) and not estate_org:
         have = ", ".join(domains_in(settings, workspace))
-        raise EstateError(f"{workspace} already has a domain ({have}). A second domain needs the workspace's estate "
-                          f"first: `valxel estate create --workspace {workspace} --org <estate org>`, then merge its "
-                          "pull requests")
+        raise EstateError(
+            f"{workspace} already has a domain ({have}). A second domain needs the workspace's "
+            "estate: name the GitHub org to create it in (estate_org) and who approves its "
+            "programs (architects; the workspace's Architecture group by default)"
+        )
 
 
 def domain_id(product_id: str) -> str:
@@ -63,23 +66,43 @@ def domain_id(product_id: str) -> str:
     return product_id.lower()
 
 
+LEVELS = ("L0", "L1", "L2", "L3", "L4")
+
+
+_KNOWN = ("id", "name", "org", "owners", "product", "level", "purpose")
+
+
 def parse_domain(text: str, path: str = "") -> dict | None:
-    """One domains/<id>.yaml: id, name, org, owners, product (registry id; "" at L0), level, purpose."""
+    """One domains/<id>.yaml: id, name, org, owners, product (registry id; "" at L0), level, purpose,
+    and whatever Recover recorded beside them (repos, depends_on, record_supports, ...), kept as is.
+    Recover's older drafts said `organization` for `org`."""
     try:
         raw = yaml.safe_load(text or "") or {}
     except yaml.YAMLError:
         return None
     if not isinstance(raw, dict) or not _ID.match(str(raw.get("id") or "")):
         return None
-    return {"id": str(raw["id"]), "name": str(raw.get("name") or raw["id"]), "org": str(raw.get("org") or ""),
-            "owners": [str(o) for o in raw.get("owners") or []], "product": str(raw.get("product") or ""),
-            "level": str(raw.get("level") or ""), "purpose": str(raw.get("purpose") or ""), "path": path}
+    level = str(raw.get("level") or "L0").upper()
+    out = {k: v for k, v in raw.items() if k not in (*_KNOWN, "organization")}
+    return {
+        **out,
+        "id": str(raw["id"]),
+        "name": str(raw.get("name") or raw["id"]),
+        "org": str(raw.get("org") or raw.get("organization") or ""),
+        "owners": [str(o) for o in raw.get("owners") or []],
+        "product": str(raw.get("product") or ""),
+        "level": level if level in LEVELS else "L0",
+        "purpose": str(raw.get("purpose") or ""),
+        "path": path,
+    }
 
 
 def render_domain(d: dict) -> str:
-    keep = {k: d.get(k) for k in ("id", "name", "org", "owners", "product", "level", "purpose")}
-    return yaml.safe_dump({k: v for k, v in keep.items() if v not in (None, "", [])}, sort_keys=False,
-                          allow_unicode=True)
+    known = {k: d.get(k) for k in _KNOWN}
+    rest = {k: v for k, v in d.items() if k not in (*_KNOWN, "path", "organization")}
+    return yaml.safe_dump(
+        {k: v for k, v in {**known, **rest}.items() if v not in (None, "", [], {})}, sort_keys=False, allow_unicode=True
+    )
 
 
 def parse_estate(text: str) -> dict:
@@ -120,7 +143,7 @@ def check(services) -> list[dict]:
     needs_estate (two or more domains, no estate), unreadable (the estate repo can't be read),
     no_domain (a registry line in an estate's workspace names no map entry), not_in_map (it names
     one that isn't there), org_differs, not_registered (a map entry names a product the registry
-    doesn't have in that workspace)."""
+    doesn't have in that workspace), needs_setup (a domain raised above L0 with no product yet)."""
     settings = services.settings
     out: list[dict] = []
     for ws in sorted({e.workspace for e in settings.registry.values()} | set(settings.workspaces)):
@@ -128,8 +151,13 @@ def check(services) -> list[dict]:
         if estate_of(settings, ws) is not None:
             out += _check_estate(services, ws, products)
         elif len(products) > 1:
-            out.append({"workspace": ws, "kind": "needs_estate",
-                        "detail": f"{len(products)} domains ({', '.join(products)}) and no estate"})
+            out.append(
+                {
+                    "workspace": ws,
+                    "kind": "needs_estate",
+                    "detail": f"{len(products)} domains ({', '.join(products)}) and no estate",
+                }
+            )
     return out
 
 
@@ -145,19 +173,52 @@ def _check_estate(services, ws: str, products: list[str]) -> list[dict]:
         e = settings.registry[pid]
         mapped = by_id.get(e.domain)
         if not e.domain:
-            out.append({"workspace": ws, "kind": "no_domain", "product": pid,
-                        "detail": f"{pid}'s registry line names no domain map entry"})
+            out.append(
+                {
+                    "workspace": ws,
+                    "kind": "no_domain",
+                    "product": pid,
+                    "detail": f"{pid}'s registry line names no domain map entry",
+                }
+            )
         elif mapped is None:
-            out.append({"workspace": ws, "kind": "not_in_map", "product": pid,
-                        "detail": f"{pid} names domain {e.domain!r}, which isn't in {est['repo']}"})
+            out.append(
+                {
+                    "workspace": ws,
+                    "kind": "not_in_map",
+                    "product": pid,
+                    "detail": f"{pid} names domain {e.domain!r}, which isn't in {est['repo']}",
+                }
+            )
         elif mapped["org"] and mapped["org"] != e.governance.org:
-            out.append({"workspace": ws, "kind": "org_differs", "product": pid,
-                        "detail": f"{pid} is in {e.governance.org}; its map entry says {mapped['org']}"})
+            out.append(
+                {
+                    "workspace": ws,
+                    "kind": "org_differs",
+                    "product": pid,
+                    "detail": f"{pid} is in {e.governance.org}; its map entry says {mapped['org']}",
+                }
+            )
     for d in est["domains"]:
         pid = d["product"]
         if pid and (pid not in settings.registry or settings.registry[pid].workspace != ws):
-            out.append({"workspace": ws, "kind": "not_registered", "domain": d["id"],
-                        "detail": f"domain {d['id']} names product {pid}, which isn't registered in {ws}"})
+            out.append(
+                {
+                    "workspace": ws,
+                    "kind": "not_registered",
+                    "domain": d["id"],
+                    "detail": f"domain {d['id']} names product {pid}, which isn't registered in {ws}",
+                }
+            )
+        elif not pid and d["level"] != "L0":
+            out.append(
+                {
+                    "workspace": ws,
+                    "kind": "needs_setup",
+                    "domain": d["id"],
+                    "detail": f"domain {d['id']} is raised to {d['level']} and isn't set up in the tool yet",
+                }
+            )
     return out
 
 
@@ -168,19 +229,50 @@ def describe(findings: list[dict]) -> str:
 # --------------------------------------------------------------------------- creating one
 
 
-def creation_files(settings, workspace: str, *, name: str, architects: list[str]) -> dict[str, str]:
-    """The new estate repo's first files: estate.yaml and a map entry for each existing domain."""
-    files = {ESTATE_FILE: yaml.safe_dump({"name": name, "workspace": workspace, "architects": list(architects)},
-                                         sort_keys=False, allow_unicode=True),
-             "CODEOWNERS": "".join(f"* @{a}\n" for a in architects[:1]) + "".join(
-                 f"/{d}/ @{a}\n" for d in (DOMAINS_DIR, PROGRAMS_DIR) for a in architects)}
+def creation_files(
+    settings,
+    workspace: str,
+    *,
+    name: str,
+    architects: list[str],
+    domains: list[dict] | None = None,
+    catalogs: dict[str, dict] | None = None,
+) -> dict[str, str]:
+    """The new estate repo's first files: estate.yaml, and a map entry for each domain: those the
+    registry has in the workspace (delivered domains), and those Recover drafted (`domains`, at L0,
+    with their catalogs beside them until each domain has a governance repo of its own)."""
+    files = {
+        ESTATE_FILE: yaml.safe_dump(
+            {"name": name, "workspace": workspace, "architects": list(architects)}, sort_keys=False, allow_unicode=True
+        ),
+        "CODEOWNERS": "".join(f"* {_owner(a)}\n" for a in architects[:1])
+        + "".join(f"/{d}/ {_owner(a)}\n" for d in (DOMAINS_DIR, PROGRAMS_DIR) for a in architects),
+    }
+    by_id: dict[str, dict] = {}
+    for d in domains or []:
+        if _ID.match(str(d.get("id") or "")):
+            by_id[d["id"]] = {**d, "level": d.get("level") or "L0"}
     for pid in domains_in(settings, workspace):
         e = settings.registry[pid]
         did = e.domain or domain_id(pid)
-        files[f"{DOMAINS_DIR}/{did}.yaml"] = render_domain({
-            "id": did, "name": pid, "org": e.governance.org, "product": pid,
-            "owners": [f"{e.governance.org}/product-owners"]})
+        by_id[did] = {
+            **by_id.get(did, {}),
+            "id": did,
+            "name": by_id.get(did, {}).get("name") or pid,
+            "org": e.governance.org,
+            "product": pid,
+            "owners": by_id.get(did, {}).get("owners") or [f"{e.governance.org}/product-owners"],
+        }
+    for did, d in sorted(by_id.items()):
+        files[f"{DOMAINS_DIR}/{did}.yaml"] = render_domain(d)
+        if cat := (catalogs or {}).get(did):
+            files[f"{DOMAINS_DIR}/{did}/catalog.yaml"] = yaml.safe_dump(cat, sort_keys=False, allow_unicode=True)
     return files
+
+
+def _owner(who: str) -> str:
+    """A CODEOWNERS owner: a team or login (@org/team), or a workspace group, which GitHub can't name."""
+    return f"@{who}" if not who.startswith("group:") else f"# {who}"
 
 
 def add_workspace(text: str, workspace: str, org: str, repo: str = DEFAULT_REPO, *, products=()) -> str:
@@ -204,14 +296,31 @@ def add_workspace(text: str, workspace: str, org: str, repo: str = DEFAULT_REPO,
     return "\n".join(lines) + "\n"
 
 
-def create(services, workspace: str, org: str, *, name: str, architects: list[str], by: str,
-           config_repo: str = "", repo: str = DEFAULT_REPO) -> dict:
+def create(
+    services,
+    workspace: str,
+    org: str,
+    *,
+    name: str,
+    architects: list[str],
+    by: str,
+    config_repo: str = "",
+    repo: str = DEFAULT_REPO,
+    domains: list[dict] | None = None,
+    catalogs: dict[str, dict] | None = None,
+    backed_by: str = "",
+) -> dict:
     """Create a workspace's estate: the estate repo, a pull request with its first files, and a
     pull request adding it to the tool's registry. Each step is recorded; a failed one doesn't stop
-    the others, and running it again skips what's done."""
+    the others, and running it again skips what's done.
+
+    `backed_by` is the thread whose approval stands behind it (a recovery's domain map gate, or an
+    inception's product gate): the provisioning worker creates the repo only against that approval
+    (security S4). Without it (an operator's `valxel estate create`), the GitHub client it's given
+    creates the repo."""
     settings, gh = services.settings, services.github
-    if not domains_in(settings, workspace):
-        raise EstateError(f"No products are registered in {workspace}")
+    if not domains_in(settings, workspace) and not domains:
+        raise EstateError(f"No products are registered in {workspace}, and no recovered domains were given")
     if estate_of(settings, workspace) is not None:
         raise EstateError(f"{workspace} has an estate already: {estate_of(settings, workspace).full_name}")
     if not architects:
@@ -227,39 +336,68 @@ def create(services, workspace: str, org: str, *, name: str, architects: list[st
         steps.append(out)
         return out
 
-    step("estate_repo", lambda: {"repo": full, "result": gh.create_repo(
-        repo=full, template=None, private=True,
-        description=f"{name}: estate governance (domain map, programs, architects)")})
-    files = creation_files(settings, workspace, name=name, architects=architects)
+    description = f"{name}: estate governance (domain map, programs, architects)"
+    queued = getattr(services.provisioner, "create_estate_repo", None) if backed_by else None
+    step(
+        "estate_repo",
+        lambda: {
+            "repo": full,
+            "result": queued(workspace=workspace, repo=full, description=description, backed_by=backed_by)
+            if callable(queued)
+            else gh.create_repo(repo=full, template=None, private=True, description=description),
+        },
+    )
+    files = creation_files(settings, workspace, name=name, architects=architects, domains=domains, catalogs=catalogs)
     branch = f"valxel/estate-{workspace}"
 
     def estate_pr() -> dict:
         for path, content in files.items():
             gh.put_file(repo=full, branch=branch, path=path, content=content, message=f"Estate: {path}")
-        pr = gh.open_pr(repo=full, branch=branch, title=f"The estate of {workspace}", files=sorted(files),
-                        labels=["valxel", "estate"],
-                        body=(f"Starts {name}'s estate (requested by {by}): who approves its programs and domain map, "
-                              f"and a domain map entry for each domain {workspace} has now. Merge, then merge the "
-                              "registry pull request."))
+        pr = gh.open_pr(
+            repo=full,
+            branch=branch,
+            title=f"The estate of {workspace}",
+            files=sorted(files),
+            labels=["valxel", "estate"],
+            body=(
+                f"Starts {name}'s estate (requested by {by}): who approves its programs and domain map, "
+                f"and a domain map entry for each domain {workspace} has now. Merge, then merge the "
+                "registry pull request."
+            ),
+        )
         return {"url": pr["url"], "repo": full, "files": sorted(files)}
 
     step("estate_pr", estate_pr)
 
     def registry_pr() -> dict:
         if not config_repo:
-            return {"skipped": True, "why": "VALXEL_CONFIG_REPO isn't set: add the workspace's estate entry to "
-                                            "config/registry.yaml yourself",
-                    "text": add_workspace("", workspace, org, repo, products=domains_in(settings, workspace))}
+            return {
+                "skipped": True,
+                "why": "VALXEL_CONFIG_REPO isn't set: add the workspace's estate entry to "
+                "config/registry.yaml yourself",
+                "text": add_workspace("", workspace, org, repo, products=domains_in(settings, workspace)),
+            }
         current = gh.get_file(repo=config_repo, path="config/registry.yaml", ref="") or ""
         rbranch = f"valxel/estate-{workspace}"
-        gh.put_file(repo=config_repo, branch=rbranch, path="config/registry.yaml",
-                    content=add_workspace(current, workspace, org, repo, products=domains_in(settings, workspace)),
-                    message=f"The estate of {workspace}")
-        pr = gh.open_pr(repo=config_repo, branch=rbranch, title=f"Register {workspace}'s estate",
-                        files=["config/registry.yaml"], labels=["valxel", "estate"],
-                        body=(f"Names {full} as {workspace}'s estate and links each of its products to its domain map "
-                              "entry. Merge after the estate pull request; the tool picks it up when it next loads "
-                              "its config."))
+        gh.put_file(
+            repo=config_repo,
+            branch=rbranch,
+            path="config/registry.yaml",
+            content=add_workspace(current, workspace, org, repo, products=domains_in(settings, workspace)),
+            message=f"The estate of {workspace}",
+        )
+        pr = gh.open_pr(
+            repo=config_repo,
+            branch=rbranch,
+            title=f"Register {workspace}'s estate",
+            files=["config/registry.yaml"],
+            labels=["valxel", "estate"],
+            body=(
+                f"Names {full} as {workspace}'s estate and links each of its products to its domain map "
+                "entry. Merge after the estate pull request; the tool picks it up when it next loads "
+                "its config."
+            ),
+        )
         return {"url": pr["url"], "repo": config_repo}
 
     step("registry_pr", registry_pr)

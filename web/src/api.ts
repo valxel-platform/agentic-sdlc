@@ -1887,7 +1887,51 @@ export interface Program {
   }[];
 }
 
+/** A recovery: Recover reading a workspace's existing systems (ADR 0016). */
+export interface RecoverySummary {
+  id: string;
+  title: string;
+  workspace: string;
+  status: string;
+  repos: number;
+  domains: string[];
+  created_by: string;
+  running: boolean;
+}
+export interface Recovery {
+  id: string;
+  title: string;
+  workspace: string;
+  status: string;
+  repos: string[];
+  prefix: string;
+  estate_org: string;
+  estate_repo: string;
+  job: { stage?: string; error?: string | null };
+  record: Record<string, unknown>;
+  domains: {
+    id: string;
+    org: string;
+    repos: string[];
+    depends_on: string[];
+    level: string;
+    record_supports: string;
+  }[];
+  pending: {
+    interrupt_id: string;
+    type: string;
+    gate?: string;
+    wait?: string;
+    label?: string;
+    approvers?: string[];
+  }[];
+}
+
 export const api = {
+  recoveries: () => request<RecoverySummary[]>("GET", "/recoveries"),
+  recovery: (id: string) => request<Recovery>("GET", `/recoveries/${encodeURIComponent(id)}`),
+  startRecovery: (body: { workspace: string; repos: string[]; prefix: string; estate_org: string }) =>
+    request<{ recovery_id: string }>("POST", "/recoveries", body),
   programs: () => request<ProgramSummary[]>("GET", "/programs"),
   program: (id: string) => request<Program>("GET", `/programs/${encodeURIComponent(id)}`),
   support: () => request<{ products: SupportProduct[]; configured: boolean }>("GET", "/support"),

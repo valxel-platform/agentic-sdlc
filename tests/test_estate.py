@@ -43,15 +43,16 @@ def test_the_example_estates_agree_with_the_registry(services):
     assert [d["id"] for d in est["domains"]] == ["farm", "shop"]
     assert est["domains"][1] | {"path": ""} == {
         "id": "shop", "name": "Shop", "org": "acme-shop", "owners": ["acme-shop/product-owners"], "product": "SHOP",
-        "level": "", "purpose": "The storefront, carts and checkout.", "path": ""}
+        "level": "L0", "purpose": "The storefront, carts and checkout.", "path": ""}
 
 
 def test_a_second_domain_needs_the_estate_first(settings):
     assert estate.needs_estate(settings, "wrkspc-clinic")  # CLN is there already
     assert not estate.needs_estate(settings, "wrkspc-shared")  # it has an estate
     assert not estate.needs_estate(settings, "wrkspc-new")  # nothing there yet: a first domain
-    with pytest.raises(estate.EstateError, match="valxel estate create --workspace wrkspc-clinic"):
+    with pytest.raises(estate.EstateError, match="name the GitHub org to create it in"):
         estate.require_for_new_domain(settings, "wrkspc-clinic")
+    estate.require_for_new_domain(settings, "wrkspc-clinic", "acme-estate")  # setup creates it
     estate.require_for_new_domain(settings, "wrkspc-new")
 
 
