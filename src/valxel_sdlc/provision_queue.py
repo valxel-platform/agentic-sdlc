@@ -201,6 +201,30 @@ class QueuedProvisioner:
                                "run setup again once it has")
         raise RuntimeError((req["result"] or {}).get("why") or (req["result"] or {}).get("error") or req["status"])
 
+    def create_estate_repo(self, *, workspace: str, repo: str, description: str, backed_by: str) -> str:
+        """A workspace's estate repo (valxel_sdlc.estate), against the approval of `backed_by`: a
+        recovery's domain map gate or an inception's product gate."""
+        req = self._await(
+            self.queue.submit(
+                kind="estate_repo",
+                key=f"estate:{workspace}:{repo}",
+                payload={
+                    "workspace": workspace,
+                    "repo": repo,
+                    "private": True,
+                    "description": description,
+                    "backed_by": backed_by,
+                },
+            )
+        )
+        if req["status"] == "done":
+            return (req["result"] or {}).get("result", "created")
+        if req["status"] in ("queued", "running"):
+            raise TimeoutError(
+                f"the provisioning worker hasn't created {repo} yet (request {req['id']}); run setup again once it has"
+            )
+        raise RuntimeError((req["result"] or {}).get("why") or (req["result"] or {}).get("error") or req["status"])
+
     def done(self, request_ids: list[str]) -> bool:
         return all((self.queue.get(i) or {}).get("status") in ("done", "refused", "failed") for i in request_ids)
 
@@ -221,21 +245,10 @@ def check(engine, req: dict) -> str:
         from .standards_upkeep import target_for
 
         return "" if target_for(services, p.get("repo", "")) is not None else f"{p.get('repo')!r} isn't a managed repo"
+    if req["kind"] == "estate_repo":
+        return _estate_repo_why(engine, services, p)
     if req["kind"] in ("governance_repo", "security_repo"):  # a new product: its product gate approved it
-        from .inception.formats import ids
-
-        state = engine._state(p.get("inception_id") or "")
-        if not state:
-            return f"no inception {p.get('inception_id')!r}"
-        if not any(d.get("gate") == "product" and d.get("decision") == "approve"
-                   for d in state.get("gate_decisions") or []):
-            return f"{p['inception_id']} has no approved product gate"
-        want = ids(state.get("brief") or "")
-        kind = req["kind"]
-        if (want["product_id"], want[kind]) != (p["product_id"], p["repo"]):
-            what = kind.split("_")[0]
-            return f"{p['repo']} isn't the {what} repo {p['inception_id']} approved ({want[kind]})"
-        return ""
+        return _inception_repo_why(engine, req["kind"], p)
     try:
         entry = services.settings.entry(p["product_id"])
     except Exception:
@@ -259,6 +272,24 @@ def check(engine, req: dict) -> str:
     return ""
 
 
+def _inception_repo_why(engine, kind: str, p: dict) -> str:
+    """A new product's governance or security repo: the one its approved product gate names."""
+    from .inception.formats import ids
+
+    state = engine._state(p.get("inception_id") or "")
+    if not state:
+        return f"no inception {p.get('inception_id')!r}"
+    if not any(
+        d.get("gate") == "product" and d.get("decision") == "approve" for d in state.get("gate_decisions") or []
+    ):
+        return f"{p['inception_id']} has no approved product gate"
+    want = ids(state.get("brief") or "")
+    if (want["product_id"], want[kind]) != (p["product_id"], p["repo"]):
+        what = kind.split("_", maxsplit=1)[0]
+        return f"{p['repo']} isn't the {what} repo {p['inception_id']} approved ({want[kind]})"
+    return ""
+
+
 def run_one(engine, queue: ProvisionQueue, provisioner, github) -> dict | None:
     """Claim one request, check it against governance, and run it. None when the queue is empty."""
     req = queue.claim()
@@ -275,8 +306,11 @@ def run_one(engine, queue: ProvisionQueue, provisioner, github) -> dict | None:
 
             rec = break_glass(engine, github, p["request_id"])
             status = {"merged": "done", "refused": "refused"}.get(rec.get("status", ""), "failed")
-            result = ({"merged": rec["result"]} if status == "done"
-                      else {"status": rec.get("status"), "why": rec.get("result")})
+            result = (
+                {"merged": rec["result"]}
+                if status == "done"
+                else {"status": rec.get("status"), "why": rec.get("result")}
+            )
             queue.finish(req["id"], status=status, result=result)
             return {**req, "status": status, "result": result, **({"why": result["why"]} if status != "done" else {})}
         if req["kind"] in ("reconcile", "merge_managed"):  # keeping repos on the standards (standards_upkeep)
@@ -285,24 +319,67 @@ def run_one(engine, queue: ProvisionQueue, provisioner, github) -> dict | None:
             status, result = run(engine, github, req)
             queue.finish(req["id"], status=status, result=result)
             return {**req, "status": status, "result": result, **({"why": result["why"]} if "why" in result else {})}
-        if req["kind"] == "governance_repo":
-            result = {"result": github.create_repo(repo=p["repo"], template=None, private=p["private"],
-                                                   description=p["description"])}
+        if req["kind"] in ("governance_repo", "estate_repo"):
+            result = {
+                "result": github.create_repo(
+                    repo=p["repo"], template=None, private=p["private"], description=p["description"]
+                )
+            }
         elif req["kind"] == "security_repo":
             from .product_security import template
 
-            result = {"result": github.create_repo(repo=p["repo"], template=template(), private=p["private"],
-                                                   description=p["description"])}
+            result = {
+                "result": github.create_repo(
+                    repo=p["repo"], template=template(), private=p["private"], description=p["description"]
+                )
+            }
         else:
             services = engine.services
             snap = services.snapshot(p["product_id"])
             gov = services.settings.entry(p["product_id"]).governance
             src = services.governance.source
             manifest = src.read(gov.org, gov.repo, "product.yaml", src.resolve(gov.org, gov.repo, gov.ref)) or ""
-            result = provisioner.provision(snap.product, p["plan"], feature_id=p["feature_id"],
-                                           governance_repo=p["governance_repo"], manifest_text=manifest)
+            result = provisioner.provision(
+                snap.product,
+                p["plan"],
+                feature_id=p["feature_id"],
+                governance_repo=p["governance_repo"],
+                manifest_text=manifest,
+            )
         queue.finish(req["id"], status="done", result=result)
         return {**req, "status": "done", "result": result}
     except Exception as exc:  # the request fails; the worker keeps going
         queue.finish(req["id"], status="failed", result={"error": f"{type(exc).__name__}: {exc}"})
         return {**req, "status": "failed", "error": str(exc)}
+
+def _estate_repo_why(engine, services, p: dict) -> str:
+    """Why a workspace's estate repo may not be created: "" when a person's approval stands behind
+    it. A recovery's domain map gate approved this repo for this workspace, or an inception's
+    product gate approved a second domain whose estate this is (valxel_sdlc.estate)."""
+    from .estate import estate_of
+    from .thread_kinds import kind_of
+
+    ws, repo, tid = p.get("workspace") or "", p.get("repo") or "", p.get("backed_by") or ""
+    if estate_of(services.settings, ws) is not None:
+        return f"{ws} has an estate already"
+    state = engine._state(tid) if tid else None
+    if not state:
+        return f"no thread {tid!r} stands behind {repo}"
+    kind = kind_of(tid)
+    gate = {"recovery": "domains", "inception": "product"}.get(kind)
+    if gate is None:
+        return f"{tid} is a {kind}: only a recovery or an inception creates an estate"
+    if not any(d.get("gate") == gate and d.get("decision") == "approve" for d in state.get("gate_decisions") or []):
+        return f"{tid} has no approved {gate} gate"
+    vision = state.get("vision") or {}
+    named = (
+        (state.get("workspace"), state.get("estate_repo"))
+        if kind == "recovery"
+        else (
+            vision.get("workspace"),
+            f"{vision.get('estate_org')}/estate-governance" if vision.get("estate_org") else "",
+        )
+    )
+    if named != (ws, repo):
+        return f"{repo} in {ws} isn't the estate {tid} approved ({named[1] or 'none'} in {named[0]})"
+    return ""

@@ -52,6 +52,7 @@ class InitiativeState(TypedDict, total=False):
     measure_hint: str
     horizon_hint: str
     research_depth: str  # quick | thorough | own (valxel_sdlc.research)
+    program_id: str  # a domain's share of a program (roadmap.programs): it ships in the program's release
     created_by: str
     research: Annotated[str, last]
     research_report: Annotated[dict, last]
@@ -207,7 +208,10 @@ def build_initiative_graph(services, checkpointer=None):
                       "status": "approved", "budget_usd": d["budget_usd"], "lanes": d["lanes"],
                       "release_model": d["release_model"], "target_date": d.get("target_date", ""),
                       "measure": d["measure"], "owner": state.get("created_by", ""),
-                      "scope": "product", "approved_by": approvers, "approved_at": now()[:10]}
+                      "scope": "product", "program": state.get("program_id", ""),
+                      "approved_by": approvers, "approved_at": now()[:10]}
+        if state.get("program_id"):  # a program's share ships dark and launches with the program's other domains
+            initiative["release_model"] = "launch"
         body = state["content"].split("\n", 1)[1] if state["content"].startswith("# ") else state["content"]
         files = {f"roadmap/initiatives/{state['initiative_id']}.md": render_initiative(initiative, body=body)}
         if state.get("research"):
@@ -273,6 +277,7 @@ class ReleaseState(TypedDict, total=False):
     model: str  # launch | train
     target_date: str
     initiative: str
+    program: str  # a domain's share of a program: the program's portfolio release decides (roadmap.programs)
     created_by: str
     features: Annotated[list[str], last]
     candidates: list[dict]  # the initiative's planned features: {title, must}
@@ -404,7 +409,19 @@ def build_release_graph(services, checkpointer=None):
         order = [state["product_id"]] + [lane for lane in state.get("lanes") or [] if lane in lanes and lane != state["product_id"]]
         records, decision = [], None
         what = ("turns on the flags of" if state["model"] == "launch" else "promotes to production")
-        for lane_id in order:
+        if state.get("program"):
+            # A domain's share of a program: its program's portfolio release decides, for every domain
+            # together (roadmap.programs), instead of this product's approvers alone.
+            res = interrupt({"type": "external", "wait": "program_release", "program_id": state["program"],
+                             "release_id": state["release_id"], "feature_id": state["release_id"],
+                             "product_id": state["product_id"], "since": now(),
+                             "label": f"Waiting for program {state['program']}'s portfolio release"})
+            ok = res.get("status") == "success"
+            decision = {"decision": "approve" if ok else "abort", "approver": res.get("approver", ""),
+                        "feedback": "" if ok else res.get("reason", ""), "via": state["program"]}
+            records.append({"gate": "release", "lane": state["product_id"], "at": now(), **decision})
+            order = [state["product_id"]]
+        for lane_id in [] if state.get("program") else order:
             packet = {
                 "type": "gate", "gate": "release", "phase": "release", "kind": "release", "lane": lane_id,
                 "lanes": order, "feature_id": state["release_id"], "product_id": state["product_id"],

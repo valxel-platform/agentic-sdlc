@@ -1,118 +1,481 @@
-"""Crash recovery: a thread a replica dropped mid-step is resumed from its checkpoint by the watcher's
-leader; one that stopped on an error waits for a person to resume it (engine_parts/recovery.py)."""
+"""Recoveries (ADR 0016): the tool drives Recover. The workspace's Architecture group approves which
+repos are read and then the domain map; each job gets a read-only token per org for its repos; the
+tool writes Recover's drafts, creating the estate against that approval when there is more than one
+domain."""
+
+from __future__ import annotations
 
 import time
 
 import pytest
+import yaml
+from test_roadmap import gate, make
 
-from valxel_sdlc.cluster import LeaseLost, stamp
-
-
-def _drop_mid_step(engine):
-    """The next run of any thread loses its lock after its first step, as when the replica dies."""
-    real = engine.cluster.lock
-
-    def lock(thread):
-        lease = real(thread)
-        if lease is None:
-            return None
-        calls = {"n": 0}
-        alive = lease.alive
-
-        def dying():
-            calls["n"] += 1
-            return calls["n"] < 2 and alive()
-
-        lease.alive = dying
-        engine.cluster.lock = real  # once
-        return lease
-
-    engine.cluster.lock = lock
+from valxel_sdlc import estate, provision_queue
+from valxel_sdlc.integrations.github import StubGitHub
+from valxel_sdlc.integrations.recover import RecoverClient, RecoverError, StubRecover, recover_client
+from valxel_sdlc.roadmap import sequence
 
 
-def _settle(engine, fid, timeout=20.0):
-    end = time.time() + timeout
-    while engine.is_running(fid) and time.time() < end:
-        time.sleep(0.05)
-    assert not engine.is_running(fid)
+@pytest.fixture
+def gov_root(tmp_path):
+    import shutil
+    from pathlib import Path
+
+    root = tmp_path / "governance"
+    shutil.copytree(Path(__file__).resolve().parents[1] / "examples" / "governance", root)
+    return root
 
 
-def _dropped(engine):
-    fid = engine.start(product_id="FARM", title="Harvest log")["feature_id"]
-    [p] = engine.pending(fid)
-    _drop_mid_step(engine)
-    with pytest.raises(LeaseLost):
-        engine.decide(fid, p["interrupt_id"], {"decision": "approve", "approver": "po"})
-    return fid
+def idle(eng, timeout=30.0):
+    end = time.monotonic() + timeout
+    while eng.running and time.monotonic() < end:
+        time.sleep(0.02)
+    assert not eng.running
 
 
-def test_a_thread_dropped_mid_step_is_found_and_resumed_from_its_checkpoint(engine):
-    fid = _dropped(engine)
-    assert engine.pending(fid) == [] and engine.stranded_reason(fid) == ""
-    assert engine.errors.get(fid) is None  # a dropped thread isn't an error: nobody saw it fail
-    assert engine.recover_stranded() == [fid]
-    _settle(engine, fid)
-    assert [x["gate"] for x in engine.pending(fid)] == ["g2"]  # carried on to the next gate
-    assert engine.stranded_reason(fid) == "waiting" and engine.recover_stranded() == []
-    assert engine.recoveries.get(fid) is None  # ran through: the count starts again
+class Tokens:
+    def __init__(self):
+        self.asked = []
+
+    def scoped(self, org, repositories, permissions):
+        self.asked.append((org, sorted(repositories), dict(permissions)))
+        return f"ghs_{org}"
 
 
-def test_work_queued_on_a_replica_is_left_alone_until_that_replica_is_presumed_dead(engine, monkeypatch):
-    fid = _dropped(engine)
-    engine.queued[fid] = stamp()  # as if another replica had it in its queue
-    assert engine.stranded_reason(fid) == "queued" and engine.recover_stranded() == []
-    with pytest.raises(RuntimeError, match="about to run"):
-        engine.resume(fid)
-    monkeypatch.setenv("VALXEL_RUN_QUEUE_STALE_S", "0")
-    assert engine.stranded_reason(fid) == ""
+def approve(eng, rid, gate_name, who="arch"):
+    eng.decide(rid, gate(eng, rid, gate_name)["interrupt_id"], {"decision": "approve", "approver": who})
+    idle(eng)
+    eng.poke_now(rid)
+    idle(eng)
 
 
-def test_a_thread_that_keeps_killing_its_replica_is_stopped_not_restarted_for_ever(engine, monkeypatch):
-    fid = _dropped(engine)
-    submitted = []
-    monkeypatch.setattr(engine, "_submit", lambda t, payload: submitted.append(t))  # each restart dies too
-    for _ in range(4):
-        engine.recover_stranded()
-    assert submitted == [fid] * 3
-    assert "restarted 3 times" in engine.errors.get(fid) and engine.stranded_reason(fid) == "error"
-    assert engine.recover_stranded() == []  # stays stopped for a person
+REPOS = ["acme-orders/orders", "acme-orders/orders-web", "acme-pay/ledger"]
 
 
-def test_a_person_resumes_a_thread_stopped_on_an_error(engine):
-    fid = _dropped(engine)
-    engine.errors[fid] = "TimeoutError: the model didn't answer"
-    assert engine.stranded_reason(fid) == "error" and engine.recover_stranded() == []
-    assert engine.resume(fid, by="po") == {"feature_id": fid, "accepted": True}
-    _settle(engine, fid)
-    assert engine.errors.get(fid) is None and [x["gate"] for x in engine.pending(fid)] == ["g2"]
+def test_a_recovery_reads_only_approved_repos_with_a_read_only_token_per_org(tmp_path, gov_root, monkeypatch):
+    eng, svc = make(tmp_path, gov_root)
+    svc.github.tokens = Tokens()
+    monkeypatch.setenv("VALXEL_CONFIG_REPO", "acme/config")
+    svc.github.files[("acme/config", "main", "config/registry.yaml")] = (
+        svc.settings.config_dir / "registry.yaml"
+    ).read_text()
+    rid = eng.create_recovery(
+        workspace="wrkspc-clinic", repos=REPOS, prefix="acme-", estate_org="acme-estate", created_by="asha"
+    )
+    assert rid == "ESTATE-RCV-1"
+    g = gate(eng, rid, "repos")
+    assert g["approvers"] == ["group:wrkspc-clinic/architecture"] and g["repos"] == REPOS
+    assert svc.recover.credentials == []  # nothing read before the gate
+    approve(eng, rid, "repos")
+    assert svc.github.tokens.asked == [
+        ("acme-orders", ["orders", "orders-web"], {"contents": "read"}),
+        ("acme-pay", ["ledger"], {"contents": "read"}),
+    ]
+    assert svc.recover.credentials == [
+        {"github.com/acme-orders": "ghs_acme-orders", "github.com/acme-pay": "ghs_acme-pay"}
+    ]
+    assert "ghs_" not in str(eng._state(rid))  # the tokens went to Recover, not into the thread
+    g = gate(eng, rid, "domains")
+    assert g["domains"] == ["orders", "pay"] and g["findings"] == [] and "acme-estate/estate-governance" in g["preview"]
+    approve(eng, rid, "domains")
+    v = eng.recovery_view(rid)
+    assert v["status"] == "recorded", v["events"][-3:]
+    assert [d["id"] for d in v["domains"]] == ["orders", "pay"] and v["estate_repo"] == "acme-estate/estate-governance"
+    files = {p: c for (r, b, p), c in svc.github.files.items() if r == "acme-estate/estate-governance"}
+    assert estate.parse_domain(files["domains/orders.yaml"])["level"] == "L0"
+    assert estate.parse_domain(files["domains/orders.yaml"])["record_supports"] == "L1"
+    assert estate.parse_domain(files["domains/cln.yaml"])["product"] == "CLN"  # the workspace's delivered domain
+    assert yaml.safe_load(files["domains/pay/catalog.yaml"])["domain"] == "pay"
+    assert estate.parse_estate(files["estate.yaml"])["architects"] == ["group:wrkspc-clinic/architecture"]
+    reg = next(c for (r, b, p), c in svc.github.files.items() if r == "acme/config" and b != "main")
+    assert "wrkspc-clinic: { estate: { org: acme-estate" in reg
 
 
-def test_nothing_to_resume_is_refused(engine):
-    fid = engine.start(product_id="FARM", title="Harvest log")["feature_id"]
-    with pytest.raises(RuntimeError, match="waiting for a decision"):
-        engine.resume(fid)
-    lease = engine.cluster.lock(fid)
-    with pytest.raises(RuntimeError, match="is running"):
-        engine.resume(fid)
-    lease.release()
+def test_one_domain_and_no_estate_keeps_the_draft_with_the_recovery(tmp_path, gov_root):
+    eng, svc = make(tmp_path, gov_root)
+    rid = eng.create_recovery(workspace="wrkspc-new", repos=["acme-mono/monolith"], created_by="asha")
+    approve(eng, rid, "repos")
+    approve(eng, rid, "domains")
+    v = eng.recovery_view(rid)
+    assert v["status"] == "recorded" and v["record"] == {"kept": "with the recovery: one domain, no estate"}
+    assert [d["id"] for d in v["domains"]] == ["acme-mono"] and not svc.github.prs
 
 
-def test_resume_over_the_api_needs_the_products_org(engine):
+def test_an_estate_gets_the_recovered_map_and_keeps_its_owners_fields(tmp_path, gov_root):
+    eng, svc = make(tmp_path, gov_root)
+    svc.recover.repos["wrkspc-shared"] = ["acme-farm/fields"]  # already recovered once
+    rid = eng.create_recovery(
+        workspace="wrkspc-shared", repos=["acme-farm/crops", "acme-tools/barn"], prefix="acme-", created_by="asha"
+    )
+    approve(eng, rid, "repos")
+    approve(eng, rid, "domains")
+    files = {
+        p: c
+        for (r, b, p), c in svc.github.files.items()
+        if r == "acme-estate/estate-governance" and b == f"valxel/{rid}"
+    }
+    farm = estate.parse_domain(files["domains/farm.yaml"])
+    assert farm["product"] == "FARM" and farm["purpose"].startswith("Field records")  # the owners' fields
+    assert [r["repo"] for r in farm["repos"]] == ["acme-farm/crops", "acme-farm/fields"]  # Recover's
+    assert estate.parse_domain(files["domains/tools.yaml"])["level"] == "L0"
+    assert eng.recovery_view(rid)["record"]["estate_pr"]
+
+
+def test_nothing_is_read_when_the_repos_are_refused(tmp_path, gov_root):
+    eng, svc = make(tmp_path, gov_root)
+    rid = eng.create_recovery(workspace="wrkspc-new", repos=["acme-mono/monolith"], created_by="asha")
+    eng.decide(rid, gate(eng, rid, "repos")["interrupt_id"], {"decision": "abort", "approver": "arch"})
+    idle(eng)
+    assert eng.recovery_view(rid)["status"] == "dropped" and svc.recover.credentials == []
+
+
+def test_the_domain_map_gate_can_name_the_estate_org_when_the_recovery_didnt(tmp_path, gov_root, monkeypatch):
+    eng, svc = make(tmp_path, gov_root)
+    monkeypatch.setenv("VALXEL_CONFIG_REPO", "acme/config")
+    svc.github.files[("acme/config", "main", "config/registry.yaml")] = (
+        svc.settings.config_dir / "registry.yaml"
+    ).read_text()
+    rid = eng.create_recovery(workspace="wrkspc-new", repos=REPOS, prefix="acme-", created_by="asha")
+    approve(eng, rid, "repos")
+    g = gate(eng, rid, "domains")
+    assert g["allowed"] == ["approve", "abort"] and g["needs"] == ["estate_org"] and "estate_org" in g["findings"][0]
+    approve(eng, rid, "domains")  # no org: asked again, nothing written
+    g = gate(eng, rid, "domains")
+    assert eng._state(rid)["events"][-1]["kind"] == "needs_estate_org" and not svc.github.prs
+    eng.decide(rid, g["interrupt_id"], {"decision": "approve", "approver": "arch", "estate_org": "acme-estate"})
+    idle(eng)
+    v = eng.recovery_view(rid)
+    assert v["estate_repo"] == "acme-estate/estate-governance" and v["status"] in ("recorded", "failed")
+    assert v["record"].get("estate_repo") == "acme-estate/estate-governance"
+
+
+def test_the_person_who_asked_doesnt_approve_which_repos_are_read(tmp_path, gov_root):
+    from valxel_sdlc.separation import SeparationOfDuties
+
+    eng, _ = make(tmp_path, gov_root)
+    rid = eng.create_recovery(workspace="wrkspc-new", repos=["acme-mono/monolith"], created_by="asha")
+    with pytest.raises(SeparationOfDuties, match="you asked for it"):
+        eng.decide(rid, gate(eng, rid, "repos")["interrupt_id"], {"decision": "approve", "approver": "asha"})
+
+
+def test_a_long_recovery_reads_in_batches_each_with_tokens_minted_when_it_starts(tmp_path, gov_root):
+    from valxel_sdlc.roadmap.recovery import BATCH
+
+    eng, svc = make(tmp_path, gov_root)
+    svc.github.tokens = Tokens()
+    repos = [f"acme-big/r{i}" for i in range(BATCH + 5)]
+    rid = eng.create_recovery(workspace="wrkspc-new", repos=repos, created_by="asha")
+    approve(eng, rid, "repos")
+    assert [len(a[1]) for a in svc.github.tokens.asked] == [BATCH, 5]  # one mint per batch, for its repos
+    assert [len(c) for c in svc.recover.credentials] == [1, 1]
+    assert gate(eng, rid, "domains")
+
+
+def test_a_failed_job_can_be_retried_with_fresh_tokens_or_stopped(tmp_path, gov_root):
+    eng, svc = make(tmp_path, gov_root)
+    svc.github.tokens = Tokens()
+    rid = eng.create_recovery(workspace="wrkspc-new", repos=["acme-mono/monolith"], created_by="asha")
+    real = svc.recover.start
+    fail = [True]
+
+    def flaky(*a, **kw):
+        job = real(*a, **kw)
+        if fail.pop() if fail else False:
+            job.update(stage="failed", error="interrupted: Recover restarted mid-job")
+        return job
+
+    svc.recover.start = flaky
+    approve(eng, rid, "repos")
+    v = eng.recovery_view(rid)
+    assert v["status"] == "failed" and "interrupted" in v["events"][-1]["detail"]
+    g = gate(eng, rid, "retry")
+    assert g["allowed"] == ["retry", "abort"] and "interrupted" in g["label"]
+    assert eng._estate_in_flight("wrkspc-new") == rid  # its retry gate is open: it may still create the estate
+    eng.decide(rid, g["interrupt_id"], {"decision": "retry", "approver": "arch"})
+    idle(eng)
+    assert len(svc.github.tokens.asked) == 2  # fresh tokens for the retry
+    approve(eng, rid, "domains")
+    assert eng.recovery_view(rid)["status"] == "recorded"
+
+
+def test_a_job_that_stops_changing_counts_as_stalled():
+    from datetime import UTC, datetime, timedelta
+
+    from valxel_sdlc.engine_parts.roadmap import RECOVER_STALL_S, _stalled
+
+    now = datetime(2026, 12, 12, tzinfo=UTC)
+    assert _stalled((now - timedelta(seconds=RECOVER_STALL_S + 60)).isoformat(), now).startswith("stalled")
+    assert _stalled((now - timedelta(seconds=60)).isoformat(), now) == ""
+    assert _stalled(None, now) == "" and _stalled("garbage", now) == ""
+
+
+def test_a_later_batch_shows_what_it_changes_and_coverage_lists_what_was_read(tmp_path, gov_root):
+    eng, svc = make(tmp_path, gov_root)
+    svc.recover.repos["wrkspc-shared"] = ["acme-farm/fields"]  # an earlier batch
+    rid = eng.create_recovery(
+        workspace="wrkspc-shared", repos=["acme-farm/crops", "acme-tools/barn"], prefix="acme-", created_by="asha"
+    )
+    approve(eng, rid, "repos")
+    g = gate(eng, rid, "domains")
+    d = eng.recovery_view(rid)["delta"]
+    assert d["new"] == ["tools"] and d["changed"] == {"farm": ["acme-farm/crops", "acme-farm/fields"]}
+    assert "1 new, 1 with repos added" in g["preview"] and "farm: adds acme-farm/crops" in g["preview"]
+    approve(eng, rid, "domains")
+    assert eng.recovered_repos("wrkspc-shared") == [
+        {"repo": "acme-farm/crops", "recovery": rid},
+        {"repo": "acme-tools/barn", "recovery": rid},
+    ]
+
+
+def test_no_second_batch_while_an_earlier_one_may_still_create_the_estate(tmp_path, gov_root):
+    eng, _ = make(tmp_path, gov_root)
+    eng.create_recovery(workspace="wrkspc-new", repos=REPOS, prefix="acme-", estate_org="acme-estate", created_by="a")
+    with pytest.raises(ValueError, match="two estates"):
+        eng.create_recovery(workspace="wrkspc-new", repos=["acme-hr/people"], created_by="a")
+    eng.create_recovery(workspace="wrkspc-shared", repos=["acme-hr/people"], created_by="a")  # has an estate: fine
+
+
+def test_a_recovery_names_repos_as_org_and_repo_and_needs_recover(tmp_path, gov_root):
+    eng, svc = make(tmp_path, gov_root)
+    with pytest.raises(ValueError, match="org/repo"):
+        eng.create_recovery(workspace="w", repos=["https://github.com/acme/x"])
+    with pytest.raises(ValueError, match="none given"):
+        eng.create_recovery(workspace="w", repos=[])
+    svc.recover = None
+    with pytest.raises(RecoverError, match="isn't set up"):
+        eng.create_recovery(workspace="w", repos=["a/b"])
+
+
+# --------------------------------------------------------------------------- the worker
+
+
+def test_the_worker_creates_an_estate_repo_only_against_an_approved_recovery(tmp_path, gov_root):
+    eng, _ = make(tmp_path, gov_root)
+    rid = eng.create_recovery(
+        workspace="wrkspc-new", repos=REPOS, prefix="acme-", estate_org="acme-estate", created_by="asha"
+    )
+    req = {
+        "kind": "estate_repo",
+        "payload": {"workspace": "wrkspc-new", "repo": "acme-estate/estate-governance", "backed_by": rid},
+    }
+    assert provision_queue.check(eng, req) == f"{rid} has no approved domains gate"
+    approve(eng, rid, "repos")
+    eng.decide(rid, gate(eng, rid, "domains")["interrupt_id"], {"decision": "approve", "approver": "arch"})
+    idle(eng)
+    assert provision_queue.check(eng, req) == ""
+    wrong = {**req, "payload": {**req["payload"], "repo": "evil/estate-governance"}}
+    assert "isn't the estate" in provision_queue.check(eng, wrong)
+    other = {**req, "payload": {**req["payload"], "workspace": "wrkspc-clinic"}}
+    assert "isn't the estate" in provision_queue.check(eng, other)
+    assert "no thread" in provision_queue.check(eng, {**req, "payload": {**req["payload"], "backed_by": ""}})
+    shared = {**req, "payload": {**req["payload"], "workspace": "wrkspc-shared"}}
+    assert provision_queue.check(eng, shared) == "wrkspc-shared has an estate already"
+
+
+def test_a_feature_or_program_never_backs_an_estate_repo(tmp_path, gov_root):
+    eng, _ = make(tmp_path, gov_root)
+    pid = eng.create_program(
+        workspace="wrkspc-shared", title="x y z", request="one two three", changes=[{"domain": "farm", "what": "a b c"}]
+    )
+    req = {
+        "kind": "estate_repo",
+        "payload": {"workspace": "wrkspc-new", "repo": "o/estate-governance", "backed_by": pid},
+    }
+    assert "only a recovery or an inception" in provision_queue.check(eng, req)
+
+
+# --------------------------------------------------------------------------- inception's second domain
+
+
+def test_an_inception_naming_the_estate_org_creates_the_estate_with_its_product(tmp_path, gov_root):
+    from valxel_sdlc.inception import Vision, setup
+
+    eng, svc = make(tmp_path, gov_root)
+    v = Vision(
+        name="Pharmacy",
+        org="acme-pharmacy",
+        vision="Prescriptions",
+        workspace="wrkspc-clinic",
+        estate_org="acme-estate",
+    )
+    assert eng.create_inception(v, created_by="founder", background=True).startswith("INCEPTION-PRD-")
+    idle(eng)
+    brief = "\n".join(
+        [
+            "# Pharmacy",
+            "",
+            "## Product",
+            "",
+            "- Id: PHA",
+            "- Org: acme-pharmacy",
+            "- Repo prefix: pha-",
+            "",
+            "## Data class",
+            "",
+            "- phi: patient records",
+        ]
+    )
+    svc.github = StubGitHub()
+    res = setup.run(
+        svc,
+        v,
+        brief=brief,
+        architecture="",
+        roadmap="",
+        approved_by="council",
+        thread_id="INCEPTION-PRD-1",
+        config_repo="",
+    )
+    steps = {s["step"]: s for s in res["steps"]}
+    assert steps["estate"]["ok"], steps["estate"]
+    files = {p: c for (r, b, p), c in svc.github.files.items() if r == "acme-estate/estate-governance"}
+    assert estate.parse_domain(files["domains/pha.yaml"])["product"] == "PHA"
+    assert estate.parse_domain(files["domains/cln.yaml"])["product"] == "CLN"
+    assert estate.parse_estate(files["estate.yaml"])["architects"] == ["group:wrkspc-clinic/architecture"]
+    assert steps["registry_pr"]["line"].endswith("workspace: wrkspc-clinic, domain: pha }")
+
+
+def test_the_worker_backs_an_estate_with_an_approved_product_gate(tmp_path, gov_root):
+    eng, _ = make(tmp_path, gov_root)
+    v = {"workspace": "wrkspc-clinic", "estate_org": "acme-estate"}
+    eng._state = lambda tid: {"vision": v, "gate_decisions": [{"gate": "product", "decision": "approve"}]}
+    req = {
+        "kind": "estate_repo",
+        "payload": {
+            "workspace": "wrkspc-clinic",
+            "repo": "acme-estate/estate-governance",
+            "backed_by": "INCEPTION-PRD-4",
+        },
+    }
+    assert provision_queue.check(eng, req) == ""
+    v["estate_org"] = ""
+    assert "isn't the estate" in provision_queue.check(eng, req)
+
+
+# --------------------------------------------------------------------------- programs from plans, the check
+
+
+def test_a_program_takes_its_steps_from_recovers_plan(tmp_path, gov_root):
+    eng, _ = make(tmp_path, gov_root)
+    pid = eng.create_program(
+        workspace="wrkspc-shared",
+        title="Rebuild farm",
+        request="The farm domain, rebuilt",
+        plans=[{"domain": "farm", "program": "farm-2027"}],
+    )
+    from test_roadmap import gate as g
+
+    packet = g(eng, pid, "g1p")
+    assert [s["id"] for s in packet["steps"]] == ["farm-01-skeleton", "farm-02-core"]  # the outline one waits
+    assert packet["waves"] == [["farm-01-skeleton"], ["farm-02-core"]]
+
+
+def test_steps_from_a_plan_leave_out_what_needs_an_outline_package():
+    plan = {
+        "packages": [
+            {"id": "d-01-a", "capabilities": ["d#a"]},
+            {"id": "d-02-b", "capabilities": ["d#b"], "depends_on": ["d-09-z"]},
+            {"id": "d-03-c", "depends_on": ["d-02-b"]},
+            {"id": "d-09-z", "status": "outline"},
+        ]
+    }
+    assert [s["id"] for s in sequence.steps_from_plan("d", plan)] == ["d-01-a"]
+
+
+def test_a_raised_domain_with_no_product_needs_setup(services, gov_root):
+    (gov_root / "acme-estate" / "estate-governance" / "domains" / "legacy.yaml").write_text(
+        "id: legacy\norganization: acme-legacy\nlevel: L2\n"
+    )
+    from valxel_sdlc.governance.sources import LocalSource
+
+    services.governance.source = LocalSource(gov_root)
+    found = estate.check(services)
+    assert [(f["kind"], f["domain"]) for f in found] == [("needs_setup", "legacy")]
+    d = estate.read_estate(services, "wrkspc-shared")["domains"][1]
+    assert d["org"] == "acme-legacy" and "organization" not in d  # Recover's older field name, read as org
+
+
+# --------------------------------------------------------------------------- the client
+
+
+def test_the_client_names_the_workspace_and_uses_the_tools_key():
+    import httpx
+
+    seen = []
+
+    def handler(request):
+        seen.append(request)
+        return httpx.Response(202, json={"job_id": "j1", "stage": "queued"})
+
+    c = RecoverClient("https://recover.example", "k" * 32, transport=httpx.MockTransport(handler))
+    assert c.start("wrkspc-a", ["acme/x"], {"github.com/acme": "t"})["job_id"] == "j1"
+    r = seen[0]
+    assert r.headers["X-Valxel-Workspace"] == "wrkspc-a" and r.headers["Authorization"] == "Bearer " + "k" * 32
+    import json as _json
+
+    body = _json.loads(r.content)
+    assert body["scope"] == [{"repo": "https://github.com/acme/x.git"}] and body["credentials"] == {
+        "github.com/acme": "t"
+    }
+    with pytest.raises(RecoverError, match="https"):
+        RecoverClient("http://evil.example", "k")
+
+
+def test_recover_is_the_stub_in_stub_mode_and_needs_its_key_when_configured(monkeypatch):
+    assert isinstance(recover_client({}, stub=True), StubRecover)
+    assert recover_client({}) is None
+    with pytest.raises(RecoverError, match="secret store"):
+        recover_client({"VALXEL_RECOVER_URL": "https://recover.example"})
+    assert isinstance(
+        recover_client({"VALXEL_RECOVER_URL": "https://recover.example", "VALXEL_RECOVER_API_KEY": "k" * 32}),
+        RecoverClient,
+    )
+
+
+# --------------------------------------------------------------------------- the API
+
+
+@pytest.fixture
+def client(engine):
     from fastapi.testclient import TestClient
+    from test_api import SECRET
 
     from valxel_sdlc.api.app import create_app
     from valxel_sdlc.web.auth import AuthConfig
 
-    fid = _dropped(engine)
-    app = create_app(engine, auth=AuthConfig(mode="dev", secret="x" * 40), web_dist=None)
-    with TestClient(app) as client:
-        def sign_in(login, orgs):
-            assert client.post("/api/auth/dev-login", json={"login": login, "teams": [], "orgs": orgs}).status_code == 200
+    with TestClient(create_app(engine, auth=AuthConfig(mode="dev", secret=SECRET), web_dist=None)) as c:
+        yield c
 
-        sign_in("shop-person", ["acme-shop"])
-        assert client.post(f"/api/features/{fid}/resume", json={}).status_code == 403
-        sign_in("farm-person", ["acme-farm"])
-        assert client.post(f"/api/features/{fid}/resume", json={}).status_code == 202
-        _settle(engine, fid)
-        assert client.post(f"/api/features/{fid}/resume", json={}).status_code == 409  # now waiting at G2
-        assert client.post("/api/features/FARM-FEAT-999/resume", json={}).status_code == 404
+
+def test_only_a_workspaces_admins_or_architects_start_a_recovery(client, engine):
+    from test_api import sign_in
+
+    body = {"workspace": "wrkspc-clinic", "repos": ["acme-orders/orders"]}
+    sign_in(client, "stranger", orgs=["acme-farm"])
+    assert client.post("/api/recoveries", json=body).status_code == 404
+    assert client.get("/api/recoveries").json() == []
+    ws = engine.services.workspaces
+    for login, role in (("meg", "member"), ("ada", "admin")):
+        _, token = ws.invite("wrkspc-clinic", {"github_login": login}, role=role, actor="t")
+        ws.accept("wrkspc-clinic", token, login=login)
+    sign_in(client, "meg")
+    r = client.post("/api/recoveries", json=body)
+    assert r.status_code == 403 and "admins" in r.json()["detail"]
+    meg = next(m for m in ws.members("wrkspc-clinic") if m.get("github_login") == "meg")
+    if not ws.group("wrkspc-clinic", "architecture"):
+        ws.create_group("wrkspc-clinic", "Architecture", actor="t")
+    ws.set_group("wrkspc-clinic", "architecture", members=[meg["id"]], actor="t")
+    r = client.post("/api/recoveries", json=body)
+    assert r.status_code == 201, r.text  # an architect may
+    rid = r.json()["recovery_id"]
+    assert client.get("/api/recoveries/coverage", params={"workspace": "wrkspc-clinic"}).json() == []
+    sign_in(client, "ada")  # an admin may too (a dev sign-in counts as a passkey one), but not while the
+    r = client.post("/api/recoveries", json=body)  # first may still create the workspace's estate
+    assert r.status_code == 422 and "two estates" in r.json()["detail"]
+    assert client.post("/api/recoveries", json={**body, "repos": ["not a repo"]}).status_code == 422
+    assert [x["id"] for x in client.get("/api/recoveries").json()] == [rid]  # a member sees it
+    assert client.get(f"/api/recoveries/{rid}").json()["repos"] == ["acme-orders/orders"]
+    sign_in(client, "stranger", orgs=["acme-farm"])
+    assert client.get(f"/api/recoveries/{rid}").status_code == 404
+    assert client.get("/api/recoveries/coverage", params={"workspace": "wrkspc-clinic"}).status_code == 404

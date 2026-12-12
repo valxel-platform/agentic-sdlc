@@ -1838,7 +1838,111 @@ export interface SupportTrace {
   spans: SupportSpan[];
 }
 
+/** A program across a workspace's domains (ADR 0016) and where each domain's share is. */
+export interface ProgramSummary {
+  id: string;
+  title: string;
+  workspace: string;
+  status: string;
+  steps: number;
+  waves_left: number;
+  created_by: string;
+  running: boolean;
+}
+export interface ProgramStep {
+  id: string;
+  domain: string;
+  kind: "change" | "expand" | "migrate" | "contract";
+  what: string;
+  contract: string;
+  needs: string[];
+  product_id: string;
+  initiative: string;
+  initiative_status: string;
+  release: string;
+  release_status: string;
+  where: "shipped" | "this wave" | "asked" | "later";
+  blocked_on: { gate: string; approvers: string[] }[];
+}
+export interface Program {
+  id: string;
+  title: string;
+  workspace: string;
+  status: string;
+  request: string;
+  waves: string[][];
+  shipped: string[];
+  steps: ProgramStep[];
+  releases: Record<string, string>;
+  approved_by: string;
+  findings: string[];
+  record_pr: string;
+  pending: {
+    interrupt_id: string;
+    type: string;
+    gate?: string;
+    wait?: string;
+    label?: string;
+    approvers?: string[];
+  }[];
+}
+
+/** A recovery: Recover reading a workspace's existing systems (ADR 0016). */
+export interface RecoverySummary {
+  id: string;
+  title: string;
+  workspace: string;
+  status: string;
+  repos: number;
+  domains: string[];
+  created_by: string;
+  running: boolean;
+}
+export interface Recovery {
+  id: string;
+  title: string;
+  workspace: string;
+  status: string;
+  repos: string[];
+  prefix: string;
+  estate_org: string;
+  estate_repo: string;
+  batch: number;
+  delta: { new?: string[]; changed?: Record<string, string[]>; unchanged?: string[] };
+  job: { stage?: string; error?: string | null };
+  record: Record<string, unknown>;
+  domains: {
+    id: string;
+    org: string;
+    repos: string[];
+    depends_on: string[];
+    level: string;
+    record_supports: string;
+  }[];
+  pending: {
+    interrupt_id: string;
+    type: string;
+    gate?: string;
+    wait?: string;
+    label?: string;
+    approvers?: string[];
+    allowed?: string[];
+    needs?: string[];
+  }[];
+}
+
 export const api = {
+  recoveries: () => request<RecoverySummary[]>("GET", "/recoveries"),
+  recovery: (id: string) => request<Recovery>("GET", `/recoveries/${encodeURIComponent(id)}`),
+  recoveryCoverage: (workspace: string) =>
+    request<{ repo: string; recovery: string }[]>(
+      "GET",
+      `/recoveries/coverage?workspace=${encodeURIComponent(workspace)}`,
+    ),
+  startRecovery: (body: { workspace: string; repos: string[]; prefix: string; estate_org: string }) =>
+    request<{ recovery_id: string }>("POST", "/recoveries", body),
+  programs: () => request<ProgramSummary[]>("GET", "/programs"),
+  program: (id: string) => request<Program>("GET", `/programs/${encodeURIComponent(id)}`),
   support: () => request<{ products: SupportProduct[]; configured: boolean }>("GET", "/support"),
   supportProduct: (id: string) => request<SupportDetail>("GET", `/support/${encodeURIComponent(id)}`),
   supportLogs: (

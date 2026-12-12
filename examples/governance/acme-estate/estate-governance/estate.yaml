@@ -1,0 +1,3 @@
+name: Acme shared estate
+workspace: wrkspc-shared
+architects: [acme-estate/architects]

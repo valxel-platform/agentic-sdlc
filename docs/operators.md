@@ -260,6 +260,47 @@ who aren't in a product's GitHub teams join through it (`src/valxel_sdlc/workspa
   from the cookie, so suspending or removing someone takes effect at once.
 - **Audited.** Every change to members, groups and mappings is in `GET /api/workspaces/{ws}/audit`.
 
+#### A workspace's estate and its programs
+
+A workspace with one domain (product) needs nothing more. From its second domain on it has an
+estate (ADR 0016, `src/valxel_sdlc/estate.py`): a repo, usually `<estate org>/estate-governance`,
+with `estate.yaml` (the architects who approve programs and the domain map), `domains/<id>.yaml`
+(every domain, L0 included) and `programs/<id>.md`. The registry names it:
+
+```yaml
+workspaces:
+  wrkspc-acme: { estate: { org: acme-estate, repo: estate-governance, ref: main } }
+products:
+  SHOP: { ..., workspace: wrkspc-acme, domain: shop }   # its domain map entry
+```
+
+- **Creating one.** The tool does it, through the provisioning worker, against a person's approval:
+  an inception of a workspace's second product names the estate's org (`estate_org`), and its
+  product gate approves both; or a recovery that finds more than one domain, whose domain map gate
+  approves it. Either opens two pull requests: the estate's first files (a map entry for each
+  domain) and the registry's `workspaces:` entry with each product's `domain:`. Operators can still
+  run `valxel estate create --workspace wrkspc-acme --org acme-estate --architects acme-estate/architects`
+  with the Provisioning App. Without `VALXEL_CONFIG_REPO` the registry change is shown instead.
+- **Recovering existing systems.** With `VALXEL_RECOVER_URL` and `VALXEL_RECOVER_API_KEY` (secret
+  store) set, a workspace admin or architect starts a recovery (`POST /api/recoveries`); Recover
+  (valxel-adoption/recover, `serve --per-workspace`) reads the repos its Architecture group
+  approved, 20 per job, with read-only tokens the tool mints as each job starts, and the tool
+  writes the domain map. Recover estates in batches: each later recovery adds repos, its domain map
+  gate shows what changes against the estate's map, and the Recoveries page lists what's already
+  read. A job cut off by a Recover restart is marked failed when Recover starts again, and one that
+  stops making progress for 30 minutes counts as stalled; either way the recovery's `retry` gate
+  starts it again, and Recover's cache keeps what it had already mapped. Until a workspace's estate
+  is registered, it takes one recovery at a time.
+- **Keeping it in step.** The domain map is the source. `valxel estate check` (and the watcher's
+  daily `check_estates`, which tells the operators when it starts and stops failing) reports a
+  registry line with no map entry, an organization that differs, a map entry naming a product that
+  isn't registered, a domain raised above L0 that isn't set up yet, an unreadable estate, and a
+  workspace with two domains and no estate.
+- **Programs.** `POST /api/programs` starts one across the estate's domains (the Programs page shows
+  them). Its architects approve it at G1-P; each domain accepts or declines its share at its own G0;
+  a wave's releases launch together after one portfolio release gate, approved by each product's
+  release approvers, and are rolled back together.
+
 #### Connections
 
 A workspace's **Connections** tab lists every tool, connected or not: GitHub, GitHub repo creation,

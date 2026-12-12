@@ -73,6 +73,8 @@ class FeatureEngine(WatchingMixin, RoadmapMixin, OperationsMixin, CostsMixin, Re
         from .ops.signals import InMemorySignalStore
         from .outcomes.review import build_review_graph
         from .roadmap.graphs import build_initiative_graph, build_release_graph
+        from .roadmap.programs import build_program_graph
+        from .roadmap.recovery import build_recovery_graph
         from .tenancy import thread_bound
 
         # Writes LangGraph commits from its own worker threads carry no scope: they belong to the
@@ -86,7 +88,9 @@ class FeatureEngine(WatchingMixin, RoadmapMixin, OperationsMixin, CostsMixin, Re
                        "release": build_release_graph(services, checkpointer=checkpointer),
                        "incident": build_incident_graph(services, checkpointer=checkpointer),
                        "inception": build_inception_graph(services, checkpointer=checkpointer),
-                       "review": build_review_graph(services, checkpointer=checkpointer)}
+                       "review": build_review_graph(services, checkpointer=checkpointer),
+                       "program": build_program_graph(services, checkpointer=checkpointer),
+                       "recovery": build_recovery_graph(services, checkpointer=checkpointer)}
         if getattr(services, "signals", None) is None:
             services.signals = InMemorySignalStore()
         if getattr(services, "readings", None) is None:
@@ -131,6 +135,9 @@ class FeatureEngine(WatchingMixin, RoadmapMixin, OperationsMixin, CostsMixin, Re
         self._create_lock = threading.Lock()
         services.features = self.feature_summaries  # what the product has built, for agents and G4
         services.initiatives = self.initiative_summaries
+        # A program asks a domain through its intake (ADR 0016): the child initiative runs on its own.
+        services.program_ask = lambda **kw: self.create_initiative(**kw, background=True)
+        services.program_roll_back = self.program_roll_back
         services.feature_titles = lambda ids: {i: (self._state(i).get("title") or i) for i in ids}
         services.release_waits = self._release_waits
         services.release_for = self.release_for
@@ -378,7 +385,7 @@ class FeatureEngine(WatchingMixin, RoadmapMixin, OperationsMixin, CostsMixin, Re
         try:
             s = self._state(feature_id)
             kind = kind_of(feature_id)
-            result = ({} if not s else self.work.sync(s) if kind == "feature" else
+            result = ({} if not s or kind in ("program", "recovery") else self.work.sync(s) if kind == "feature" else
                       self.work.sync_initiative(s) if kind == "initiative" else
                       self.work.sync_incident(s) if kind == "incident" else self.work.sync_release(s))
             self.sync_errors.pop(feature_id, None)
@@ -671,13 +678,14 @@ class FeatureEngine(WatchingMixin, RoadmapMixin, OperationsMixin, CostsMixin, Re
     def _separation(self, feature_id: str, item: dict, d: dict) -> None:
         """Whoever wrote the work doesn't approve it (valxel_sdlc.separation): every way a decision
         arrives comes through here. Recorded on the decision when the rule applied."""
-        if item.get("type") not in ("gate", "handback") or kind_of(feature_id) != "feature":
+        kind = kind_of(feature_id)
+        if item.get("type") not in ("gate", "handback") or kind not in ("feature", "recovery"):
             d.pop("waiver_reason", None)
             return
         from . import separation
 
         state = self._state(feature_id)
-        data_class = self.services.feature_snapshot(state).product.data_class
+        data_class = self.services.feature_snapshot(state).product.data_class if kind == "feature" else ""
         result = separation.check(state, item, d, data_class, self.services.settings.limits)
         if result:
             d["separation"] = result
