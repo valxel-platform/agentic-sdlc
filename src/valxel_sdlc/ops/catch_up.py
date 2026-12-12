@@ -91,21 +91,27 @@ def cloud_changes(services, now: str) -> list[dict]:
     if inv is None or board is None or not hasattr(inv, "firing"):
         return []
     changes: list[dict] = []
-    listed: dict[tuple[str, str], list[dict]] = {}
+    listed: dict[tuple[str, str], list[dict] | None] = {}
     for pid, rt in _products(services):
         cloud = rt.get("cloud") or rt.get("aws") or {}
         source = SOURCE.get(cloud.get("provider") or "aws", "")
         region = cloud.get("region") or ""
+        # On AWS, uptime checks' alarms are in us-east-1, where Route 53's metrics are.
+        regions = sorted({region, "us-east-1"}) if source == "cloudwatch" else [region]
         for account in sorted(set((cloud.get("accounts") or {}).values())):
-            if (account, region) not in listed:
-                try:
-                    raw = inv.firing(account=account, region=region, **(
-                        {"product_id": pid} if source == "cloud-monitoring" else {}))
-                except Exception as exc:  # noqa: BLE001 - unreadable: skipped, never "nothing firing"
-                    log.warning("catch-up: %s %s unreadable: %s", source, account, type(exc).__name__)
-                    continue
-                listed[(account, region)] = [s for e in raw for s in PARSERS[source](e)]
-            current = [s for s in listed[(account, region)] if resolve_product(services, s)[0] == pid]
+            for r in regions:
+                if (account, r) not in listed:
+                    try:
+                        raw = inv.firing(account=account, region=r, **(
+                            {"product_id": pid} if source == "cloud-monitoring" else {}))
+                    except Exception as exc:  # noqa: BLE001 - unreadable: skipped, never "nothing firing"
+                        log.warning("catch-up: %s %s unreadable: %s", source, account, type(exc).__name__)
+                        listed[(account, r)] = None
+                        continue
+                    listed[(account, r)] = [s for e in raw for s in PARSERS[source](e)]
+            if any(listed[(account, r)] is None for r in regions):
+                continue  # a region unread: what's firing in the account isn't known whole
+            current = [s for r in regions for s in listed[(account, r)] or [] if resolve_product(services, s)[0] == pid]
             believed = [s for s in board.firing(pid) if s["source"] == source
                         and (s.get("labels") or {}).get(SCOPE[source], "").lower() == str(account).lower()]
             changes += reconcile(believed, current, now)

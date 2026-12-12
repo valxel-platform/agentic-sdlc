@@ -1700,9 +1700,12 @@ sides:
   (`/api/signals/openchoreo`).
 - **From the service.** Every resource comes with its catalog type's standard CloudWatch alarms
   (platform catalog `alarms`, built by the Compositions in `valxel-platform/platform-resources`).
-  Each data plane's `AlarmRouting` sends their state changes through EventBridge to
-  `/api/signals/cloudwatch`. An alarm's description says whose it is (product, feature, resource,
-  environment, the components that use it, severity).
+  Each data plane sends their state changes to the tool, set up when the tool builds the plane
+  with a token for that account, project or subscription only: on AWS an `AlarmRouting`
+  (EventBridge to `/api/signals/cloudwatch`), on Google Cloud a webhook channel
+  (`/api/signals/cloud-monitoring`), on Azure an action group (`/api/signals/azure-monitor`). An
+  alarm's description says whose it is (product, feature, resource, environment, the components
+  that use it, severity).
 
 | Where the alarm is | What happens |
 | --- | --- |
@@ -1711,6 +1714,18 @@ sides:
 
 G4 shows the alarms each AWS service comes with. Alarms are named with the data plane's prefix, so
 EventBridge sends only Valxel's; other alarms in the account are ignored.
+
+## Uptime checks: can people reach the product?
+
+Every product with a BFF (its only way in from outside) gets an `uptime-check` Resource, planned
+with the first design after the BFF exists and bound like any Resource (T-190). Once the BFF is
+deployed in an environment the tool sets the check's address there, the BFF's `/auth/me` (it answers
+200 signed in or not), and the cloud's own checker requests it from several places on the internet:
+a Route 53 health check on AWS, a Cloud Monitoring uptime check on Google Cloud, an Application
+Insights standard test on Azure. When it fails from outside (DNS, an expired certificate, the
+gateway, the BFF itself) its sev1 `unreachable` alarm reaches the tool like every catalog alarm: an
+incident in production, the alarm board elsewhere. The tool never probes a product itself, so a
+private gateway or an IP allowlist doesn't make it fail.
 
 ## Gradual releases
 
