@@ -632,6 +632,17 @@ class FeatureEngine(WatchingMixin, RoadmapMixin, OperationsMixin, CostsMixin, Re
                 return p
         raise KeyError(f"No pending interrupt {interrupt_id} on {feature_id}")
 
+    def _oncall_reachable(self, product_id: str) -> None:
+        """Nothing reaches production that nobody would be paged for (T-198): the product needs its
+        PagerDuty service (ops/paging.py). Offline stand-ins page nobody, so only once paging is set
+        up, or the tool runs live, does a product without one stop at G6."""
+        keys = getattr(getattr(self.services, "pager", None), "routing_keys", None) or {}
+        if product_id not in keys and (keys or self.services.settings.mode == "live"):
+            from .graph import InvalidDecision
+
+            raise InvalidDecision(f"{product_id} has no on-call to page for its incidents: add its PagerDuty "
+                                  "service's Events API v2 key to VALXEL_PAGERDUTY_ROUTING_KEYS, then approve G6")
+
     def decide(self, feature_id: str, interrupt_id: str, decision: dict, *, background: bool = False,
                update: dict | None = None) -> dict:
         if self.is_running(feature_id):
@@ -648,6 +659,8 @@ class FeatureEngine(WatchingMixin, RoadmapMixin, OperationsMixin, CostsMixin, Re
         if item["type"] == "external":
             raise RuntimeError(f"{feature_id} is waiting on {item.get('label', 'an external system')}, not a person")
         d = normalize(decision, tuple(item["allowed"]))  # validate before resuming
+        if item.get("gate") == "g6" and d["decision"] == "approve":
+            self._oncall_reachable(self.view(feature_id)["product_id"])
         if d["decision"] == "merge" and (not d.get("into") or d["into"] == feature_id):
             from .graph import InvalidDecision
 
