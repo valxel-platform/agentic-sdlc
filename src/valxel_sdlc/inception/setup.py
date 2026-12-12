@@ -324,7 +324,7 @@ def run(services, vision: Vision, *, brief: str, architecture: str, roadmap: str
         config_repo = config_repo if config_repo is not None else os.environ.get("VALXEL_CONFIG_REPO", "")
         est = estate.estate_of(services.settings, vision.workspace) if vision.workspace else None
         starting = est is None and estate.needs_estate(services.settings, vision.workspace)
-        domain = estate.domain_id(i["product_id"]) if est is not None or starting else ""
+        domain = (vision.domain or estate.domain_id(i["product_id"])) if est is not None or starting else ""
         line = registry_line(brief, vision.workspace, domain)
         if starting:  # its second domain: the product gate approved the workspace's estate too (ADR 0016)
             def start_estate() -> dict:
@@ -342,8 +342,13 @@ def run(services, vision: Vision, *, brief: str, architecture: str, roadmap: str
         if est is not None:  # the workspace's domain map gains the product before the registry does
             def domain_map_pr() -> dict:
                 path = f"{estate.DOMAINS_DIR}/{domain}.yaml"
-                text = estate.render_domain({"id": domain, "name": vision.name, "org": i["org"],
-                                             "product": i["product_id"], "owners": [f"{i['org']}/product-owners"]})
+                entry = {"id": domain, "name": vision.name, "org": i["org"], "product": i["product_id"],
+                         "owners": [f"{i['org']}/product-owners"]}
+                if vision.domain:  # a recovered domain: its repos, dependencies and level stay as recorded
+                    old = estate.domain_entry(services, vision.workspace, domain)
+                    entry = {**old, "product": i["product_id"], "name": old.get("name") or vision.name,
+                             "owners": old.get("owners") or entry["owners"]}
+                text = estate.render_domain(entry)
                 br = f"valxel/domain-{domain}"
                 gh.put_file(repo=est.full_name, branch=br, path=path, content=text, message=f"{thread_id}: {path}")
                 pr = gh.open_pr(repo=est.full_name, branch=br, title=f"Domain {domain}: {vision.name}", files=[path],
