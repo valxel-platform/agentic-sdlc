@@ -21,6 +21,7 @@ class WatchingMixin:
     def _wake_release_waits(self, thread_id: str) -> None:
         """A feature reaching its train or production, or a release being approved, can end another
         thread's release wait in the same product: check those now instead of on the watcher's tick."""
+        self._wake_program_waits(thread_id)
         product_id = thread_id.split("-", 1)[0]
         for row in self.index.all():
             other = row["feature_id"]
@@ -38,6 +39,27 @@ class WatchingMixin:
                     self._run(other, cmd)
                 except Exception:
                     pass  # recorded in self.errors
+
+    def _wake_program_waits(self, thread_id: str) -> None:
+        """A program and its domains' threads wait on each other (roadmap.programs): a child initiative
+        answering at G0 or its release moving wakes the program; the program's portfolio release, or
+        it stopping, wakes its releases."""
+        try:
+            kind = kind_of(thread_id)
+            s = self._state(thread_id) or {}
+            if kind == "program":
+                others = list((s.get("releases") or {}).values())
+            elif kind == "release" and s.get("program"):
+                others = [s["program"]]
+            elif kind == "initiative" and s.get("program_id"):
+                others = [s["program_id"]]
+            else:
+                return
+        except Exception:  # noqa: BLE001 - the watcher's tick catches up
+            return
+        for other in others:
+            if other != thread_id:
+                self.poke_now(other)
 
     # --- external waits (CI, OpenChoreo builds and deployments) ---
     def _ready_wait(self, feature_id: str) -> Command | None:
@@ -220,6 +242,7 @@ class WatchingMixin:
             Job("prune_eval_cases", self.prune_eval_cases, DAILY),  # past their retention (T-121)
             Job("remove_drafts", self.remove_drafts, DAILY),  # finished features' drafts (drafts.py)
             Job("warn_release_dates", self.warn_release_dates, DAILY),  # a week before a release's date
+            Job("check_estates", self.check_estates, DAILY),  # domain maps against the registry (ADR 0016)
             # VM tier: fails while the last backup is over 26 hours old, so it alerts within two (T-69).
             Job("check_backups", self.check_backups, 3600, stale_hours=2),
             Job("check_connections", self.check_connections, 3600),
@@ -227,6 +250,25 @@ class WatchingMixin:
             Job("tool_health", self.tool_health, 3600),  # the tool's own agents against their baseline
             Job("drift_evals", self.drift_evals, DAILY),  # replays weekly (drift.py decides when it's due)
         ]
+
+    ESTATES_NOTE = "estate-check"
+
+    def check_estates(self) -> list[dict]:
+        """Every estate's domain map against the registry (valxel_sdlc.estate.check): the operators
+        are told when they start to disagree, and again when they agree once more."""
+        from .. import estate
+        from ..notify import say
+
+        findings = estate.check(self.services)
+        before = bool(self.cluster.get(self.ESTATES_NOTE))
+        if findings:
+            say(self.jobs.alert, "The estates' domain maps and the registry disagree:\n" + estate.describe(findings),
+                key=self.ESTATES_NOTE, severity="warning")
+        elif before:
+            say(self.jobs.alert, "The estates' domain maps agree with the registry again.", key=self.ESTATES_NOTE,
+                resolved=True, severity="warning")
+        self.cluster.put(self.ESTATES_NOTE, len(findings))
+        return findings
 
     def drift_evals(self) -> dict | None:
         """The live config replayed on real cases, weekly, with no config change (valxel_sdlc.drift)."""
@@ -301,6 +343,8 @@ class WatchingMixin:
                 pass
 
     def _release_waits(self, packet: dict) -> dict | None:
+        if str(packet.get("wait", "")).startswith("program_"):  # programs and their releases (ADR 0016)
+            return self._program_waits(packet)  # type: ignore[attr-defined]
         if packet["wait"] == "flag_step":
             from ..ops import rollout as ro
 

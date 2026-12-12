@@ -1838,7 +1838,58 @@ export interface SupportTrace {
   spans: SupportSpan[];
 }
 
+/** A program across a workspace's domains (ADR 0016) and where each domain's share is. */
+export interface ProgramSummary {
+  id: string;
+  title: string;
+  workspace: string;
+  status: string;
+  steps: number;
+  waves_left: number;
+  created_by: string;
+  running: boolean;
+}
+export interface ProgramStep {
+  id: string;
+  domain: string;
+  kind: "change" | "expand" | "migrate" | "contract";
+  what: string;
+  contract: string;
+  needs: string[];
+  product_id: string;
+  initiative: string;
+  initiative_status: string;
+  release: string;
+  release_status: string;
+  where: "shipped" | "this wave" | "asked" | "later";
+  blocked_on: { gate: string; approvers: string[] }[];
+}
+export interface Program {
+  id: string;
+  title: string;
+  workspace: string;
+  status: string;
+  request: string;
+  waves: string[][];
+  shipped: string[];
+  steps: ProgramStep[];
+  releases: Record<string, string>;
+  approved_by: string;
+  findings: string[];
+  record_pr: string;
+  pending: {
+    interrupt_id: string;
+    type: string;
+    gate?: string;
+    wait?: string;
+    label?: string;
+    approvers?: string[];
+  }[];
+}
+
 export const api = {
+  programs: () => request<ProgramSummary[]>("GET", "/programs"),
+  program: (id: string) => request<Program>("GET", `/programs/${encodeURIComponent(id)}`),
   support: () => request<{ products: SupportProduct[]; configured: boolean }>("GET", "/support"),
   supportProduct: (id: string) => request<SupportDetail>("GET", `/support/${encodeURIComponent(id)}`),
   supportLogs: (

@@ -39,6 +39,30 @@ class InitiativeIn(BaseModel):
                           description="quick or thorough web research, or 'own': your research is in the request")
 
 
+class ProgramChangeIn(BaseModel):
+    domain: str = Field(pattern=r"^[a-z][a-z0-9-]{0,39}$", description="A domain map id (estate-governance/domains)")
+    what: str = Field(min_length=3, max_length=500)
+    needs: list[str] = Field(default_factory=list, max_length=20, description="Other domains whose change goes first")
+
+
+class ProgramContractIn(BaseModel):
+    contract: str = Field(min_length=2, max_length=100)
+    provider: str = Field(pattern=r"^[a-z][a-z0-9-]{0,39}$")
+    consumers: list[str] = Field(default_factory=list, max_length=40)
+    breaking: bool = Field(False, description="Breaking: the provider expands, consumers migrate, then it contracts")
+    what: str = Field("", max_length=500)
+
+
+class ProgramIn(BaseModel):
+    """A program across a workspace's domains (ADR 0016): its architects approve it at G1-P."""
+
+    workspace: str = Field(min_length=1, max_length=100)
+    title: str = Field(min_length=3, max_length=200)
+    request: str = Field(min_length=10, max_length=4000, description="The outcome wanted across domains")
+    changes: list[ProgramChangeIn] = Field(default_factory=list, max_length=40)
+    contracts: list[ProgramContractIn] = Field(default_factory=list, max_length=20)
+
+
 class ProblemIn(BaseModel):
     product_id: str
     title: str = Field(min_length=3, max_length=200)

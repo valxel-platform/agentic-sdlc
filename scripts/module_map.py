@@ -151,9 +151,10 @@ CAPS = [
     (
         "roadmap",
         "initiatives",
-        "Initiatives and releases",
-        "Goals, initiatives and releases above features: their drafts, workflows and views.",
-        ["roadmap", "roadmap.graphs", "roadmap.initiative", "roadmap.views"],
+        "Initiatives, releases and programs",
+        "Goals, initiatives and releases above features, and programs across a workspace's domains: their "
+        "drafts, workflows, ordering and views.",
+        ["roadmap", "roadmap.graphs", "roadmap.initiative", "roadmap.views", "roadmap.programs", "roadmap.sequence"],
     ),
     (
         "roadmap",
@@ -277,6 +278,7 @@ CAPS = [
             "knowledge.*",
             "design_record",
             "roadmap.record",
+            "estate",
             "inception.formats",
             "research",
             "retrieval",

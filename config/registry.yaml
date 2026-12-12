@@ -58,10 +58,15 @@ inception:
   # product uses its own tools.diagrams). drawio: an editor link now, .drawio files at setup.
   diagrams: { provider: drawio }
 
+# A workspace with more than one domain has an estate: its domain map, programs and architects, in
+# an estate repo (valxel_sdlc.estate, ADR 0016). A workspace with one domain needs no entry here.
+workspaces:
+  wrkspc-shared: { estate: { org: acme-estate, repo: estate-governance, ref: main } }
+
 products:
   CLN: { kind: product, org: acme-clinic,             repo: cln-governance, ref: main, data_class: phi,      workspace: wrkspc-clinic }
-  FARM:  { kind: product, org: acme-farm,          repo: farm-governance, ref: main, data_class: general,  workspace: wrkspc-shared }
-  SHOP: { kind: product, org: acme-shop,             repo: shop-governance, ref: main, data_class: payments, workspace: wrkspc-shared }
+  FARM:  { kind: product, org: acme-farm,          repo: farm-governance, ref: main, data_class: general,  workspace: wrkspc-shared, domain: farm }
+  SHOP: { kind: product, org: acme-shop,             repo: shop-governance, ref: main, data_class: payments, workspace: wrkspc-shared, domain: shop }
   DNT:  { kind: product, org: acme-dental,          repo: dnt-governance, ref: main, data_class: phi,      workspace: wrkspc-dental }
   PAY: { kind: product, org: acme-pay,             repo: pay-governance, ref: main, data_class: payments, workspace: wrkspc-pay }
   SS:  { kind: shared,  org: acme-shared, repo: ss-governance, ref: main, data_class: phi,      workspace: wrkspc-shared-services }

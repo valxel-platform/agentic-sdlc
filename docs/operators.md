@@ -260,6 +260,34 @@ who aren't in a product's GitHub teams join through it (`src/valxel_sdlc/workspa
   from the cookie, so suspending or removing someone takes effect at once.
 - **Audited.** Every change to members, groups and mappings is in `GET /api/workspaces/{ws}/audit`.
 
+#### A workspace's estate and its programs
+
+A workspace with one domain (product) needs nothing more. From its second domain on it has an
+estate (ADR 0016, `src/valxel_sdlc/estate.py`): a repo, usually `<estate org>/estate-governance`,
+with `estate.yaml` (the architects who approve programs and the domain map), `domains/<id>.yaml`
+(every domain, L0 included) and `programs/<id>.md`. The registry names it:
+
+```yaml
+workspaces:
+  wrkspc-acme: { estate: { org: acme-estate, repo: estate-governance, ref: main } }
+products:
+  SHOP: { ..., workspace: wrkspc-acme, domain: shop }   # its domain map entry
+```
+
+- **Creating one.** Inception refuses a workspace's second product until the estate exists. Run
+  `valxel estate create --workspace wrkspc-acme --org acme-estate --architects acme-estate/architects`
+  with the Provisioning App: it creates the repo and opens two pull requests, the estate's first
+  files (with a map entry for each existing domain) and the registry's `workspaces:` entry with each
+  product's `domain:`. Without `VALXEL_CONFIG_REPO` it prints the registry change instead.
+- **Keeping it in step.** The domain map is the source. `valxel estate check` (and the watcher's
+  daily `check_estates`, which tells the operators when it starts and stops failing) reports a
+  registry line with no map entry, an organization that differs, a map entry naming a product that
+  isn't registered, an unreadable estate, and a workspace with two domains and no estate.
+- **Programs.** `POST /api/programs` starts one across the estate's domains (the Programs page shows
+  them). Its architects approve it at G1-P; each domain accepts or declines its share at its own G0;
+  a wave's releases launch together after one portfolio release gate, approved by each product's
+  release approvers, and are rolled back together.
+
 #### Connections
 
 A workspace's **Connections** tab lists every tool, connected or not: GitHub, GitHub repo creation,

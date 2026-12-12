@@ -13,7 +13,18 @@ from ...web.auth import (
     User,
     can_decide,
 )
-from ..models import InitiativeIn, StartCandidateIn, InceptionIn, ReleaseIn, NotifyIn, WatchIn, RequestIn, StartIn, ShipIn
+from ..models import (
+    InceptionIn,
+    InitiativeIn,
+    NotifyIn,
+    ProgramIn,
+    ReleaseIn,
+    RequestIn,
+    ShipIn,
+    StartCandidateIn,
+    StartIn,
+    WatchIn,
+)
 
 
 def build(ctx: SimpleNamespace) -> APIRouter:
@@ -22,6 +33,8 @@ def build(ctx: SimpleNamespace) -> APIRouter:
     current_user = ctx.current_user
     founder_of = ctx.founder_of
     member_of = ctx.member_of
+    lanes_for = ctx.lanes_for
+    may_start = ctx.may_start
 
     @api.post("/initiatives", status_code=201)
     def create_initiative(body: InitiativeIn, user: User = Depends(current_user)) -> dict:
@@ -33,6 +46,46 @@ def build(ctx: SimpleNamespace) -> APIRouter:
         except GovernanceError as exc:
             raise HTTPException(424, f"Product governance could not be loaded: {exc}") from exc
         return {"feature_id": iid}
+
+    # --- programs: initiatives across a workspace's domains (ADR 0016) ---
+    def _program_workspaces(user: User) -> list[str]:
+        """Workspaces whose programs the person sees: those of the products they see."""
+        reg = eng().services.settings.registry
+        return sorted({reg[p].workspace for p in lanes_for(user) if p in reg})
+
+    @api.post("/programs", status_code=201)
+    def create_program(body: ProgramIn, user: User = Depends(current_user)) -> dict:
+        from ...estate import EstateError, domains_in
+        from ...roadmap.sequence import SequenceError
+
+        mine = [p for p in domains_in(eng().services.settings, body.workspace) if p in lanes_for(user)]
+        if not mine:  # not a member of any of its products: as if it didn't exist
+            raise HTTPException(404, f"Unknown workspace {body.workspace}")
+        may_start(user, mine[0])  # viewers see programs but don't start them
+        try:
+            pid = eng().create_program(workspace=body.workspace, title=body.title, request=body.request,
+                                       changes=[c.model_dump() for c in body.changes],
+                                       contracts=[c.model_dump() for c in body.contracts],
+                                       created_by=user.login, background=True)
+        except EstateError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        except SequenceError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return {"program_id": pid}
+
+    @api.get("/programs")
+    def programs(user: User = Depends(current_user)) -> list[dict]:
+        return eng().program_summaries(_program_workspaces(user))
+
+    @api.get("/programs/{program_id}")
+    def program(program_id: str, user: User = Depends(current_user)) -> dict:
+        try:
+            v = eng().program_view(program_id)
+        except KeyError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        if v["workspace"] not in _program_workspaces(user):
+            raise HTTPException(404, f"Unknown program {program_id}")
+        return v
 
     @api.get("/me/notifications")
     def my_notifications(user: User = Depends(current_user)) -> dict:
@@ -212,7 +265,12 @@ def build(ctx: SimpleNamespace) -> APIRouter:
         v = Vision(name=body.name, org=org, vision=body.vision, goals=body.goals, users=body.users,
                    constraints=body.constraints, budget_usd=body.budget_usd, product_id=body.product_id,
                    existing=existing, research_depth=body.research, workspace="" if existing else body.workspace)
-        return {"feature_id": eng().create_inception(v, created_by=user.login, background=True)}
+        from ...estate import EstateError
+
+        try:
+            return {"feature_id": eng().create_inception(v, created_by=user.login, background=True)}
+        except EstateError as exc:  # its workspace's second domain, and no estate yet (ADR 0016)
+            raise HTTPException(409, str(exc)) from exc
 
     @api.get("/inceptions")
     def inceptions(user: User = Depends(current_user)) -> list[dict]:

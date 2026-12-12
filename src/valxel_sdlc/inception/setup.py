@@ -226,12 +226,13 @@ def starter_contracts(services) -> dict[str, str]:
     return out
 
 
-def registry_line(brief: str, workspace: str = "") -> str:
-    """The product's registry entry: in the workspace that started it (sign-up), or a workspace of its own."""
+def registry_line(brief: str, workspace: str = "", domain: str = "") -> str:
+    """The product's registry entry: in the workspace that started it (sign-up), or a workspace of its own.
+    In a workspace with an estate it names its domain map entry (valxel_sdlc.estate)."""
     i = ids(brief)
     ws = workspace or f"wrkspc-{i['product_id'].lower()}"
     return (f"  {i['product_id']}: {{ kind: product, org: {i['org']}, repo: {i['prefix']}governance, ref: main, "
-            f"data_class: {i['data_class']}, workspace: {ws} }}")
+            f"data_class: {i['data_class']}, workspace: {ws}" + (f", domain: {domain}" if domain else "") + " }")
 
 
 def add_to_registry(text: str, line: str) -> str:
@@ -318,10 +319,30 @@ def run(services, vision: Vision, *, brief: str, architecture: str, roadmap: str
     step("governance_pr", governance_pr)
 
     if not vision.existing:
+        from .. import estate
+
         config_repo = config_repo if config_repo is not None else os.environ.get("VALXEL_CONFIG_REPO", "")
-        line = registry_line(brief, vision.workspace)
+        est = estate.estate_of(services.settings, vision.workspace) if vision.workspace else None
+        domain = estate.domain_id(i["product_id"]) if est is not None else ""
+        line = registry_line(brief, vision.workspace, domain)
+        if est is not None:  # the workspace's domain map gains the product before the registry does
+            def domain_map_pr() -> dict:
+                path = f"{estate.DOMAINS_DIR}/{domain}.yaml"
+                text = estate.render_domain({"id": domain, "name": vision.name, "org": i["org"],
+                                             "product": i["product_id"], "owners": [f"{i['org']}/product-owners"]})
+                br = f"valxel/domain-{domain}"
+                gh.put_file(repo=est.full_name, branch=br, path=path, content=text, message=f"{thread_id}: {path}")
+                pr = gh.open_pr(repo=est.full_name, branch=br, title=f"Domain {domain}: {vision.name}", files=[path],
+                                labels=["valxel", "inception"],
+                                body=(f"Adds {vision.name} ({i['product_id']}) to {vision.workspace}'s domain map, "
+                                      f"approved at its product gate by {approved_by}. Merge before the registry "
+                                      "pull request."))
+                return {"url": pr["url"], "repo": est.full_name, "domain": domain}
+
+            step("domain_map_pr", domain_map_pr)
 
         def registry_pr() -> dict:
+            estate.require_for_new_domain(services.settings, vision.workspace)  # its second domain: the estate first
             if not config_repo:
                 return {"skipped": True, "line": line,
                         "why": "VALXEL_CONFIG_REPO isn't set: add the line to config/registry.yaml yourself"}

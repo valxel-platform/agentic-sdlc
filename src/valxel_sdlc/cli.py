@@ -83,6 +83,42 @@ def _repos(args: argparse.Namespace, github=None) -> int:
     return 0 if all(r.ok for r in reports) else 1
 
 
+def _estate(args: argparse.Namespace, github=None) -> int:
+    """A workspace's estate (valxel_sdlc.estate, ADR 0016): check the domain maps against the registry,
+    or create a workspace's estate before its second domain."""
+    from . import estate
+
+    settings = load_settings(mode="stub", database_url="")
+    services = build_services(settings)
+    if args.action == "check":
+        findings = estate.check(services)
+        if args.json:
+            print(json.dumps(findings, indent=2))
+        else:
+            print(estate.describe(findings) or "Every estate's domain map agrees with the registry.")
+        return 1 if findings else 0
+    if not (args.workspace and args.org):
+        raise SystemExit("valxel estate create needs --workspace and --org")
+    if settings.governance_source == "github" and _examples_only(settings):
+        raise SystemExit("valxel estate is reading the example registry: set VALXEL_CONFIG_DIR to the "
+                         "deployment's config (valxel-platform/sdlc-config/config)")
+    services.github = github or _admin_github(settings)  # creating a repo needs the Provisioning App (security S4)
+    try:
+        res = estate.create(services, args.workspace, args.org, name=args.name or args.workspace,
+                            architects=[a.strip() for a in args.architects.split(",") if a.strip()],
+                            by=os.environ.get("USER", "operator"),
+                            config_repo=os.environ.get("VALXEL_CONFIG_REPO", ""), repo=args.repo)
+    except estate.EstateError as exc:
+        raise SystemExit(str(exc)) from exc
+    if args.json:
+        print(json.dumps(res, indent=2, default=str))
+    else:
+        for st in res["steps"]:
+            said = st.get("url") or st.get("repo") or st.get("why") or st.get("error", "")
+            print(f"{'ok ' if st['ok'] else 'ERR'} {st['step']}: {said}")
+    return 0 if res["ok"] else 1
+
+
 def _aws_local(args: argparse.Namespace) -> int:
     """AWS on moto (valxel_sdlc.cloud.aws.local): refused unless AWS_ENDPOINT_URL is moto on this
     machine or in the laptop compose project, so it can't make stacks or buckets in a real account."""
@@ -615,6 +651,16 @@ def _main(argv: list[str] | None = None, *, github=None) -> int:
     r.add_argument("action", choices=["check", "apply"])
     r.add_argument("--repo", action="append", default=[], metavar="ORG/REPO", help="Only these repos")
     r.add_argument("--json", action="store_true", help="Print the reports as JSON")
+    es = sub.add_parser("estate", help="A workspace's estate: check domain maps against the registry, or create "
+                                       "one before a workspace's second domain (ADR 0016)")
+    es.add_argument("action", choices=["check", "create"])
+    es.add_argument("--workspace", help="create: the workspace")
+    es.add_argument("--org", help="create: the GitHub org the estate repo goes in")
+    es.add_argument("--repo", default="estate-governance", help="create: the estate repo's name")
+    es.add_argument("--name", default="", help="create: the estate's name")
+    es.add_argument("--architects", default="",
+                    help="create: who approves programs and the domain map (teams or logins, comma-separated)")
+    es.add_argument("--json", action="store_true")
     a = sub.add_parser("acceptance", help="Review a product's acceptance tests for overlap")
     a.add_argument("action", choices=["review"])
     src = a.add_mutually_exclusive_group(required=True)
@@ -906,6 +952,8 @@ def _main(argv: list[str] | None = None, *, github=None) -> int:
         return 0
     if args.cmd == "repos":
         return _repos(args, github)
+    if args.cmd == "estate":
+        return _estate(args, github)
     if args.cmd == "acceptance":
         return _acceptance(args, github)
     return _demo(args)

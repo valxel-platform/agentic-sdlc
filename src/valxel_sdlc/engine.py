@@ -73,6 +73,7 @@ class FeatureEngine(WatchingMixin, RoadmapMixin, OperationsMixin, CostsMixin, Re
         from .ops.signals import InMemorySignalStore
         from .outcomes.review import build_review_graph
         from .roadmap.graphs import build_initiative_graph, build_release_graph
+        from .roadmap.programs import build_program_graph
         from .tenancy import thread_bound
 
         # Writes LangGraph commits from its own worker threads carry no scope: they belong to the
@@ -86,7 +87,8 @@ class FeatureEngine(WatchingMixin, RoadmapMixin, OperationsMixin, CostsMixin, Re
                        "release": build_release_graph(services, checkpointer=checkpointer),
                        "incident": build_incident_graph(services, checkpointer=checkpointer),
                        "inception": build_inception_graph(services, checkpointer=checkpointer),
-                       "review": build_review_graph(services, checkpointer=checkpointer)}
+                       "review": build_review_graph(services, checkpointer=checkpointer),
+                       "program": build_program_graph(services, checkpointer=checkpointer)}
         if getattr(services, "signals", None) is None:
             services.signals = InMemorySignalStore()
         if getattr(services, "readings", None) is None:
@@ -131,6 +133,9 @@ class FeatureEngine(WatchingMixin, RoadmapMixin, OperationsMixin, CostsMixin, Re
         self._create_lock = threading.Lock()
         services.features = self.feature_summaries  # what the product has built, for agents and G4
         services.initiatives = self.initiative_summaries
+        # A program asks a domain through its intake (ADR 0016): the child initiative runs on its own.
+        services.program_ask = lambda **kw: self.create_initiative(**kw, background=True)
+        services.program_roll_back = self.program_roll_back
         services.feature_titles = lambda ids: {i: (self._state(i).get("title") or i) for i in ids}
         services.release_waits = self._release_waits
         services.release_for = self.release_for
@@ -378,7 +383,7 @@ class FeatureEngine(WatchingMixin, RoadmapMixin, OperationsMixin, CostsMixin, Re
         try:
             s = self._state(feature_id)
             kind = kind_of(feature_id)
-            result = ({} if not s else self.work.sync(s) if kind == "feature" else
+            result = ({} if not s or kind == "program" else self.work.sync(s) if kind == "feature" else
                       self.work.sync_initiative(s) if kind == "initiative" else
                       self.work.sync_incident(s) if kind == "incident" else self.work.sync_release(s))
             self.sync_errors.pop(feature_id, None)

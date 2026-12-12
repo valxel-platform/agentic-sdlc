@@ -61,6 +61,8 @@ class Services:
     initiatives: object = None  # product_id -> initiatives the engine is running, set by the engine
     feature_titles: object = None  # feature ids -> titles, set by the engine
     release_waits: object = None  # resolves release waits (feature trains, release readiness), set by the engine
+    program_ask: object = None  # a program asks a domain for its share: a child initiative (roadmap.programs)
+    program_roll_back: object = None  # turns off a program wave's flags in every domain, set by the engine
     release_for: object = None  # feature_id -> the release it belongs to, set by the engine
     roadmap_fit: object = None  # feature state -> its initiative and budget, set by the engine
     flags: object = None  # valxel_sdlc.integrations.flags.FlagService
