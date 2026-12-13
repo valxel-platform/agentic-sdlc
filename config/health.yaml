@@ -53,3 +53,34 @@ rules:
   # Runs the queue gave up on (their worker died VALXEL_RUN_QUEUE_MAX_ATTEMPTS times) in the window.
   dead_letters: 1
   external_wait_hours: 24
+
+# Flows as designed (valxel_sdlc.flows): every inception, recovery and program thread is checked
+# against the order its design allows, how often a step may repeat, and how long it may wait for a
+# person. One alert lists the threads that don't match.
+#   after:   "<node>:<kind>" (or "<node>:*") may only happen once one of the listed events has
+#   max:     how many times an event may happen in one thread
+#   wait_days: a thread waiting on a person longer than this
+flows:
+  inception:
+    after:
+      "architecture:*": ["brief_gate:approved"]
+      "roadmap:*": ["brief_gate:approved"]
+      "setup:*": ["product_gate:approved"]
+    max:
+      "brief_gate:revise": 3
+      "product_gate:revise": 3
+    wait_days: 14
+  recovery:
+    after:
+      "start:*": ["repos:approved", "repos:already_approved"]
+      "record:*": ["domains:approved"]
+    max:
+      "retry:retried": 3
+      "domains:needs_estate_org": 2
+    wait_days: 14
+  program:
+    after:
+      "launch:*": ["program_release:approved"]
+    max:
+      "replan:ask_again": 3
+    wait_days: 21

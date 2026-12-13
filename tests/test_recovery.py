@@ -479,3 +479,17 @@ def test_only_a_workspaces_admins_or_architects_start_a_recovery(client, engine)
     sign_in(client, "stranger", orgs=["acme-farm"])
     assert client.get(f"/api/recoveries/{rid}").status_code == 404
     assert client.get("/api/recoveries/coverage", params={"workspace": "wrkspc-clinic"}).status_code == 404
+
+
+def test_a_recovery_from_repos_to_a_recorded_map_follows_its_design(tmp_path, gov_root):
+    from datetime import UTC, datetime
+
+    from valxel_sdlc import flows, health
+
+    eng, _ = make(tmp_path, gov_root)
+    rid = eng.create_recovery(workspace="wrkspc-new", repos=["acme-mono/monolith"], created_by="asha")
+    approve(eng, rid, "repos")
+    approve(eng, rid, "domains")
+    idle(eng)
+    assert eng.recovery_view(rid)["status"] == "recorded"
+    assert flows.check(eng, health.Rules.load(eng.services.settings.config_dir).flows, now=datetime.now(UTC)) == []

@@ -45,13 +45,15 @@ class Rules:
     window_days: int = 7
     baseline_days: int = 28
     rules: dict[str, Any] = field(default_factory=dict)
+    flows: dict[str, Any] = field(default_factory=dict)  # valxel_sdlc.flows: each flow's design
 
     @classmethod
     def load(cls, config_dir: Path | str) -> Rules:
         from .config import config_file
 
         raw = yaml.safe_load(config_file(config_dir, "health.yaml").read_text()) or {}
-        return cls(int(raw.get("window_days", 7)), int(raw.get("baseline_days", 28)), dict(raw.get("rules") or {}))
+        return cls(int(raw.get("window_days", 7)), int(raw.get("baseline_days", 28)), dict(raw.get("rules") or {}),
+                   dict(raw.get("flows") or {}))
 
 
 def _ratio(n: int, d: int) -> float | None:
@@ -93,11 +95,14 @@ def measure(states: list[dict], records: list, *, since: str, until: str) -> dic
     features = set()
     for s in states:
         fid = s.get("feature_id", "")
+        # An inception's, recovery's or program's steps and gates count apart from features' (they
+        # share names: an inception's architecture is not a feature's).
+        pre = f"{s['_kind']}:" if s.get("_kind") else ""
         events = s.get("events") or []
         for e in events:
             if not _in(e.get("at", ""), since, until):
                 continue
-            node, kind = e.get("node", ""), e.get("kind", "")
+            node, kind = pre + e.get("node", ""), e.get("kind", "")
             features.add(fid)
             if kind in ("passed", "escalated") and e.get("attempts") is not None:
                 runs[node][kind] += 1
@@ -115,8 +120,8 @@ def measure(states: list[dict], records: list, *, since: str, until: str) -> dic
                 reopened[e.get("to", "")] += 1
         seen: set[str] = set()
         for d in sorted((d for d in s.get("gate_decisions") or [] if d.get("at")), key=lambda d: d["at"]):
-            g = d.get("gate", "")
-            if not g.startswith("g") or g in seen:
+            g = pre + d.get("gate", "")
+            if not (pre or g.startswith("g")) or g in seen:
                 continue
             seen.add(g)
             if _in(d["at"], since, until):
@@ -292,17 +297,35 @@ def run(engine, *, now: datetime | None = None, alert=None, clock=None) -> dict:
             s = engine._state(f["feature_id"])
             if any((e.get("at") or "") >= _iso(b_since) for e in s.get("events") or []):
                 states.append(s)
+    from .inception.graph import PRODUCT_ID as INCEPTION
+    from .roadmap.recovery import PRODUCT_ID as ESTATE
+
+    for product, kind in ((INCEPTION, "inception"), (ESTATE, "recovery"), (ESTATE, "program")):
+        for row in engine._rows(product, kind):
+            s = engine._state(row["feature_id"])
+            if any((e.get("at") or "") >= _iso(b_since) for e in s.get("events") or []):
+                states.append({**s, "feature_id": row["feature_id"], "_kind": kind})
     records = engine.services.ledger.records(since=_iso(b_since))
     current = measure(states, records, since=_iso(since), until=_iso(until))
     baseline = measure(states, records, since=_iso(b_since), until=_iso(since))
     queue = engine.queue.depth() if getattr(engine, "queue", None) is not None else None
     dead = dead_letters(engine.cluster, since=_iso(since), until=_iso(until))
     tripped = check(current, baseline, rules.rules, queue=queue, waiting=external_waits(engine, now=now), dead=dead)
+    from . import flows
+
+    off_design = flows.check(engine, rules.flows, now=now)
+    if off_design:
+        threads = sorted({f["thread"] for f in off_design})
+        tripped.append({"key": "flow_conformance:" + ",".join(threads), "rule": "flow_conformance", "scope": "flows",
+                        "value": len(threads), "baseline": None,
+                        "says": f"{len(threads)} thread(s) didn't follow their flow's design: "
+                                + "; ".join(f"{f['thread']} {f['says']}" for f in off_design[:5])})
     # The weekly drift evals' latest result (valxel_sdlc.drift), alerted by that job itself.
     drift = engine.cluster.get("drift:latest")
     changed = changes.what_changed(engine.services, engine.cluster, records, since=_iso(since), until=_iso(until))
     result = {"at": _iso(now), "current": current, "baseline": baseline, "queue": queue, "alerts": tripped,
-              "drift": drift, "what_changed": changed, "dead_letters": {"count": len(dead), "recent": dead[:5]}}
+              "drift": drift, "what_changed": changed, "dead_letters": {"count": len(dead), "recent": dead[:5]},
+              "flows": off_design[:50]}
     result["safe_mode"] = by_product(engine, states, records, rules, now=now, since=since, b_since=b_since,
                                      alert=alert)
     engine.cluster.put(NOTE, result)

@@ -1,0 +1,52 @@
+# What the inception critic judges in each document (valxel_sdlc.inception.run.critique): the questions
+# only a reader can answer. A must-have item is met only with a quote that is really in the document.
+# A change here is a config change like a prompt's: the config gate replays the inception eval cases
+# under it before it goes live (valxel_sdlc.evals).
+rubrics:
+  brief:
+    - id: problem
+      text: "States the problem and who has it in the users' own terms, not as a missing feature"
+    - id: outcomes
+      text: "Each goal is an outcome for users or the business, not a feature to build"
+    - id: nongoals
+      text: "The non-goals rule out something a reader could reasonably expect the product to do"
+    - id: dataclass
+      text: "The data class follows from what the product will store and who it serves"
+    - id: evidence
+      text: "Each claim about the users, the problem, the alternatives or the market is under Evidence citing the research note, or is listed under Assumptions"
+    - id: assumptions
+      text: "Every assumption the brief relies on is under Assumptions with a test someone could actually run"
+    - id: risks
+      text: "Each risk names how it will be handled"
+      must: false
+  architecture:
+    - id: traces
+      text: "Each component serves a goal or a user job in the brief"
+    - id: derived
+      text: "Every component, technology and resource follows from the brief, the research or the platform catalog, and says which; nothing is carried in from a template or a stack the brief didn't ask for"
+    - id: boundaries
+      text: "Each component has one responsibility, and no two components own the same records"
+    - id: protects
+      text: "Says how the product's data class is protected end to end: where the data lives, who reads it, and where its audit records go when it isn't general"
+    - id: defaults
+      text: "Uses the platform defaults (Kafka for events, Postgres for records) unless an ADR says why not"
+    - id: buildable
+      text: "A developer could start the first repo from this document without asking the architect"
+    - id: proportionate
+      text: "The design is no bigger than the brief's goals and budget need"
+      must: false
+    - id: diagrams
+      text: "The diagrams agree with the text: the context diagram's calls match the components' responsibilities, the deployment diagram matches the capacity and environment decisions, and each journey flow's failure path matches the Failure section"
+      must: false
+  roadmap:
+    - id: first
+      text: "The first initiative delivers something people can use end to end (for a new product, a thin working version deployed to dev; for an existing one, the most valuable gap)"
+    - id: order
+      text: "Each initiative's dependencies come before it, and the reason for the order is clear"
+    - id: outcomes
+      text: "Each initiative says which goal it moves"
+    - id: features
+      text: "Each candidate feature is small enough to go through the pipeline on its own"
+    - id: sizing
+      text: "Budgets are proportionate to each initiative's scope"
+      must: false

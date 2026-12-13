@@ -140,7 +140,7 @@ def write(services, vision: Vision, doc: str, ctx: dict, *, parents: dict[str, s
 
 
 def critique(services, vision: Vision, doc: str, text: str, *, constitution: str, data_class: str) -> tuple[bool, list[dict], list[str], float]:
-    items = rubrics.RUBRICS[doc]
+    items = rubrics.for_doc(services.settings.config_dir, doc)
     ask = (f"Check this product {doc} against the checklist below and the constitution. Try to refute it: assume "
            "an item isn't met until the document's own words show it is. For each item, say whether it is met; "
            "when it is, copy a short exact quote that shows it; when it isn't, say specifically why."
@@ -229,6 +229,31 @@ def draft(services, vision: Vision, doc: str, *, brief: str = "", architecture: 
             return Draft(doc, text, "passed", attempt, [], judged, round(cost, 4), monthly, data_class, capacity=sized)
         findings = notes
     return Draft(doc, text, "escalated", loops, findings, judged, round(cost, 4), {}, data_class)
+
+
+def replay(services, case) -> dict:
+    """An inception eval case drafted again under the config in `services` (valxel_sdlc.evals): whether
+    the checks and the critic pass, the share of must-haves met, and whether this config's critic,
+    reading the document people decided on, agrees with them."""
+    from ..eval_case import people_approved
+
+    doc = case.phase.removeprefix("inception_")
+    v = Vision(**case.ctx["vision"])
+    c = case.ctx
+    d = draft(services, v, doc, brief=c.get("brief", ""), architecture=c.get("architecture", ""),
+              research=c.get("research", ""))
+    musts = [i for i in d.checklist if i.get("must", True)]
+    agrees, expected = None, people_approved(case)
+    if expected is not None and case.output:
+        ctx = context_for(services, v, doc, brief=c.get("brief", ""), architecture=c.get("architecture", ""),
+                          plat=platform(services), research=c.get("research", ""))
+        if not checks.run(doc, case.output, ctx):
+            passed, _, _, _ = critique(services, v, doc, case.output, constitution=platform(services)["constitution"],
+                                       data_class=d.data_class)
+            agrees = passed == expected
+    return {"passed": d.status == "passed", "findings": len(d.findings),
+            "must_met": round(sum(1 for i in musts if i.get("met")) / len(musts), 4) if musts else None,
+            "critic_agrees": agrees}
 
 
 def research(services, vision: Vision, max_loops: int | None = None):
