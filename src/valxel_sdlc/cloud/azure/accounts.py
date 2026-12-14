@@ -185,6 +185,7 @@ class AzureConnect:
         if not GUID.match(tenant):
             raise ConnectionError_(f"Couldn't find {account}'s tenant: check the subscription ID")
         want = {"valxel-workspace": workspace, "valxel-connect": connect_label(external_id)}
+        principals = {}
         for job in JOBS:
             try:
                 got = self._read(identity_path(account, job), self._exchange(tenant, given[job]))
@@ -197,9 +198,12 @@ class AzureConnect:
             if str((got.get("properties") or {}).get("clientId") or "").lower() != given[job]:
                 raise ConnectionError_(f"The {job} client ID isn't valxel-{job}'s in {account}: copy it from the "
                                        "template's output")
+            principals[job] = str((got.get("properties") or {}).get("principalId") or "").lower()
         roles = self.roles(workspace, account)
         out = {"account_id": account, "tenant": tenant, "deploy_role": roles["deploy"], "agents_role": roles["agents"],
-               "deploy_client_id": given["deploy"], "agents_client_id": given["agents"]}
+               "deploy_client_id": given["deploy"], "agents_client_id": given["agents"],
+               # Data planes let it read their alarm event hub (platform-foundation azure-data-plane).
+               "agents_principal_id": principals.get("agents", "")}
         grafana = (grafana_client_id or "").strip().lower()
         if grafana:
             self._check_grafana(account, tenant, given["agents"], grafana, want)

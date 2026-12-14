@@ -25,69 +25,59 @@ def search_assets(connect: Any) -> Callable[..., list[dict]]:
     return search
 
 
-MONITORING = "https://monitoring.googleapis.com/v3"
-OPEN_ALERTS = "state%3D%22OPEN%22"  # state="OPEN"
+SUBSCRIPTION = "valxel-sdlc-alarms"  # platform-foundation gcp-data-plane alarms.tf
+PUBSUB = "https://pubsub.googleapis.com/v1"
 
 
-def monitoring_get(connect: Any) -> Callable[..., dict]:
-    """GET a Cloud Monitoring v3 path as the project's valxel-agents account (roles/monitoring.viewer)."""
-    def get(project: str, path: str, workspace: str = "") -> dict:
+def pubsub_post(connect: Any) -> Callable[..., dict]:
+    """POST to Pub/Sub as the project's valxel-agents account, which may consume the plane's alarm
+    subscription and no other (deploy/gcp-connect)."""
+    def post(project: str, path: str, body: dict, workspace: str = "") -> dict:
         import json
         from urllib.request import Request, urlopen
 
-        req = Request(f"{MONITORING}/{path}",  # noqa: S310
-                      headers={"Authorization": f"Bearer {connect.token(project, 'agents', workspace=workspace)}"})
+        req = Request(f"{PUBSUB}/{path}", data=json.dumps(body).encode(), method="POST",  # noqa: S310
+                      headers={"Authorization": f"Bearer {connect.token(project, 'agents', workspace=workspace)}",
+                               "Content-Type": "application/json"})
         with urlopen(req, timeout=30) as resp:  # noqa: S310 - fixed host
-            return json.loads(resp.read())
+            return json.loads(resp.read() or b"{}")
 
-    return get
+    return post
 
 
 class GcpAssets:
     """`workspace_of(product_id)`: the product's workspace from the registry, whose own account the
-    search runs as (ADR 0014). `get(project, path, workspace)`: Cloud Monitoring, for the alerts."""
+    search runs as (ADR 0014). `post(project, path, body, workspace)`: Pub/Sub, for the plane's alarms."""
+    PROVIDER = "gcp"
+
 
     def __init__(self, search: Callable[..., list[dict]], workspace_of: Callable[[str], str] | None = None,
-                 get: Callable[..., dict] | None = None) -> None:
-        self.search, self.workspace_of, self.get = search, workspace_of, get
+                 post: Callable[..., dict] | None = None) -> None:
+        self.search, self.workspace_of, self.post = search, workspace_of, post
 
-    def firing(self, *, account: str, region: str = "", product_id: str = "") -> list[dict]:
-        """Every open alert in the project, as its webhook channel would send the incident
-        (ops.signals.from_cloud_monitoring keeps Valxel's: the policy's documentation says whose)."""
-        if self.get is None:
-            return []
-        from datetime import datetime
+    def _sub(self, project: str) -> str:
         from urllib.parse import quote
 
+        return f"projects/{quote(project)}/subscriptions/{SUBSCRIPTION}"
+
+    def alarm_messages(self, *, account: str, region: str = "", product_id: str = "",
+                       after: dict | None = None) -> list[dict]:
+        """What Cloud Monitoring published to the plane's alarm topic: each message's incident, and
+        what acknowledges it. Raises if the subscription can't be read."""
+        if self.post is None:
+            return []
+        import base64
+
         ws = self.workspace_of(product_id) if self.workspace_of and product_id else ""
-        alerts, page = [], ""
-        while True:
-            got = self.get(account, f"projects/{quote(account)}/alerts?filter={OPEN_ALERTS}"
-                                    + (f"&pageToken={quote(page)}" if page else ""), ws)
-            alerts += list(got.get("alerts") or [])
-            page = got.get("nextPageToken") or ""
-            if not page:
-                break
-        policies: dict[str, dict] = {}
-        out = []
-        for a in alerts:
-            name = str((a.get("policy") or {}).get("name") or "")
-            if not name.startswith(f"projects/{account}/alertPolicies/"):
-                continue
-            if name not in policies:
-                policies[name] = self.get(account, quote(name), ws)
-            pol = policies[name]
-            opened = str(a.get("openTime") or "")
-            try:
-                started = str(int(datetime.fromisoformat(opened.replace("Z", "+00:00")).timestamp()))
-            except ValueError:
-                started = ""
-            out.append({"incident": {
-                "state": "open", "documentation": pol.get("documentation") or {},
-                "policy_name": pol.get("displayName") or "", "scoping_project_id": account,
-                "condition_name": next((c.get("displayName", "") for c in pol.get("conditions") or []), ""),
-                "started_at": started, "summary": "", "url": ""}})
-        return out
+        got = self.post(account, f"{self._sub(account)}:pull", {"maxMessages": 100}, ws)
+        return [{"body": base64.b64decode((m.get("message") or {}).get("data") or "").decode("utf-8", "replace"),
+                 "ack": m["ackId"]} for m in got.get("receivedMessages") or []]
+
+    def ack_alarms(self, *, account: str, region: str = "", acks: list, product_id: str = "") -> dict:
+        ws = self.workspace_of(product_id) if self.workspace_of and product_id else ""
+        if acks and self.post is not None:
+            self.post(account, f"{self._sub(account)}:acknowledge", {"ackIds": list(acks)}, ws)
+        return {}
 
     def _found(self, product_id: str, account: str) -> list[dict]:
         query = f"labels.{PRODUCT}={label_value(product_id)}"
@@ -110,4 +100,4 @@ def from_env(env: Any = None, workspace_of: Callable[[str], str] | None = None) 
     from .accounts import GcpConnect
 
     connect = GcpConnect.from_env(env)
-    return GcpAssets(search_assets(connect), workspace_of, monitoring_get(connect)) if connect else None
+    return GcpAssets(search_assets(connect), workspace_of, pubsub_post(connect)) if connect else None

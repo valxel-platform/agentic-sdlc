@@ -60,6 +60,9 @@ class Vision:
     # programs and domain map (valxel_sdlc.estate, ADR 0016). Ignored while the workspace has one domain.
     estate_org: str = ""
     architects: list[str] = field(default_factory=list)
+    # A domain Recover found and its owners raised above L0 (valxel_sdlc.estate): this inception sets it
+    # up as a product, keeping its map entry (repos, dependencies, level) and naming the product in it.
+    domain: str = ""
 
     @staticmethod
     def from_markdown(text: str, *, org: str = "", product_id: str = "", existing: bool = False) -> "Vision":

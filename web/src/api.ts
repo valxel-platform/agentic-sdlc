@@ -1366,6 +1366,19 @@ export interface InceptionIn {
   budget_usd: number;
   product_id: string;
   research?: string;
+  workspace?: string;
+  /** A recovered domain raised above L0: the inception sets it up as a product. */
+  domain?: string;
+}
+
+/** A domain raised above L0 with no product yet (ADR 0016). */
+export interface DomainToSetUp {
+  id: string;
+  name?: string;
+  org: string;
+  level: string;
+  purpose?: string;
+  repos?: (string | { repo: string })[];
 }
 
 export interface RoadmapInitiative {
@@ -1934,6 +1947,8 @@ export interface Recovery {
 export const api = {
   recoveries: () => request<RecoverySummary[]>("GET", "/recoveries"),
   recovery: (id: string) => request<Recovery>("GET", `/recoveries/${encodeURIComponent(id)}`),
+  domainsToSetUp: (workspace: string) =>
+    request<DomainToSetUp[]>("GET", `/recoveries/to-set-up?workspace=${encodeURIComponent(workspace)}`),
   recoveryCoverage: (workspace: string) =>
     request<{ repo: string; recovery: string }[]>(
       "GET",

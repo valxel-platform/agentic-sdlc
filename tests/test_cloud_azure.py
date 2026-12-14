@@ -280,7 +280,7 @@ class FakeEntra:
         got = next(((c, i) for c, i in self.identities.items() if i["path"] == path), None)
         if got is None:
             raise RuntimeError("404 ResourceNotFound")
-        return {"id": path, "tags": got[1]["tags"], "properties": {"clientId": got[0]}}
+        return {"id": path, "tags": got[1]["tags"], "properties": {"clientId": got[0], "principalId": "p-" + got[0]}}
 
 
 @pytest.fixture
@@ -332,7 +332,8 @@ def test_checking_signs_in_as_both_identities_and_records_the_subscription(clien
     assert r.json()["reach"] == {"account_id": SUB, "tenant": TENANT, "mode": "lite",
                                  "deploy_role": identity_path(SUB, "deploy"),
                                  "agents_role": identity_path(SUB, "agents"),
-                                 "deploy_client_id": DEPLOY, "agents_client_id": AGENTS}
+                                 "deploy_client_id": DEPLOY, "agents_client_id": AGENTS,
+                                 "agents_principal_id": f"p-{AGENTS}"}
     assert {c for _, c in entra.calls} == {DEPLOY, AGENTS}
     page = {t["tool"]: t for t in client.get(f"/api/workspaces/{WS}/connections").json()}
     assert page["azure"]["status"] == "connected" and "aws" not in page and "gcp" not in page
@@ -527,16 +528,13 @@ def signals_client(engine, monkeypatch):
     return TestClient(create_app(engine, auth=AuthConfig(mode="dev", secret="x" * 40), web_dist=None))
 
 
-def test_a_subscriptions_token_sends_that_subscriptions_events_only(signals_client):
-    good = token_for("subscription", SUB, "s" * 40)
-    fired = fixture("monitor-fired.json")
-    assert signals_client.post(f"/api/signals/azure-monitor?token={good}", json=fired).status_code == 202
-    other = token_for("subscription", SUB.replace("aa01", "aa02"), "s" * 40)
-    assert signals_client.post(f"/api/signals/azure-monitor?token={other}", json=fired).status_code == 401
-    assert signals_client.post("/api/signals/azure-monitor", json=fired).status_code == 401
+def test_a_subscriptions_token_sends_that_subscriptions_findings_only(signals_client):
     prod = token_for("subscription", SUB.replace("aa01", "aa03"), "s" * 40)
     assert signals_client.post(f"/api/signals/defender?token={prod}",
                                json=fixture("defender-vulnerability.json")).status_code == 202
+    other = token_for("subscription", SUB, "s" * 40)
+    assert signals_client.post(f"/api/signals/defender?token={other}",
+                               json=fixture("defender-vulnerability.json")).status_code == 401
 
 
 def test_azure_budgets_take_the_platform_token(signals_client):

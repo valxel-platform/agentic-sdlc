@@ -958,7 +958,7 @@ root-cause analysis agrees with triage's suspect (`require_agreement`).
 | Sentry (internal integration: issues created or regressed, alert rules) | `POST /api/signals/sentry` | `Sentry-Hook-Signature`, HMAC with `VALXEL_SENTRY_CLIENT_SECRET` |
 | Support tickets (any tool that can post JSON) | `POST /api/signals/ticket` | `Authorization: Bearer <the product's token>` |
 | OpenChoreo alert rules (log, metric and FinOps budget rules; webhook channel without `payloadTemplate`) | `POST /api/signals/openchoreo` | channel header `Authorization: Bearer <the product's token>` |
-| CloudWatch alarms on AWS resources (each data plane's `AlarmRouting`: an EventBridge API destination) | `POST /api/signals/cloudwatch` | connection header `Authorization: Bearer <the data plane account's token>` |
+| Cloud alarms on the catalog's resources (CloudWatch, Cloud Monitoring, Azure Monitor) | none: read from each data plane's queue (`ops/alarm_queues.py`) | the tool's own identity in the account, project or subscription |
 | AWS Budgets (through an SNS topic) | `POST /api/signals/aws-budgets` | HTTPS subscription `https://valxel:$VALXEL_SIGNALS_TOKEN@<host>/api/signals/aws-budgets`; topic listed in `VALXEL_AWS_BUDGET_TOPICS` |
 | People in the web app | "Report a problem" on the Incidents page | signed-in member of the product's org |
 
@@ -966,7 +966,7 @@ root-cause analysis agrees with triage's suspect (`require_agreement`).
 `VALXEL_SIGNALS_TOKEN`: `valxel signals-token product <id>` for a product's Alertmanager, OpenChoreo
 channel and support tool, which then raise that product's signals only (a signal for another
 product is refused with 403); `valxel signals-token account <12 digits>` for a data plane account's
-CloudWatch and Inspector destinations, which then send that account's events only. A leaked token
+Inspector destination, which then sends that account's findings only. A leaked token
 reaches one product or one account. The platform-wide token keeps working on these endpoints
 until `VALXEL_SIGNALS_TOKENS=scoped` (strict mode asks for it); AWS Budgets keep it, as their topic
 is the platform's own. Rotating `VALXEL_SIGNALS_TOKEN` rotates every derived token, and the previous
@@ -1013,6 +1013,17 @@ those products' data boundary. Sends go out in order on a background thread; thr
 errors and network failures are retried for about two minutes. The incident page shows what was
 sent, and says so plainly when a product has no PagerDuty service or PagerDuty refused a page.
 Without `VALXEL_PAGERDUTY_ROUTING_KEYS` nothing is sent (offline).
+
+**No production without on-call.** G6 can't be approved for a product with no PagerDuty service in
+`VALXEL_PAGERDUTY_ROUTING_KEYS`: the approval is refused with what to add. That holds once any
+product has one, and always when the tool runs live; strict mode warns at startup when none is set.
+Offline stand-ins (stub mode, no keys) page nobody and don't hold G6.
+
+**A plane that goes quiet is an incident.** If the product's production plane stops sending
+telemetry (its collector, the exporter or the cloud's metrics store), every other alert would go
+quiet with it. The platform's Grafana sync adds a `plane-quiet` rule for every product with a
+production plane (platform-foundation docs/grafana.md); after 10 minutes with nothing scraped it
+opens a SEV2 on the product, which stays open until scrapes return.
 
 **The incident.**
 
@@ -1700,9 +1711,14 @@ sides:
   (`/api/signals/openchoreo`).
 - **From the service.** Every resource comes with its catalog type's standard CloudWatch alarms
   (platform catalog `alarms`, built by the Compositions in `valxel-platform/platform-resources`).
-  Each data plane's `AlarmRouting` sends their state changes through EventBridge to
-  `/api/signals/cloudwatch`. An alarm's description says whose it is (product, feature, resource,
-  environment, the components that use it, severity).
+  Each data plane puts their state changes in a queue in its own account, project or
+  subscription, made when the tool builds the plane, and the tool reads it every 30 seconds with
+  the identity it already has there (`ops/alarm_queues.py`): on AWS an SQS queue the plane's
+  `AlarmRouting` fills, on Google Cloud the Pub/Sub topic that is the plane's notification channel,
+  on Azure the event hub the plane's action group publishes to. No credential of ours is kept in a
+  plane, and an alarm raised while the tool is down waits for it (7 to 14 days). An alarm counts
+  only if it names the account it came from and a product that runs there. Its description says
+  whose it is (product, feature, resource, environment, the components that use it, severity).
 
 | Where the alarm is | What happens |
 | --- | --- |
@@ -1711,6 +1727,18 @@ sides:
 
 G4 shows the alarms each AWS service comes with. Alarms are named with the data plane's prefix, so
 EventBridge sends only Valxel's; other alarms in the account are ignored.
+
+## Uptime checks: can people reach the product?
+
+Every product with a BFF (its only way in from outside) gets an `uptime-check` Resource, planned
+with the first design after the BFF exists and bound like any Resource (T-190). Once the BFF is
+deployed in an environment the tool sets the check's address there, the BFF's `/auth/me` (it answers
+200 signed in or not), and the cloud's own checker requests it from several places on the internet:
+a Route 53 health check on AWS, a Cloud Monitoring uptime check on Google Cloud, an Application
+Insights standard test on Azure. When it fails from outside (DNS, an expired certificate, the
+gateway, the BFF itself) its sev1 `unreachable` alarm reaches the tool like every catalog alarm: an
+incident in production, the alarm board elsewhere. The tool never probes a product itself, so a
+private gateway or an IP allowlist doesn't make it fail.
 
 ## Gradual releases
 

@@ -115,6 +115,33 @@ describe("RecoveriesPage", () => {
     expect(api.recoveryCoverage).toHaveBeenCalledWith("wrkspc-a");
   });
 
+  it("lets an admin set up a raised domain by starting its inception", async () => {
+    (api.recoveries as unknown as MockFn).mockResolvedValue([]);
+    (api.recoveryCoverage as unknown as MockFn).mockResolvedValue([]);
+    (api.domainsToSetUp as unknown as MockFn).mockResolvedValue([
+      {
+        id: "legacy",
+        org: "acme-legacy",
+        level: "L2",
+        purpose: "Claims for small clinics, filed and tracked",
+      },
+    ]);
+    (api.createInception as unknown as MockFn).mockResolvedValue({ feature_id: "INCEPTION-PRD-3" });
+    at("/recoveries", admin);
+    fireEvent.click(await screen.findByRole("button", { name: "Set up" }));
+    fireEvent.click(screen.getByRole("button", { name: "Start its inception" }));
+    await waitFor(() =>
+      expect(api.createInception).toHaveBeenCalledWith(
+        expect.objectContaining({
+          workspace: "wrkspc-a",
+          domain: "legacy",
+          org: "acme-legacy",
+          name: "legacy",
+        }),
+      ),
+    );
+  });
+
   it("offers no form to a member who isn't an admin", async () => {
     (api.recoveries as unknown as MockFn).mockResolvedValue([]);
     at("/recoveries", member);

@@ -1,23 +1,18 @@
 """Signals the tool missed while it couldn't receive them (T-196).
 
-Alerts are pushed to the tool. When it is down, some senders keep trying (EventBridge for a day,
-Grafana at every group interval) and some don't (an Azure action group gives up within minutes,
-a Cloud Monitoring webhook and GlitchTip try once), and resolutions are the first thing lost. So
-the watcher runs this every five minutes; it does real work after a gap (the tool wasn't running)
-and hourly:
+Cloud alarms don't need catching up: each plane's alarms wait in a queue in its account, project or
+subscription until the tool reads them (ops/alarm_queues.py). Two senders call the tool directly and
+lose what it misses: Grafana drops a resolution it couldn't deliver (it resends a firing alert, at
+every group interval and every repeat interval), and GlitchTip tries once. So the watcher runs this
+every five minutes; it does real work after a gap (the tool wasn't running) and hourly:
 
-- cloud alarms: what is firing now in each product account (CloudWatch, Azure Monitor, Cloud
-  Monitoring), read through the cloud inventory's read-only identity, against the alarm board.
-  Firing there and not here opens or joins an incident, as the webhook would have; firing here and
-  not there is resolved.
 - Grafana: it resends a firing alert every repeat interval, so a Grafana alert the tool hasn't
   heard about for longer than that has cleared and its resolution was lost.
-- GlitchTip, after a gap only: unresolved production issues first seen during it. Its alerts are
-  events, not state, so there is nothing to compare hourly.
+- GlitchTip, after a gap only: unresolved production issues first seen during it.
 
 Every signal goes through the same path as its webhook (FeatureEngine.alarm_changes or ingest) and
 carries labels.caught_up, so an incident shows that the tool found it late. A source that can't be
-read whole is skipped, never taken as "nothing firing".
+read is skipped, never taken as "nothing firing".
 """
 
 from __future__ import annotations
@@ -28,7 +23,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from .error_tracking import api_token, from_glitchtip
-from .signals import from_azure_monitor, from_cloud_monitoring, from_cloudwatch, resolve_product, still_firing
+from .signals import still_firing
 
 log = logging.getLogger(__name__)
 
@@ -38,10 +33,6 @@ HOURLY_S = 3600
 # platform-foundation gitops/apps/grafana/base/sync: repeat_interval 4h, plus two group intervals.
 GRAFANA_REPEAT_S = 4 * 3600 + 2 * 300
 CLEARED = "No longer firing at its source: the tool missed the resolution and found it on catch-up."
-PARSERS = {"cloudwatch": from_cloudwatch, "azure-monitor": from_azure_monitor,
-           "cloud-monitoring": from_cloud_monitoring}
-SCOPE = {"cloudwatch": "account", "azure-monitor": "subscription", "cloud-monitoring": "project"}
-SOURCE = {"aws": "cloudwatch", "azure": "azure-monitor", "gcp": "cloud-monitoring"}
 
 
 def _ts(at: str) -> float:
@@ -55,24 +46,8 @@ def _iso(t: float) -> str:
     return datetime.fromtimestamp(t, UTC).isoformat()
 
 
-def key(sig: dict) -> tuple:
-    """One alarm, however it was reported: the webhook's fingerprint and a listing's can differ."""
-    labels = sig.get("labels") or {}
-    return (sig["source"], labels.get(SCOPE.get(sig["source"], ""), ""), labels.get("resource", ""),
-            labels.get("alarm") or sig.get("title", ""), sig.get("env", ""))
-
-
 def _caught(sig: dict, **extra) -> dict:
     return {**sig, **extra, "labels": {**(sig.get("labels") or {}), "caught_up": "true"}}
-
-
-def reconcile(believed: list[dict], current: list[dict], now: str) -> list[dict]:
-    """The changes that bring what the tool believes is firing in line with what the source says:
-    firing there and not here, then firing here and not there (resolved now)."""
-    have = {key(s): s for s in believed if s["status"] == "firing"}
-    seen = {key(s): s for s in current if s["status"] == "firing"}
-    return ([_caught(s) for k, s in seen.items() if k not in have]
-            + [_caught(s, status="resolved", at=now, detail=CLEARED) for k, s in have.items() if k not in seen])
 
 
 def _products(services) -> list[tuple[str, dict]]:
@@ -83,33 +58,6 @@ def _products(services) -> list[tuple[str, dict]]:
         except Exception:  # noqa: BLE001 - one product's config doesn't stop the others
             log.warning("catch-up: product %s unreadable", pid)
     return out
-
-
-def cloud_changes(services, now: str) -> list[dict]:
-    """Every product account's firing alarms against the board, per (product, account)."""
-    inv, board = getattr(services, "aws_tags", None), getattr(services, "alarms", None)
-    if inv is None or board is None or not hasattr(inv, "firing"):
-        return []
-    changes: list[dict] = []
-    listed: dict[tuple[str, str], list[dict]] = {}
-    for pid, rt in _products(services):
-        cloud = rt.get("cloud") or rt.get("aws") or {}
-        source = SOURCE.get(cloud.get("provider") or "aws", "")
-        region = cloud.get("region") or ""
-        for account in sorted(set((cloud.get("accounts") or {}).values())):
-            if (account, region) not in listed:
-                try:
-                    raw = inv.firing(account=account, region=region, **(
-                        {"product_id": pid} if source == "cloud-monitoring" else {}))
-                except Exception as exc:  # noqa: BLE001 - unreadable: skipped, never "nothing firing"
-                    log.warning("catch-up: %s %s unreadable: %s", source, account, type(exc).__name__)
-                    continue
-                listed[(account, region)] = [s for e in raw for s in PARSERS[source](e)]
-            current = [s for s in listed[(account, region)] if resolve_product(services, s)[0] == pid]
-            believed = [s for s in board.firing(pid) if s["source"] == source
-                        and (s.get("labels") or {}).get(SCOPE[source], "").lower() == str(account).lower()]
-            changes += reconcile(believed, current, now)
-    return changes
 
 
 def grafana_resolved(services, now: float) -> list[dict]:
@@ -173,10 +121,7 @@ def run(engine: Any, *, clock=None) -> dict:
     gap = bool(alive) and t - alive > GAP_S
     out: dict = {"gap_s": round(t - alive) if gap else 0}
     if gap or t - reconciled >= HOURLY_S:
-        now = _iso(t)
-        alarms = cloud_changes(engine.services, now)
-        if gap:
-            alarms += glitchtip_missed(engine.services, alive)
+        alarms = glitchtip_missed(engine.services, alive) if gap else []
         out["alarms"] = engine.alarm_changes(alarms, background=True) if alarms else {}
         grafana = grafana_resolved(engine.services, t)
         out["grafana"] = engine.ingest(grafana, background=True) if grafana else []

@@ -111,6 +111,8 @@ class InceptionIn(BaseModel):
         default_factory=list, max_length=20,
         description="Who approves the estate's programs and domain map (default: Architecture)",
     )
+    domain: str = Field("", max_length=63, pattern=r"^$|^[a-z0-9][a-z0-9-]*$",
+                        description="A recovered domain raised above L0 that this inception sets up as a product")
     research: str = Field("quick", pattern="^(quick|thorough|own)$",
                           description="quick or thorough web research, or 'own': your research is in the vision")
 

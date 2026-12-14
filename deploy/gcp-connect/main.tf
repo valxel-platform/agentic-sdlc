@@ -46,6 +46,8 @@ locals {
     "roles/container.admin", "roles/compute.networkAdmin", "roles/iam.serviceAccountUser",
     "roles/pubsub.admin", "roles/datastore.owner", "roles/storage.admin", "roles/managedkafka.admin",
     "roles/monitoring.alertPolicyEditor", "roles/iam.serviceAccountAdmin",
+    # The plane's Pub/Sub channel for its alerts (platform-foundation gcp-data-plane alarms.tf).
+    "roles/monitoring.notificationChannelEditor",
     # The data plane: its network, firewall, keys, DNS zone and private service access.
     "roles/compute.securityAdmin", "roles/cloudkms.admin", "roles/dns.admin",
     "roles/servicenetworking.networksAdmin", "roles/serviceusage.serviceUsageConsumer",
@@ -121,6 +123,19 @@ resource "google_project_iam_member" "agents" {
   project  = var.project
   role     = each.value
   member   = "serviceAccount:${google_service_account.valxel["agents"].email}"
+}
+
+# The data plane's alarms (platform-foundation gcp-data-plane alarms.tf): the agents account pulls and
+# acknowledges its subscription, and no other, in full mode.
+resource "google_project_iam_member" "agents_alarms" {
+  count   = var.mode == "lite" ? 0 : 1
+  project = var.project
+  role    = "roles/pubsub.subscriber"
+  member  = "serviceAccount:${google_service_account.valxel["agents"].email}"
+  condition {
+    title      = "valxel-sdlc-alarms"
+    expression = "resource.name == \"projects/${var.project}/subscriptions/valxel-sdlc-alarms\""
+  }
 }
 
 # Billing data (CostSource on GCP): the export's dataset, readable by the agents account and by

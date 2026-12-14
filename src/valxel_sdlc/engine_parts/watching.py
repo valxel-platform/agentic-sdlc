@@ -210,7 +210,7 @@ class WatchingMixin:
     def watcher_jobs(self) -> list:
         """The watcher's housekeeping, and how often each runs (watcher_jobs.py records how it goes)."""
         from .. import standards_upkeep
-        from ..ops import catch_up
+        from ..ops import alarm_queues, catch_up
         from ..watcher_jobs import DAILY, Job
 
         return [
@@ -220,6 +220,8 @@ class WatchingMixin:
             Job("check_tool_metrics", self._metrics_checker().run, 300, stale_hours=1),  # alerts (metrics.py)
             # Alerts sent while the tool couldn't receive them, and resolutions it missed (T-196).
             Job("catch_up_signals", lambda: catch_up.run(self), 300, stale_hours=2),
+            # Each data plane's cloud alarms, from the queue in its own account (T-199).
+            Job("read_alarm_queues", lambda: alarm_queues.run(self), 30, stale_hours=1),
             Job("anchor_audit_chains", self._audit_anchorer().run, 3600, stale_hours=3),  # (audit_anchors.py)
             Job("snapshot_inventories", self.snapshot_inventories, DAILY),  # one inventory snapshot a day
             Job("collect_outcomes", self.collect_outcomes, DAILY),  # readouts and goal trends move daily
@@ -244,6 +246,7 @@ class WatchingMixin:
             Job("remove_drafts", self.remove_drafts, DAILY),  # finished features' drafts (drafts.py)
             Job("warn_release_dates", self.warn_release_dates, DAILY),  # a week before a release's date
             Job("check_estates", self.check_estates, DAILY),  # domain maps against the registry (ADR 0016)
+            Job("refresh_recoveries", self.refresh_recoveries, DAILY),  # repos with new commits (ADR 0016)
             # VM tier: fails while the last backup is over 26 hours old, so it alerts within two (T-69).
             Job("check_backups", self.check_backups, 3600, stale_hours=2),
             Job("check_connections", self.check_connections, 3600),

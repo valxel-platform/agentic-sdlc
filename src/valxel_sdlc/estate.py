@@ -130,6 +130,41 @@ def read_estate(services, workspace: str) -> dict:
             "domains": sorted(domains, key=lambda d: d["id"])}
 
 
+def domain_entry(services, workspace: str, domain: str) -> dict:
+    """One entry of the workspace's domain map."""
+    for d in read_estate(services, workspace)["domains"]:
+        if d["id"] == domain:
+            return d
+    raise EstateError(f"{workspace}'s domain map has no domain {domain}")
+
+
+def to_set_up(services, workspace: str) -> list[dict]:
+    """The domains raised above L0 with no product yet: each needs an inception to set it up."""
+    if estate_of(services.settings, workspace) is None:
+        return []
+    return [d for d in read_estate(services, workspace)["domains"] if d["level"] != "L0" and not d.get("product")]
+
+
+def setup_context(services, workspace: str, domain: str) -> tuple[dict, str]:
+    """A raised domain to set up: its map entry, and what Recover found in its code (repos, catalog)
+    as text for the agents. That text came from the customer's code, so callers wrap it as untrusted."""
+    d = domain_entry(services, workspace, domain)
+    if d.get("product"):
+        raise EstateError(f"domain {domain} is already set up as {d['product']}")
+    if d["level"] == "L0":
+        raise EstateError(f"domain {domain} is at L0: its owners raise it before it's set up in the tool")
+    ptr = estate_of(services.settings, workspace)
+    src = services.governance.source
+    sha = src.resolve(ptr.org, ptr.repo, ptr.ref)
+    catalog = src.read(ptr.org, ptr.repo, f"{DOMAINS_DIR}/{domain}/catalog.yaml", sha, optional=True) or ""
+    repos = [str(r.get("repo") or "") if isinstance(r, dict) else str(r) for r in d.get("repos") or []]
+    deps = ", ".join(d.get("depends_on") or []) or "nothing"
+    text = (f"Existing code for domain {domain} (raised to {d['level']}), as Recover read it.\n"
+            f"Repos: {', '.join(repos) or 'none listed'}\nDepends on: {deps}\n"
+            f"Purpose: {d.get('purpose') or 'not recorded'}\n\nCatalog:\n{catalog[:20000] or 'none recorded'}")
+    return d, text
+
+
 def architects(services, workspace: str) -> list[str]:
     """Who approves the workspace's programs (G1-P) and its domain map."""
     return read_estate(services, workspace)["architects"]
