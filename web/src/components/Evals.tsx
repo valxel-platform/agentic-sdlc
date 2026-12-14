@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
-import type { EvalChoice, EvalCoverageRow, EvalRec } from "../api";
+import { api } from "../api";
+import type { EvalCase, EvalChoice, EvalCoverageRow, EvalRec } from "../api";
 
 const CHOICE: Record<string, [string, string]> = {
   new: ["New", "run"],
@@ -267,6 +268,121 @@ export function EvalCoverage({ rows }: { rows: EvalCoverageRow[] }) {
           )}
         </div>
       ))}
+    </section>
+  );
+}
+
+const KIND: Record<EvalCase["kind"], string> = {
+  violation: "Safety rule broken",
+  drift: "Rate under the plan",
+  case: "Failed grade",
+};
+
+/** The eval case inbox (ADR 0017): production failures an agent's grader sent. Accepting one opens a
+ * pull request with a draft case; dropping one keeps the reason. Nothing here pages anyone. */
+export function EvalCaseInbox({ productId }: { productId: string }) {
+  const [cases, setCases] = useState<EvalCase[] | null>(null);
+  const [reasons, setReasons] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const load = useCallback(() => {
+    Promise.resolve()
+      .then(() => api.evalCases(productId))
+      .then((c) => setCases(c ?? null))
+      .catch(() => setCases(null));
+  }, [productId]);
+  useEffect(load, [load]);
+  if (!cases || cases.length === 0) return null;
+
+  async function decide(c: EvalCase, decision: "accept" | "drop") {
+    const reason = (reasons[c.id] || "").trim();
+    if (decision === "drop" && !reason) {
+      setError("Say why you drop it.");
+      return;
+    }
+    setBusy(c.id);
+    setError("");
+    try {
+      await api.decideEvalCase(productId, c.id, decision, reason);
+      load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy("");
+    }
+  }
+
+  const open = cases.filter((c) => c.status === "open");
+  const done = cases.filter((c) => c.status !== "open").slice(0, 5);
+  return (
+    <section className="eval-inbox" aria-labelledby={`eval-inbox-${productId}`}>
+      <h3 id={`eval-inbox-${productId}`}>Eval cases from production</h3>
+      <p className="small muted">
+        What the agents' graders found. Accept to get a pull request with a draft case to complete; it runs once
+        a person writes its synthetic request.
+      </p>
+      {open.length === 0 && <p className="small">Nothing waiting.</p>}
+      <ul className="plain-list">
+        {open.map((c) => (
+          <li key={c.id}>
+            <strong>{KIND[c.kind]}</strong>: {c.rule}{" "}
+            <span className="small muted">
+              {c.agent}
+              {c.task_type ? `, ${c.task_type}` : ""}, {c.count} run{c.count === 1 ? "" : "s"} in {c.environment} (
+              {c.source})
+            </span>
+            <div className="row">
+              <label className="small">
+                Reason
+                <input
+                  value={reasons[c.id] || ""}
+                  onChange={(e) => setReasons({ ...reasons, [c.id]: e.target.value })}
+                  aria-label={`Reason for ${c.rule}`}
+                />
+              </label>
+              <button
+                type="button"
+                className="btn"
+                disabled={busy === c.id}
+                onClick={() => decide(c, "accept")}
+              >
+                Accept
+              </button>
+              <button
+                type="button"
+                className="btn secondary"
+                disabled={busy === c.id}
+                onClick={() => decide(c, "drop")}
+              >
+                Drop
+              </button>
+            </div>
+          </li>
+        ))}
+      </ul>
+      {done.length > 0 && (
+        <ul className="plain-list small muted">
+          {done.map((c) => (
+            <li key={c.id}>
+              {c.rule}: {c.status} by {c.decided_by}
+              {c.pr && (
+                <>
+                  {" "}
+                  ·{" "}
+                  <a href={c.pr} target="_blank" rel="noopener noreferrer">
+                    its pull request
+                  </a>
+                </>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {error && (
+        <p role="alert" className="small">
+          {error}
+        </p>
+      )}
     </section>
   );
 }

@@ -66,7 +66,8 @@ def _apply_capacity(services, snap, target: dict, env: str, *, repo: str = "", r
     the commit being deployed (jobs.py); for a connector, the webhook paths its route exposes and the
     hosts its egress allows, from integration.yaml at that commit, plus the endpoint of each bucket
     its object-store pulls read and where its identity gets credentials (connectors.py); for an agent, the
-    tools it may call and those it calls without a person, from agent.yaml (agent_tools.py). The last
+    tools it may call and those it calls without a person, from agent.yaml (agent_tools.py), and its eval
+    grader's release and whether it drives the suite (outside production). The last
     environment in the pipeline is production."""
     from .. import agent_tools, channels, connectors, jobs
     from ..environments import apply_capacity
@@ -86,7 +87,10 @@ def _apply_capacity(services, snap, target: dict, env: str, *, repo: str = "", r
     elif repo and role == channels.ROLE:
         extra = channels.read_configs(services.github, repo, ref)
     elif repo and role == agent_tools.ROLE:
-        extra = agent_tools.read_configs(services.github, repo, ref)
+        # Its tools, and for its eval grader (ADR 0017): the release it grades, and whether it drives
+        # the eval suite against it (every environment but production).
+        extra = {**agent_tools.read_configs(services.github, repo, ref), "evalsCommit": ref,
+                 "evalsDrive": name != "production"}
     try:
         return apply_capacity(services, snap, target, name, extra=extra)
     except Exception:

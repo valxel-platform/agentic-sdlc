@@ -451,9 +451,19 @@ within budget).
   must-pass case. G5 shows the cases by tier against the plan, and how much of
   `evals/labels.jsonl` people have labelled: the judge's score gates nothing until enough is
   labelled and it agrees with the labels.
-- **Checks.** Recorded evals on every PR (`evals`), live after the dev deploy (`integration`), and
-  on the release build in staging (`evals-staging`, expected only from agent repos). G6 shows each
-  agent's results beside the last release's.
+- **Checks.** Recorded evals on every PR (`evals`). In dev and staging the agent's eval grader,
+  which the platform's agent type runs beside it, drives the deployed agent through its API on a
+  test tenant and sends its verdict on the release; staging waits for it (`evals-staging`,
+  expected only from agent repos). G6 shows each agent's results beside the last release's.
+- **Production.** The same grader checks every real run against the must-pass rules and samples
+  the judge. A broken rule or fast drift is a signal for on-call; a failed grade lands in the
+  product's **eval case inbox** on the Support page, where the eval plan's approvers (security
+  approvers for a safety case) accept it, which opens a pull request with a draft case, or drop it.
+  Once a month the review raises thresholds production clearly beats.
+- **What the product provides.** A test tenant and its seeder in dev and staging, and IdP clients
+  for the driver (`agent:run agent:evals`), the test reviewer (`agent:review`) and the grader
+  (`agent:evals-read`), with the stage's gateway key for the judge and the product's signals token,
+  in one secret at `<project>/<agent>-evals` (template-agent README, "Evals").
 
 **Knowledge repos** (`src/valxel_sdlc/retrieval.py`) are built by Valxel during the product build:
 - **Architecture (G4).** When an HLD needs search over product text, the architecture agent lists

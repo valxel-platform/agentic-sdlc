@@ -387,7 +387,10 @@ def test_every_component_runs_as_its_own_service_account():
     for name, t in TYPES.items():
         assert _pod(t)["spec"]["serviceAccountName"] == "${metadata.componentName}", name
         sas = [r["template"] for r in t["spec"]["resources"] if r["template"]["kind"] == "ServiceAccount"]
-        assert [s["metadata"]["name"] for s in sas] == ["${metadata.componentName}"], name
+        # An agent's eval grader runs beside it as its own account, so the agent never holds the
+        # grader's read-any-run client (template-agent evals/grader.py).
+        own = ["${metadata.componentName}"] + (["${metadata.componentName}-evals"] if name == "agent" else [])
+        assert [s["metadata"]["name"] for s in sas] == own, name
 
 
 def test_each_component_allows_only_its_declared_callers():

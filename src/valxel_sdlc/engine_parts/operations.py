@@ -506,6 +506,12 @@ class OperationsMixin:
         return tuning_review.run(self.services, self.cluster, self.alert_verdicts, self.errors,  # type: ignore[attr-defined]
                                  product_id=product_id, at=at, force=force, by=by)
 
+    def review_agent_evals(self, at=None) -> list[dict]:
+        """The monthly eval review of each product's agents in production (ops/agent_evals.py, ADR 0017)."""
+        from ..ops import agent_evals
+
+        return agent_evals.monthly(self.services, self.cluster, self.errors, at=at)  # type: ignore[attr-defined]
+
     def observability_status(self, product_id: str) -> dict:
         """A product's observability plan in brief, and its last tuning review."""
         from ..ops import tuning_review

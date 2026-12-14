@@ -780,6 +780,19 @@ def build_incident_graph(services, checkpointer=None):
             pr = {"error": f"{type(exc).__name__}: {exc}"}
             events.append(event("close", "postmortem_pr_failed", pr["error"]))
         services.close_incident(state["incident_id"])
+        try:  # an incident an agent's eval grader raised proposes its rule as an eval case (ADR 0017)
+            from . import agent_evals
+            from .signals import resolve_product
+
+            cluster, pid = getattr(services, "cluster", None), state["product_id"]
+            proposed = agent_evals.propose_from_incident(
+                cluster, pid, state["incident_id"], services.incident_signals(state["incident_id"]),
+                lambda agent: resolve_product(services, {"product_id": pid, "component": agent})[1],
+            ) if cluster is not None else []
+            if proposed:
+                events.append(event("close", "eval_cases_proposed", ", ".join(c["id"] for c in proposed)))
+        except Exception:
+            log.warning("%s: no eval case proposed", state["incident_id"], exc_info=True)
         if getattr(services, "evals", None) is not None:  # the triage that led here: what fixed it
             try:
                 end = remediation.what_fixed_it(state)
