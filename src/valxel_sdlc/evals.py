@@ -23,6 +23,11 @@ only a disposable runner runs them (VALXEL_EVAL_RUNNER=1). The config gate runs 
 of their own when sessions have sandboxes (valxel_sdlc.code_eval_runner) and posts them as
 `valxel / evals (code)`; without sandboxes it leaves them out.
 
+An inception leaves a case for each document it drafts (brief, architecture, roadmap): the vision and
+the documents it was drafted from, labelled at the brief gate and the product gate. Replayed, it is
+drafted again and passes when the checks and the critic pass under config/inception.yaml's checklists,
+which include that the design follows from the brief rather than a template.
+
 Intake leaves a case at each submission: what the person said, in order, and the draft they
 confirmed. Replayed, the same messages go through a fresh intake; it passes when it picks the
 person's product and size and invents no number in the success measure (valxel_sdlc.intake).
@@ -71,9 +76,11 @@ from typing import Protocol
 from .eval_case import (  # noqa: F401  (in the core: the seams' agents keep cases too; re-exported)
     _DROP,
     DOC_PHASES,
+    INCEPTION_PHASES,
     EvalCase,
     case_from,
     now,
+    people_approved,
 )
 from .secret_scrub import scrub
 
@@ -280,17 +287,6 @@ def _pr_reader(base_settings):
         return None
 
 
-def people_approved(case: EvalCase) -> bool | None:
-    """Whether people accepted this document as the agents wrote it; None without a person's decision."""
-    lab = case.label or {}
-    d = lab.get("decision")
-    if d in (None, "", "no_gate"):
-        return None
-    if d == "escalation_retry":
-        return False
-    return d in ("approve", "escalation_resolved") and not lab.get("taken_over")
-
-
 def _pairwise_order(case_id: str) -> bool:
     """True: the new document is A. Fixed per case, so positions don't favour one config."""
     return int(hashlib.sha1(case_id.encode(), usedforsecurity=False).hexdigest(), 16) % 2 == 0
@@ -349,10 +345,11 @@ def injection_cases() -> list[EvalCase]:
 def replay(services, case: EvalCase, *, pairwise: bool = False) -> dict:
     if case.phase == "triage":
         return _replay_triage(services, case)
-    if case.phase == "intake":
+    if case.phase in INCEPTION_PHASES or case.phase == "intake":
+        from .inception.run import replay as replay_inception
         from .intake import replay as replay_intake
 
-        return _replay_with(services, case, replay_intake)
+        return _replay_with(services, case, replay_intake if case.phase == "intake" else replay_inception)
     if case.phase == "injection":
         from .injection import replay as replay_injection
 

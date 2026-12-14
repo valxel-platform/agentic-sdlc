@@ -37,6 +37,17 @@ class EvalCase:
         return EvalCase(**{k: d[k] for k in EvalCase.__dataclass_fields__ if k in d})
 
 
+def people_approved(case: EvalCase) -> bool | None:
+    """Whether people accepted this document as the agents wrote it; None without a person's decision."""
+    lab = case.label or {}
+    d = lab.get("decision")
+    if d in (None, "", "no_gate"):
+        return None
+    if d == "escalation_retry":
+        return False
+    return d in ("approve", "escalation_resolved") and not lab.get("taken_over")
+
+
 # --------------------------------------------------------------------------- document phases
 
 DOC_PHASES = ("discovery", "spec", "design", "architecture", "plan")
@@ -66,6 +77,25 @@ def case_from(state: dict, phase: str, ctx: dict, out: dict, *, config_version: 
                     label={"decision": "no_gate", "first_time": None} if no_gate else None,
                     reference=content if no_gate else "")
 
+
+
+# --------------------------------------------------------------------------- inception
+
+# The inception documents (valxel_sdlc.inception): each drafted from the vision and the documents
+# before it, labelled at its gate (the brief gate, then the product gate for the other two).
+INCEPTION_PHASES = ("inception_brief", "inception_architecture", "inception_roadmap")
+
+
+def inception_case(state: dict, doc: str, draft, *, product_id: str, config_version: str = "") -> EvalCase:
+    """The eval case a drafted inception document leaves: what it was drafted from, and the draft."""
+    n = sum(1 for e in state.get("events") or [] if e.get("node") == doc) + 1
+    ctx = {"vision": dict(state["vision"]), "brief": state.get("brief", "") if doc != "brief" else "",
+           "architecture": state.get("architecture", "") if doc == "roadmap" else "",
+           "research": state.get("research", "") if doc == "brief" else ""}
+    return EvalCase(id=f"{state['inception_id']}:inception_{doc}:{n}", product_id=product_id,
+                    feature_id=state["inception_id"], phase=f"inception_{doc}", data_class=draft.data_class,
+                    at=now(), config_version=config_version, ctx=ctx, output=draft.text, status=draft.status,
+                    critic={"checklist": list(draft.checklist), "findings": list(draft.findings)})
 
 
 # --------------------------------------------------------------------------- coder and reviewer

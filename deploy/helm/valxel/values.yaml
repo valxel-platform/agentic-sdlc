@@ -12,6 +12,14 @@ image:
   ref: ""             # or the whole reference, repo[:tag]@sha256:..., as a release file pins it (wins over the two above)
   pullPolicy: IfNotPresent
 imagePullSecrets: []
+# The deployment's config (its registry, models, rubrics: what config/ overrides) as its own image,
+# pinned by digest like the tool's (busybox with the files at /config). A config change is then a
+# release: proposed, rehearsed and evaluated before it runs (valxel_sdlc.release_evals). Unset: the
+# image's own config/, the example products.
+configImage:
+  repository: ""
+  digest: ""
+  ref: ""
 
 # --- Where people reach the tool.
 publicUrl: ""         # required: https://sdlc.example.com (TLS only)
@@ -219,6 +227,33 @@ gateway:
   budgetUsdPerDay: 500
   sessionMaxBudgetUsd: 25
   resources: {requests: {cpu: 250m, memory: 256Mi}, limits: {memory: 1Gi}}
+  # The eval gateway (templates/gateway-eval.yaml): the one the release rehearsal's evals call, inside
+  # production's boundary, never the serving gateway above. Its own provider account and cap.
+  eval:
+    enabled: false
+    existingSecret: valxel-llm-gateway-eval   # ANTHROPIC_API_KEY (an account for evals) and GATEWAY_DATABASE_URL
+    externalSecretKey: ""             # with externalSecrets on: the store's JSON secret that Secret is made from
+    keySha256: ""                     # required when enabled: the rehearsal's key, hashed
+    budgetUsdPerDay: 60
+    callerNamespace: valxel-rehearsal
+    callerApp: release-rehearsal
+
+# --- Recover (templates/recover.yaml): reads existing code for recoveries. Stateless, on Postgres;
+# the tool runs 0 pods until a recovery starts, up to maxPods while recoveries run.
+recover:
+  enabled: false
+  image: {repository: ghcr.io/valxel-adoption/recover, digest: "", ref: ""}   # ref: the recover_image pin
+  maxPods: 4
+  idleMinutes: 15                  # no recovery running for this long: back to 0 pods
+  workers: 2                       # recoveries one pod runs at once
+  existingSecret: valxel-recover   # VALXEL_RECOVER_API_KEY, VALXEL_RECOVER_DATABASE_URL, VALXEL_LLM_GATEWAY_API_KEY
+  # With externalSecrets on, that Secret made from the store, as an externalSecrets.items entry
+  # without `secret` (key: a JSON secret; data and template: single values and keys built from them).
+  externalSecret: {}
+  gatewayKeySha256: ""             # required when enabled: Recover's gateway key, hashed
+  budgetUsdPerDay: 100
+  scratchSize: 20Gi                # clones, per pod
+  resources: {requests: {cpu: 500m, memory: 1Gi}, limits: {memory: 4Gi}}
 
 # --- Kafka for audit records: the gateway and the tool publish, the sink reads.
 kafka:

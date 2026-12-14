@@ -149,13 +149,19 @@ on production and write and approve code.
   other phases and leaves these out. Each coder case is a full coding session: size `--limit` and
   `--budget` for it.
 
-- **Pull requests to the config repo** (`VALXEL_CONFIG_REPO`, e.g. `valxel-platform/sdlc-config`): the
-  GitHub App's `pull_request` webhook makes the tool replay the newest labelled cases (5 per phase,
-  `VALXEL_EVAL_CASES_PER_PHASE`; up to `VALXEL_EVAL_BUDGET_USD`, 20 by default, per config) under
-  the PR's config and its base, and post `valxel / evals` on the head commit. Make it a required
-  check. The run happens where the cases and the model keys are, never in the config repo's CI.
-  `GET /api/evals/runs/{id}` has the full comparison; `POST /api/evals/runs` starts one for the
-  teams in `VALXEL_EVAL_APPROVERS`.
+- **At release** (`release_evals.py`): a release that changes anything `config/evals.yaml` lists as a
+  trigger (models, rubrics, the plugin pin, skills, the agents' prompt code, the corpus) replays cases
+  before it merges, never in the serving tool. The committed corpus (`evals/cases`, sample products)
+  runs in the tools staging plane through staging's gateway; production's newest labelled cases run
+  in the release rehearsal's pod, from its copy of the database, through the eval gateway
+  (`gateway.eval` in the chart: its own provider account and cap). Both images replay the same
+  cases; the release PR shows the score against `bar` and against the running release, or "nothing
+  that steers the models changed". Below the bar, the check fails unless the person merging writes
+  `Eval waiver: <reason>` in the PR's description. The config repo (`VALXEL_CONFIG_REPO`, e.g.
+  `valxel-platform/sdlc-config`) publishes its config as a signed image, pinned like the tool's
+  (`configImage`), so its changes reach production only as a release. An owner can still start a
+  what-if run in the tool (`POST /api/evals/runs`, `VALXEL_EVAL_APPROVERS`); `GET
+  /api/evals/runs/{id}` has the comparison.
 - **From the command line:** `valxel eval export --product FARM --out cases.jsonl` and
   `valxel eval run --config path/to/candidate/config [--baseline-config ...] [--pairwise]` (cases
   from the database, `DATABASE_URL`, or `--cases FILE`; exits 1 on a regression).

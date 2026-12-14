@@ -13,10 +13,12 @@ requests merge.
 
 from __future__ import annotations
 
+import logging
 import operator
 import re
+from collections.abc import Mapping
 from datetime import datetime, timezone
-from typing import Annotated, TypedDict
+from typing import Annotated, Any, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
@@ -27,6 +29,7 @@ from . import setup as setup_mod
 from .run import draft
 from .run import research as research_note
 
+log = logging.getLogger(__name__)
 PRODUCT_ID = "INCEPTION"
 DECISIONS = ("approve", "revise", "abort")
 
@@ -105,6 +108,37 @@ def _decide(raw) -> dict:
     return normalize(raw, DECISIONS)
 
 
+def _keep(services, state: Mapping[str, Any], doc: str, d, **parents) -> None:
+    """The document's eval case (valxel_sdlc.evals): what a config change is replayed against. Best
+    effort: never stops the inception."""
+    from ..eval_case import inception_case
+
+    store = getattr(services, "evals", None)
+    if store is None:
+        return
+    try:
+        store.capture(inception_case({**state, **parents}, doc, d, product_id=PRODUCT_ID))
+    except Exception:
+        log.warning("inception %s: the %s's eval case wasn't kept", state.get("inception_id"), doc,
+                    exc_info=True)
+
+
+def _label(services, state: Mapping[str, Any], docs: tuple[str, ...], d: dict) -> None:
+    """What the gate decided about the documents it showed; an approval makes them the reference."""
+    store = getattr(services, "evals", None)
+    if store is None:
+        return
+    for doc in docs:
+        try:
+            store.label(state["inception_id"], f"inception_{doc}",
+                        {"decision": d.get("decision", ""), "reason": d.get("reason", ""),
+                         "feedback": str(d.get("feedback") or "")[:2000], "taken_over": False},
+                        reference=state.get(doc, "") if d.get("decision") == "approve" else "")
+        except Exception:
+            log.warning("inception %s: the %s's eval label wasn't kept", state.get("inception_id"), doc,
+                        exc_info=True)
+
+
 def build_inception_graph(services, checkpointer=None):
     def vision(state: dict) -> Vision:
         return Vision(**state["vision"])
@@ -121,9 +155,11 @@ def build_inception_graph(services, checkpointer=None):
         fb = (state.get("feedback") or {}).get("brief", "")
         d = draft(services, vision(state), "brief", feedback=fb, previous=state.get("brief", "") if fb else "",
                   research=state.get("research", ""))
+        _keep(services, state, "brief", d)
         return {"brief": d.text, "reports": {"brief": _report(d)}, "status": "brief_gate", "cost_usd": d.cost_usd,
                 "feedback": {"brief": ""},
-                "events": [event("brief", d.status, f"{d.attempts} attempt(s)", findings=d.findings)]}
+                "events": [event("brief", d.status, f"{d.attempts} attempt(s)", findings=d.findings,
+                                 attempts=d.attempts)]}
 
     def gate(state: InceptionState, name: str, preview: str, extra: dict) -> dict:
         report = (state.get("reports") or {})
@@ -142,6 +178,7 @@ def build_inception_graph(services, checkpointer=None):
         preview = state["brief"] + (f"\n\n# The research behind it\n\n_{summary(rep)}_\n\n"
                                     + state["research"].split("\n", 1)[-1] if state.get("research") else "")
         d = gate(state, "brief", preview, {"docs": ["brief"], "research": summary(rep)})
+        _label(services, state, ("brief",), d)
         rec = {"gate": "brief", "at": now(), **d}
         if d["decision"] == "revise":
             return Command(goto="brief", update={"gate_decisions": [rec], "feedback": {"brief": d.get("feedback", "")},
@@ -160,9 +197,11 @@ def build_inception_graph(services, checkpointer=None):
         fb = (state.get("feedback") or {}).get("plan", "")
         a = draft(services, v, "architecture", brief=state["brief"], feedback=fb,
                   previous=state.get("architecture", "") if fb else "")
+        _keep(services, state, "architecture", a)
         update = {"architecture": a.text, "reports": {"architecture": _report(a)}, "cost_usd": a.cost_usd,
                   "status": "product_gate", "feedback": {"plan": ""},
-                  "events": [event("architecture", a.status, f"{a.attempts} attempt(s)", findings=a.findings)]}
+                  "events": [event("architecture", a.status, f"{a.attempts} attempt(s)", findings=a.findings,
+                                   attempts=a.attempts)]}
         if a.status == "passed":
             from . import diagrams
 
@@ -173,9 +212,11 @@ def build_inception_graph(services, checkpointer=None):
             a.text = text
             r = draft(services, v, "roadmap", brief=state["brief"], architecture=a.text, feedback=fb,
                       previous=state.get("roadmap", "") if fb else "")
+            _keep(services, state, "roadmap", r, architecture=a.text)
             update |= {"roadmap": r.text, "reports": {"architecture": _report(a), "roadmap": _report(r)},
                        "cost_usd": a.cost_usd + r.cost_usd}
-            update["events"].append(event("roadmap", r.status, f"{r.attempts} attempt(s)", findings=r.findings))
+            update["events"].append(event("roadmap", r.status, f"{r.attempts} attempt(s)", findings=r.findings,
+                                          attempts=r.attempts))
         return update
 
     def product_gate(state: InceptionState) -> Command:
@@ -190,6 +231,7 @@ def build_inception_graph(services, checkpointer=None):
         d = gate(state, "product", preview, {"docs": ["architecture", "roadmap"],
                                              "monthly_usd": arch.get("monthly_usd") or {}, "capacity": summary,
                                              "launch": plan})
+        _label(services, state, ("architecture", "roadmap"), d)
         launch = launch_choice(plan, d) if d["decision"] == "approve" else {}
         rec = {"gate": "product", "at": now(), **d}
         if d["decision"] == "revise":

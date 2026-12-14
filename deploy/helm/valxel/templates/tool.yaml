@@ -29,6 +29,19 @@ spec:
         matchLabels:
           app.kubernetes.io/instance: {{ $root.Release.Name }}
           app: {{ .app }}
+  {{- $config := or $root.Values.configImage.ref $root.Values.configImage.digest }}
+  {{- if $config }}
+  initContainers:
+    # The pinned config image's files, for VALXEL_CONFIG_DIR.
+    - name: config
+      image: {{ include "valxel.digest" (dict "what" "configImage" "image" $root.Values.configImage) }}
+      command: ["cp", "-R", "/config/.", "/etc/valxel/config/"]
+      resources: {requests: {cpu: 10m, memory: 16Mi}, limits: {memory: 64Mi}}
+      securityContext: {{- include "valxel.containerSecurity" $root | nindent 8 }}
+      volumeMounts:
+        - name: deploy-config
+          mountPath: /etc/valxel/config
+  {{- end }}
   containers:
     - name: tool
       image: {{ include "valxel.image" $root }}
@@ -47,6 +60,10 @@ spec:
       env:
         - name: VALXEL_PROCESS
           value: {{ .process }}
+        {{- if $config }}
+        - name: VALXEL_CONFIG_DIR
+          value: /etc/valxel/config
+        {{- end }}
         {{- range $k, $v := .env }}
         - name: {{ $k }}
           value: {{ $v | quote }}
@@ -62,6 +79,11 @@ spec:
           mountPath: /app/.artifacts
         - name: tmp
           mountPath: /tmp
+        {{- if $config }}
+        - name: deploy-config
+          mountPath: /etc/valxel/config
+          readOnly: true
+        {{- end }}
       {{- if .health }}
       readinessProbe:
         httpGet: {path: {{ .health }}, port: http}
@@ -97,6 +119,10 @@ spec:
         claimName: {{ $root.Values.artifacts.existingClaim | default (printf "%s-artifacts" $name) }}
     - name: tmp
       emptyDir: {}
+    {{- if $config }}
+    - name: deploy-config
+      emptyDir: {}
+    {{- end }}
 {{- end -}}
 # The tool's identity: reads cost data, signs with the delivery App's KMS key, writes the archive
 # buckets (through the role in tool.serviceAccountAnnotations), and claims session sandboxes.

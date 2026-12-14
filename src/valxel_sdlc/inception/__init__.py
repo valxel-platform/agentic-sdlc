@@ -2,7 +2,7 @@
 
 A person describes a product (or names an existing one) and its goals. Agents write three
 documents in turn, each checked by machine (inception/checks.py) and by a critic against a
-checklist (inception/rubrics.py), and revised until both pass or the loops run out:
+checklist (config/inception.yaml), and revised until both pass or the loops run out:
 
     brief         the problem, users, goals with measures, non-goals, the data class, the product's
                   id, org and budget                                  -> the brief gate

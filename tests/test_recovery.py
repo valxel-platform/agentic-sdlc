@@ -182,21 +182,43 @@ def test_a_failed_job_can_be_retried_with_fresh_tokens_or_stopped(tmp_path, gov_
     def flaky(*a, **kw):
         job = real(*a, **kw)
         if fail.pop() if fail else False:
-            job.update(stage="failed", error="interrupted: Recover restarted mid-job")
+            job.update(stage="failed", error="MapError: the model refused the unit")
         return job
 
     svc.recover.start = flaky
     approve(eng, rid, "repos")
     v = eng.recovery_view(rid)
-    assert v["status"] == "failed" and "interrupted" in v["events"][-1]["detail"]
+    assert v["status"] == "failed" and "refused" in v["events"][-1]["detail"]
     g = gate(eng, rid, "retry")
-    assert g["allowed"] == ["retry", "abort"] and "interrupted" in g["label"]
+    assert g["allowed"] == ["retry", "abort"] and "refused" in g["label"]
     assert eng._estate_in_flight("wrkspc-new") == rid  # its retry gate is open: it may still create the estate
     eng.decide(rid, g["interrupt_id"], {"decision": "retry", "approver": "arch"})
     idle(eng)
     assert len(svc.github.tokens.asked) == 2  # fresh tokens for the retry
     approve(eng, rid, "domains")
     assert eng.recovery_view(rid)["status"] == "recorded"
+
+
+def test_a_job_whose_recover_pod_stopped_starts_again_once_by_itself(tmp_path, gov_root):
+    eng, svc = make(tmp_path, gov_root)
+    svc.github.tokens = Tokens()
+    rid = eng.create_recovery(workspace="wrkspc-new", repos=["acme-mono/monolith"], created_by="asha")
+    real = svc.recover.start
+    interrupted = [True, True]  # the first two jobs lose their pod
+
+    def flaky(*a, **kw):
+        job = real(*a, **kw)
+        if interrupted.pop() if interrupted else False:
+            job.update(stage="failed", error="interrupted: its Recover pod stopped mid-job; retry it")
+        return job
+
+    svc.recover.start = flaky
+    approve(eng, rid, "repos")
+    events = [e["kind"] for e in eng.recovery_view(rid)["events"]]
+    assert events.count("job_interrupted") == 1  # started again once, by itself
+    assert len(svc.github.tokens.asked) == 2  # with fresh tokens
+    g = gate(eng, rid, "retry")  # the second time a person decides
+    assert "interrupted" in g["label"]
 
 
 def test_a_job_that_stops_changing_counts_as_stalled():
@@ -234,6 +256,17 @@ def test_no_second_batch_while_an_earlier_one_may_still_create_the_estate(tmp_pa
     with pytest.raises(ValueError, match="two estates"):
         eng.create_recovery(workspace="wrkspc-new", repos=["acme-hr/people"], created_by="a")
     eng.create_recovery(workspace="wrkspc-shared", repos=["acme-hr/people"], created_by="a")  # has an estate: fine
+
+
+def test_a_repo_already_being_recovered_in_the_workspace_isnt_read_twice(tmp_path, gov_root):
+    eng, _ = make(tmp_path, gov_root)
+    first = eng.create_recovery(workspace="wrkspc-shared", repos=["acme-hr/people", "acme-hr/pay"], created_by="a")
+    with pytest.raises(ValueError, match=f"{first} is already recovering acme-hr/pay"):
+        eng.create_recovery(workspace="wrkspc-shared", repos=["acme-tools/barn", "ACME-HR/pay"], created_by="b")
+    eng.create_recovery(workspace="wrkspc-shared", repos=["acme-tools/barn"], created_by="b")  # distinct: side by side
+    eng.decide(first, gate(eng, first, "repos")["interrupt_id"], {"decision": "abort", "approver": "arch"})
+    idle(eng)  # dropped: its repos are free again
+    eng.create_recovery(workspace="wrkspc-shared", repos=["acme-hr/pay"], created_by="b")
 
 
 def test_a_recovery_names_repos_as_org_and_repo_and_needs_recover(tmp_path, gov_root):
@@ -481,6 +514,110 @@ def test_only_a_workspaces_admins_or_architects_start_a_recovery(client, engine)
     assert client.get("/api/recoveries/coverage", params={"workspace": "wrkspc-clinic"}).status_code == 404
 
 
+def test_a_recovery_from_repos_to_a_recorded_map_follows_its_design(tmp_path, gov_root):
+    from datetime import UTC, datetime
+
+    from valxel_sdlc import flows, health
+
+    eng, _ = make(tmp_path, gov_root)
+    rid = eng.create_recovery(workspace="wrkspc-new", repos=["acme-mono/monolith"], created_by="asha")
+    approve(eng, rid, "repos")
+    approve(eng, rid, "domains")
+    idle(eng)
+    assert eng.recovery_view(rid)["status"] == "recorded"
+    assert flows.check(eng, health.Rules.load(eng.services.settings.config_dir).flows, now=datetime.now(UTC)) == []
+
+
+# --------------------------------------------------------------------------- Recover's pods
+
+
+class Kube:
+    """The scale subresource of one Deployment, as the cluster's API answers it."""
+
+    def __init__(self, replicas=0):
+        self.replicas, self.calls = replicas, []
+
+    def _call(self, method, path, body=None, raw=False):
+        self.calls.append((method, path, body))
+        assert path == "/apis/apps/v1/namespaces/valxel/deployments/recover/scale"
+        if method == "PATCH":
+            self.replicas = body["spec"]["replicas"]
+        return {"spec": {"replicas": self.replicas}}
+
+
+def test_recover_starts_from_no_pods_when_the_tool_calls_it_and_adds_one_per_recovery():
+    import httpx
+
+    from valxel_sdlc.integrations.recover import RecoverScale
+
+    kube = Kube(0)
+    scale = RecoverScale("valxel/recover", max_pods=2, idle_s=900, kube=kube)
+
+    def handler(request):
+        if request.url.path == "/healthz":  # answers once a pod is up
+            return httpx.Response(200 if kube.replicas else 503, json={"status": "ok"})
+        return httpx.Response(202, json={"job_id": "j1", "stage": "queued"})
+
+    c = RecoverClient("http://recover:8080", "k" * 32, transport=httpx.MockTransport(handler), scale=scale)
+    c.start("wrkspc-a", ["acme/x"], {})
+    assert kube.replicas == 2  # one pod to answer, one more for the recovery it started
+    c._up_until = 0
+    c.start("wrkspc-b", ["acme/y"], {})
+    assert kube.replicas == 2  # never past the cap
+    assert all(m in ("GET", "PATCH") for m, _, _ in kube.calls)  # the scale subresource, nothing else
+
+
+def test_recover_goes_back_to_no_pods_only_once_nothing_has_run_for_its_idle_time():
+    from valxel_sdlc.integrations.recover import RecoverScale
+
+    kube = Kube(3)
+    scale = RecoverScale("valxel/recover", max_pods=4, idle_s=60, kube=kube)
+    assert scale.idle(running=2) == 3  # recoveries running: never fewer pods (one would be interrupted)
+    assert scale.idle(running=0) == 3  # idle, but not for long enough
+    scale.last_used -= 61
+    assert scale.idle(running=0) == 0
+    with pytest.raises(RecoverError, match="namespace"):
+        RecoverScale("recover", kube=kube)
+
+
+def test_the_watcher_scales_recover_down_when_no_recovery_reads_code(tmp_path, gov_root):
+    from valxel_sdlc.integrations.recover import RecoverScale
+
+    eng, svc = make(tmp_path, gov_root)
+    assert eng.scale_recover() is None  # no Recover to scale (the stub)
+    kube = Kube(2)
+    svc.recover.scale = RecoverScale("valxel/recover", idle_s=0, kube=kube)
+    assert eng.scale_recover() == 0 and "scale_recover" in [j.name for j in eng.watcher_jobs()]
+
+
+def test_recordings_of_one_workspaces_estate_take_turns(tmp_path, gov_root):
+    import threading
+
+    from valxel_sdlc.roadmap import recovery
+
+    _, svc = make(tmp_path, gov_root)
+    order, inside = [], threading.Event()
+    real = recovery._record
+
+    def slow(services, state):
+        order.append(("in", state["recovery_id"]))
+        inside.set()
+        time.sleep(0.3)
+        order.append(("out", state["recovery_id"]))
+        return {"status": "recorded"}
+
+    recovery._record = slow
+    try:
+        t = threading.Thread(target=recovery.record, args=(svc, {"workspace": "wrkspc-a", "recovery_id": "r1"}))
+        t.start()
+        inside.wait(2)
+        recovery.record(svc, {"workspace": "wrkspc-a", "recovery_id": "r2"})
+        t.join()
+    finally:
+        recovery._record = real
+    assert order == [("in", "r1"), ("out", "r1"), ("in", "r2"), ("out", "r2")]
+
+
 # --------------------------------------------------------------------------- setting up a raised domain
 
 
@@ -619,3 +756,12 @@ def test_two_starts_at_once_cant_both_pass_the_one_at_a_time_check(tmp_path, gov
     [t.start() for t in ts]
     [t.join() for t in ts]
     assert len([o for o in out if o]) == 1
+
+
+def test_a_just_created_recovery_is_listed_before_its_first_step_is_saved(tmp_path, gov_root):
+    from valxel_sdlc.roadmap.recovery import PRODUCT_ID
+
+    eng, _ = make(tmp_path, gov_root)
+    eng.index.add(f"{PRODUCT_ID}-RCV-9", PRODUCT_ID, "Read the clinic's systems", 9, "recovery", "wrkspc-clinic")
+    assert [r["id"] for r in eng.recovery_summaries(["wrkspc-clinic"])] == [f"{PRODUCT_ID}-RCV-9"]
+    assert eng.recovery_summaries(["wrkspc-farm"]) == []

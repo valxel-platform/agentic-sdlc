@@ -53,7 +53,7 @@ CONTRACTS = {
 ## Context
 <who and what the product talks to>
 ## Components
-- <component> (<role>): <its one responsibility> [repo: <org>/<repo prefix><name>]
+- <component> (<role>): <its one responsibility>, for <brief goal (G1) or user job> [repo: <org>/<repo prefix><name>]
         roles: provider, consumer, bff, mobile, event-worker, knowledge, agent, mcp-server, library
 ## Resources                  (managed services from the platform catalog; omit when the defaults do)
 - <name>: <catalog type>; <key>=<value>, ...[; size <env>=<size>]

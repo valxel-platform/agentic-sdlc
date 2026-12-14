@@ -287,9 +287,13 @@ products:
   approved, 20 per job, with read-only tokens the tool mints as each job starts, and the tool
   writes the domain map. Recover estates in batches: each later recovery adds repos, its domain map
   gate shows what changes against the estate's map, and the Recoveries page lists what's already
-  read. A job cut off by a Recover restart is marked failed when Recover starts again, and one that
-  stops making progress for 30 minutes counts as stalled; either way the recovery's `retry` gate
-  starts it again, and Recover's cache keeps what it had already mapped. Until a workspace's estate
+  read. In the tool's cluster Recover is the chart's `recover` section: stateless (its store is
+  Postgres, workspaces kept apart by row-level security), no pods until a recovery starts, one more
+  per recovery started up to `recover.maxPods`, and none again after `recover.idleMinutes` with
+  nothing reading code; the tool may change only its pod count. A job whose Recover pod stopped is
+  started again once by itself; a job that fails otherwise, or stops making progress for 30 minutes,
+  waits at the recovery's `retry` gate. Either way Recover's cache keeps what it had already mapped,
+  and recordings of one workspace's estate take turns. Until a workspace's estate
   is registered, it takes one recovery at a time. Once a day the tool re-reads the repos recoveries
   recorded that have new commits; it asks the Architecture group only if the domain map changes.
 - **Setting up a raised domain.** A domain its owners raise above L0 shows under "Domains to set up" on
@@ -888,7 +892,7 @@ layers, its JSON reply, its caps) is the same whichever vendor runs it.
 
   **The plugin pin is config.** Moving `knowledge_work_plugins.ref` in `config/plugins.yaml`
   changes every agent's instructions, so it goes the way a model or prompt change does: a pull
-  request to the config repo, replayed against past documents (`valxel / evals`), and if wanted
+  request to the config repo, evaluated when its release is proposed (`release_evals.py`), and if wanted
   the canary. A config that pins a commit other than the image's (an eval run's candidate, the
   canary) gets its own copy at that commit, fetched once from GitHub and laid out by
   `plugins/prepare.sh` like the image's. The Dockerfile's `KNOWLEDGE_WORK_PLUGINS_REF` names the

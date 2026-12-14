@@ -12,7 +12,15 @@ One pod, its steps in order (platform-foundation gitops/apps/release-rehearsal r
                   every product and feature, then the worker runs the copy's queue
   smoke candidate the new release: its schema changes run here, on real data; its worker writes
   smoke current-again  the running release again, against what the new one left: the rollback
-  done            exits 0 if every step passed
+  fingerprint     (each image) the files that steer the models (config/evals.yaml's triggers)
+  evals candidate|current  when the fingerprints differ: the newest labelled cases from the copy,
+                  replayed by each image through the eval gateway (valxel_sdlc.release_evals)
+  done            exits 0 if every step passed; the report carries the evals' verdict apart
+
+The eval steps are the only ones that call a model, and only with REHEARSAL_EVAL_GATEWAY_URL and _KEY: the
+eval gateway, a gateway of its own with its own provider account and cap, never the serving one. The
+same steps run in the tools staging plane on the committed corpus (`evals candidate corpus`, then
+`publish-evals`), with no copy and through staging's own gateway.
 
 The old image predates whatever this file adds, so the steps it runs (sql, smoke) use only the
 standard library and the tool's own API, imported when they run. Only `serve` reaches a cloud, in
@@ -122,9 +130,144 @@ def sql(label: str) -> int:
 
 
 def install() -> int:
-    """This file into the work directory, where the old image runs it."""
+    """This file into the work directory, where the old image runs it, with the candidate's eval
+    settings (config/evals.yaml) as JSON, for both images' fingerprints."""
     WORK.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(__file__, WORK / "rehearsal.py")
+    from valxel_sdlc import release_evals
+
+    (WORK / "evals.json").write_text(json.dumps(release_evals.load(_roots()["config"][0])))
+    return 0
+
+
+# ---------------------------------------------------------------- evals (valxel_sdlc.release_evals)
+
+
+def _roots() -> dict[str, list[Path]]:
+    """Where an image's trigger files are; for config, the deployment's before the tool's own."""
+    import valxel_sdlc
+
+    pkg = Path(valxel_sdlc.__file__).resolve().parent
+    root = Path(os.environ.get("VALXEL_ROOT") or pkg.parents[1])
+    over = [Path(os.environ["VALXEL_CONFIG_DIR"])] if os.environ.get("VALXEL_CONFIG_DIR") else []
+    return {"config": [*over, root / "config"], "package": [pkg], "root": [root],
+            "plugins": [Path(os.environ.get("VALXEL_SKILLS_DIR") or root / "plugins"), root / "plugins"]}
+
+
+def fingerprint(triggers: list[str], roots: dict[str, list[Path]] | None = None) -> dict[str, str]:
+    """Each trigger file's sha256, by <root>:<path>; the first root that has a path wins (an overlay)."""
+    roots = roots or _roots()
+    out: dict[str, str] = {}
+    for t in triggers:
+        kind, _, pattern = t.partition(":")
+        for base in roots.get(kind, []):
+            if not base.is_dir():
+                continue
+            for p in sorted(base.glob(pattern)):
+                name = f"{kind}:{p.relative_to(base)}"
+                if p.is_file() and "__pycache__" not in p.parts and name not in out:
+                    out[name] = hashlib.sha256(p.read_bytes()).hexdigest()
+    return out
+
+
+def fingerprint_step(label: str) -> int:
+    started = time.time()
+    triggers = json.loads((WORK / "evals.json").read_text()).get("triggers") or []
+    found = fingerprint(triggers)
+    (WORK / f"fingerprint-{label}.json").write_text(json.dumps(found, sort_keys=True))
+    record(f"fingerprint-{label}", True, started, files=len(found))
+    return 0
+
+
+def changed() -> list[str]:
+    """The trigger files that differ between the two images."""
+    a, b = (json.loads((WORK / f"fingerprint-{x}.json").read_text()) for x in ("current", "candidate"))
+    return sorted(k for k in set(a) | set(b) if a.get(k) != b.get(k))
+
+
+KEEP = ("VALXEL_ROOT", "VALXEL_SKILLS_DIR", "VALXEL_PLUGIN_SRC", "VALXEL_CODEX_HOME", "VALXEL_CONFIG_DIR")
+
+
+def _eval_env() -> dict[str, str]:
+    """Live, but only through the eval gateway; stand-ins for every integration with side effects."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("VALXEL_", "REHEARSAL_EVAL_GATEWAY_KEY"))
+           or k in KEEP}
+    env.update({
+        "VALXEL_MODE": "live", "VALXEL_DELIVERY": "stub", "VALXEL_STRICT": "0", "VALXEL_AUTH": "dev",
+        "VALXEL_GOVERNANCE_SOURCE": "local", "VALXEL_TRACE_ENVIRONMENT": "test",
+        "VALXEL_ARTIFACT_DIR": str(WORK / "artifacts"),
+        "VALXEL_LLM_GATEWAY_URL": os.environ["REHEARSAL_EVAL_GATEWAY_URL"],
+        "VALXEL_LLM_GATEWAY_API_KEY": os.environ["REHEARSAL_EVAL_GATEWAY_KEY"],
+    })
+    env.pop("DATABASE_URL", None)
+    return env
+
+
+def _sub(args: list[str], env: dict[str, str], timeout: int) -> None:
+    out = subprocess.run([sys.executable, __file__, *args], env=env, capture_output=True, text=True,  # noqa: S603
+                         timeout=timeout, check=False)
+    if out.returncode != 0:
+        raise AssertionError((out.stderr.strip().splitlines() or ["no output"])[-1][:400])
+
+
+def evals_step(label: str, source: str = "production") -> int:
+    """One image's run. The candidate picks the cases (production: the copy's newest labelled ones;
+    corpus: the committed ones in its own evals/cases) and runs first; the running image replays the
+    same file."""
+    started, step = time.time(), f"evals-{label}"
+    try:
+        if not (os.environ.get("REHEARSAL_EVAL_GATEWAY_URL") and os.environ.get("REHEARSAL_EVAL_GATEWAY_KEY")):
+            record(step, True, started, skipped="no eval gateway (REHEARSAL_EVAL_GATEWAY_URL and _KEY)")
+            return 0
+        diff = changed()
+        if not diff:
+            record(step, True, started, skipped="nothing that steers the models changed")
+            return 0
+        env = _eval_env()
+        if label == "candidate":
+            pick = dict(env)
+            if source == "production":
+                pick["DATABASE_URL"] = _env()["DATABASE_URL"]
+            _sub(["eval-cases", source], pick, 900)
+        _sub(["eval-run", label], env, int(os.environ.get("REHEARSAL_EVAL_TIMEOUT_S", "3600")))
+        record(step, True, started, source=source, changed=diff[:30])
+        return 0
+    except Exception as e:  # noqa: BLE001 - a failed eval run is the evals' verdict, not the rehearsal's
+        record(step, True, started, error=f"{type(e).__name__}: {e}"[:500])
+        return 0
+
+
+def eval_cases(source: str) -> int:
+    """The cases both images replay, written to the work directory (the candidate's code)."""
+    from valxel_sdlc import evals, release_evals
+
+    s = json.loads((WORK / "evals.json").read_text())
+    if source == "corpus":
+        cases = release_evals.corpus(_roots()["root"][0])
+    else:
+        from psycopg.rows import dict_row
+
+        from valxel_sdlc.secret_ring import get
+        from valxel_sdlc.tenancy import PLATFORM, bound, make_pool
+
+        pool = make_pool(get("DATABASE_URL"), max_size=2, kwargs={"autocommit": True, "row_factory": dict_row})
+        with bound(PLATFORM):  # cases from every product
+            cases = evals.PostgresEvalStore(pool).cases(data_classes=tuple(s.get("data_classes") or ("general",)),
+                                                        limit_per_phase=int(s.get("cases_per_phase") or 5))
+    evals.dump_jsonl(cases + evals.injection_cases(), WORK / "eval-cases.jsonl")
+    return 0
+
+
+def eval_run(label: str) -> int:
+    """This image's replay of the cases, under its own config (only its long-standing evals API)."""
+    from valxel_sdlc import evals
+    from valxel_sdlc.config import load_settings
+
+    s = json.loads((WORK / "evals.json").read_text())
+    cases = evals.load_jsonl(WORK / "eval-cases.jsonl")
+    out = evals.run(evals.services_for(load_settings(database_url="")), cases,
+                    budget_usd=float(s.get("budget_usd") or 20))
+    (WORK / f"eval-{label}.json").write_text(json.dumps(out, default=str))
     return 0
 
 
@@ -302,8 +445,45 @@ def report() -> dict:
         "sql_removed": sorted(before - after)[:50],
         "steps": steps,
         "missing": [s for s in STEPS if s not in done_],
+        "evals": evals_report(steps),
         "finished_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
     }
+
+
+def evals_report(steps: list[dict]) -> dict:
+    """The evals' verdict (valxel_sdlc.release_evals), apart from whether the release works."""
+    ran = {s["step"]: s for s in steps if s["step"].startswith("evals-")}
+    cand = ran.get("evals-candidate")
+    if cand is None:
+        return {"state": "not_run"}
+    if cand.get("skipped") or cand.get("error"):
+        return {"state": "skipped" if cand.get("skipped") else "error",
+                "reason": cand.get("skipped") or cand.get("error")}
+    from valxel_sdlc import release_evals
+
+    def read(label: str) -> dict | None:
+        path = WORK / f"eval-{label}.json"
+        return json.loads(path.read_text()) if path.exists() else None
+
+    s = json.loads((WORK / "evals.json").read_text())
+    verdict = release_evals.judge(read("current"), read("candidate") or {"results": []}, s.get("bar") or {})
+    return {"source": cand.get("source"), "changed": cand.get("changed", []), **verdict}
+
+
+def publish_evals() -> int:
+    """The staging corpus run's verdict, as its own report: evals/<key>-corpus.json."""
+    result = report()
+    body = json.dumps({k: result[k] for k in ("key", "current", "candidate", "evals", "finished_at")},
+                      indent=2).encode()
+    bucket = os.environ.get("REHEARSAL_BUCKET", "")
+    if bucket:
+        from valxel_sdlc.cloud import report_store
+
+        report_store(bucket).put(f"evals/{result['key']}-corpus.json", body)
+    else:
+        (WORK / "evals-report.json").write_bytes(body)
+    print(body.decode(), flush=True)
+    return 0
 
 
 def done() -> int:
@@ -410,17 +590,20 @@ def serve(stop: threading.Event | None = None) -> int:
 
 def main(argv: list[str]) -> int:
     cmd, *rest = argv or ["done"]
-    steps = {"serve": serve, "install": install, "copy": copy, "done": done}
+    steps = {"serve": serve, "install": install, "copy": copy, "done": done, "publish-evals": publish_evals}
     if cmd in steps:
         return steps[cmd]()
     if cmd == "api-checks":  # smoke's API checks, in a process of their own
         print(json.dumps(api_checks()), flush=True)
         return 0
-    if cmd == "sql" and rest:
-        return sql(rest[0])
-    if cmd == "smoke" and rest:
-        return smoke(rest[0])
-    print("valxel rehearse serve | install | sql LABEL | copy | smoke LABEL | done", file=sys.stderr)
+    # Steps with an argument; eval-cases and eval-run are the eval steps' own processes.
+    with_arg = {"sql": sql, "smoke": smoke, "fingerprint": fingerprint_step,
+                "evals": lambda label: evals_step(label, *rest[1:2]),
+                "eval-cases": eval_cases, "eval-run": eval_run}
+    if cmd in with_arg and rest:
+        return with_arg[cmd](rest[0])
+    print("valxel rehearse serve | install | sql LABEL | copy | smoke LABEL | fingerprint LABEL | "
+          "evals LABEL [production|corpus] | done | publish-evals", file=sys.stderr)
     return 2
 
 

@@ -58,6 +58,8 @@ RUN pip install --no-cache-dir --no-deps .
 COPY config ./config
 # Sample governance repos, used only when VALXEL_GOVERNANCE_SOURCE=local.
 COPY examples ./examples
+# The committed eval corpus (valxel_sdlc.release_evals), replayed in the tools staging plane.
+COPY evals ./evals
 # The AWS connect stack: `valxel dev aws connect` deploys it into moto on the laptop tier.
 COPY deploy/customer-stack.yaml ./deploy/customer-stack.yaml
 COPY --from=web /web/dist ./web/dist
