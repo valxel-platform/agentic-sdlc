@@ -54,7 +54,7 @@ rules:
   dead_letters: 1
   external_wait_hours: 24
 
-# Flows as designed (valxel_sdlc.flows): every inception, recovery and program thread is checked
+# Flows as designed (valxel_sdlc.flows): every inception, mapping and program thread is checked
 # against the order its design allows, how often a step may repeat, and how long it may wait for a
 # person. One alert lists the threads that don't match.
 #   after:   "<node>:<kind>" (or "<node>:*") may only happen once one of the listed events has
@@ -70,7 +70,7 @@ flows:
       "brief_gate:revise": 3
       "product_gate:revise": 3
     wait_days: 14
-  recovery:
+  mapping:
     after:
       "start:*": ["repos:approved", "repos:already_approved"]
       "record:*": ["domains:approved"]

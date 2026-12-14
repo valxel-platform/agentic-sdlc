@@ -95,7 +95,7 @@ def measure(states: list[dict], records: list, *, since: str, until: str) -> dic
     features = set()
     for s in states:
         fid = s.get("feature_id", "")
-        # An inception's, recovery's or program's steps and gates count apart from features' (they
+        # An inception's, mapping's or program's steps and gates count apart from features' (they
         # share names: an inception's architecture is not a feature's).
         pre = f"{s['_kind']}:" if s.get("_kind") else ""
         events = s.get("events") or []
@@ -298,9 +298,9 @@ def run(engine, *, now: datetime | None = None, alert=None, clock=None) -> dict:
             if any((e.get("at") or "") >= _iso(b_since) for e in s.get("events") or []):
                 states.append(s)
     from .inception.graph import PRODUCT_ID as INCEPTION
-    from .roadmap.recovery import PRODUCT_ID as ESTATE
+    from .roadmap.estate_mapping import PRODUCT_ID as ESTATE
 
-    for product, kind in ((INCEPTION, "inception"), (ESTATE, "recovery"), (ESTATE, "program")):
+    for product, kind in ((INCEPTION, "inception"), (ESTATE, "mapping"), (ESTATE, "program")):
         for row in engine._rows(product, kind):
             s = engine._state(row["feature_id"])
             if any((e.get("at") or "") >= _iso(b_since) for e in s.get("events") or []):

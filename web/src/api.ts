@@ -1371,7 +1371,7 @@ export interface InceptionIn {
   product_id: string;
   research?: string;
   workspace?: string;
-  /** A recovered domain raised above L0: the inception sets it up as a product. */
+  /** A mapped domain raised above L0: the inception sets it up as a product. */
   domain?: string;
 }
 
@@ -1904,8 +1904,8 @@ export interface Program {
   }[];
 }
 
-/** A recovery: Recover reading a workspace's existing systems (ADR 0016). */
-export interface RecoverySummary {
+/** A mapping: Estate Mapper reading a workspace's existing systems (ADR 0016). */
+export interface MappingSummary {
   id: string;
   title: string;
   workspace: string;
@@ -1915,7 +1915,7 @@ export interface RecoverySummary {
   created_by: string;
   running: boolean;
 }
-export interface Recovery {
+export interface Mapping {
   id: string;
   title: string;
   workspace: string;
@@ -1949,17 +1949,17 @@ export interface Recovery {
 }
 
 export const api = {
-  recoveries: () => request<RecoverySummary[]>("GET", "/recoveries"),
-  recovery: (id: string) => request<Recovery>("GET", `/recoveries/${encodeURIComponent(id)}`),
+  mappings: () => request<MappingSummary[]>("GET", "/mappings"),
+  mapping: (id: string) => request<Mapping>("GET", `/mappings/${encodeURIComponent(id)}`),
   domainsToSetUp: (workspace: string) =>
-    request<DomainToSetUp[]>("GET", `/recoveries/to-set-up?workspace=${encodeURIComponent(workspace)}`),
-  recoveryCoverage: (workspace: string) =>
-    request<{ repo: string; recovery: string }[]>(
+    request<DomainToSetUp[]>("GET", `/mappings/to-set-up?workspace=${encodeURIComponent(workspace)}`),
+  mappingCoverage: (workspace: string) =>
+    request<{ repo: string; mapping: string }[]>(
       "GET",
-      `/recoveries/coverage?workspace=${encodeURIComponent(workspace)}`,
+      `/mappings/coverage?workspace=${encodeURIComponent(workspace)}`,
     ),
-  startRecovery: (body: { workspace: string; repos: string[]; prefix: string; estate_org: string }) =>
-    request<{ recovery_id: string }>("POST", "/recoveries", body),
+  startMapping: (body: { workspace: string; repos: string[]; prefix: string; estate_org: string }) =>
+    request<{ mapping_id: string }>("POST", "/mappings", body),
   programs: () => request<ProgramSummary[]>("GET", "/programs"),
   program: (id: string) => request<Program>("GET", `/programs/${encodeURIComponent(id)}`),
   support: () => request<{ products: SupportProduct[]; configured: boolean }>("GET", "/support"),

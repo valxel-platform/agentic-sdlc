@@ -344,7 +344,7 @@ def run(services, vision: Vision, *, brief: str, architecture: str, roadmap: str
                 path = f"{estate.DOMAINS_DIR}/{domain}.yaml"
                 entry = {"id": domain, "name": vision.name, "org": i["org"], "product": i["product_id"],
                          "owners": [f"{i['org']}/product-owners"]}
-                if vision.domain:  # a recovered domain: its repos, dependencies and level stay as recorded
+                if vision.domain:  # a mapped domain: its repos, dependencies and level stay as recorded
                     old = estate.domain_entry(services, vision.workspace, domain)
                     entry = {**old, "product": i["product_id"], "name": old.get("name") or vision.name,
                              "owners": old.get("owners") or entry["owners"]}

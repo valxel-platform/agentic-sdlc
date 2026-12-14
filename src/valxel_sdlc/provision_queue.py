@@ -203,7 +203,7 @@ class QueuedProvisioner:
 
     def create_estate_repo(self, *, workspace: str, repo: str, description: str, backed_by: str) -> str:
         """A workspace's estate repo (valxel_sdlc.estate), against the approval of `backed_by`: a
-        recovery's domain map gate or an inception's product gate."""
+        mapping's domain map gate or an inception's product gate."""
         req = self._await(
             self.queue.submit(
                 kind="estate_repo",
@@ -354,7 +354,7 @@ def run_one(engine, queue: ProvisionQueue, provisioner, github) -> dict | None:
 
 def _estate_repo_why(engine, services, p: dict) -> str:
     """Why a workspace's estate repo may not be created: "" when a person's approval stands behind
-    it. A recovery's domain map gate approved this repo for this workspace, or an inception's
+    it. A mapping's domain map gate approved this repo for this workspace, or an inception's
     product gate approved a second domain whose estate this is (valxel_sdlc.estate)."""
     from .estate import estate_of
     from .thread_kinds import kind_of
@@ -366,15 +366,15 @@ def _estate_repo_why(engine, services, p: dict) -> str:
     if not state:
         return f"no thread {tid!r} stands behind {repo}"
     kind = kind_of(tid)
-    gate = {"recovery": "domains", "inception": "product"}.get(kind)
+    gate = {"mapping": "domains", "inception": "product"}.get(kind)
     if gate is None:
-        return f"{tid} is a {kind}: only a recovery or an inception creates an estate"
+        return f"{tid} is a {kind}: only a mapping or an inception creates an estate"
     if not any(d.get("gate") == gate and d.get("decision") == "approve" for d in state.get("gate_decisions") or []):
         return f"{tid} has no approved {gate} gate"
     vision = state.get("vision") or {}
     named = (
         (state.get("workspace"), state.get("estate_repo"))
-        if kind == "recovery"
+        if kind == "mapping"
         else (
             vision.get("workspace"),
             f"{vision.get('estate_org')}/estate-governance" if vision.get("estate_org") else "",

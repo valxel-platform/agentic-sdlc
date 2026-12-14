@@ -152,11 +152,11 @@ CAPS = [
     (
         "roadmap",
         "initiatives",
-        "Initiatives, releases, programs and recoveries",
+        "Initiatives, releases, programs and mappings",
         "Goals, initiatives and releases above features; programs across a workspace's domains; reading "
-        "existing systems with Recover: their drafts, workflows, ordering and views.",
+        "existing systems with Estate Mapper: their drafts, workflows, ordering and views.",
         ["roadmap", "roadmap.graphs", "roadmap.initiative", "roadmap.views", "roadmap.programs", "roadmap.sequence",
-         "roadmap.recovery"],
+         "roadmap.estate_mapping"],
     ),
     (
         "roadmap",

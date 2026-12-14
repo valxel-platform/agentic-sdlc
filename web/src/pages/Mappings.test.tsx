@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
-import { api, type Me, type Recovery } from "../api";
-import { RecoveriesPage } from "./Recoveries";
+import { api, type Me, type Mapping } from "../api";
+import { MappingsPage } from "./Mappings";
 
 vi.mock("../api", async () => {
   const actual = await vi.importActual<typeof import("../api")>("../api");
@@ -23,9 +23,9 @@ const admin = {
 } as Me;
 const member = { ...admin, roles: { "wrkspc-a": "member" } } as Me;
 
-const recovery: Recovery = {
-  id: "ESTATE-RCV-1",
-  title: "Recover 3 repos in acme-orders, acme-pay",
+const mapping: Mapping = {
+  id: "ESTATE-MAP-1",
+  title: "Estate Mapper 3 repos in acme-orders, acme-pay",
   workspace: "wrkspc-a",
   status: "awaiting_approval",
   repos: ["acme-orders/orders", "acme-orders/web", "acme-pay/ledger"],
@@ -70,32 +70,32 @@ function at(path: string, me: Me) {
   return render(
     <MemoryRouter initialEntries={[path]}>
       <Routes>
-        <Route path="/recoveries" element={<RecoveriesPage me={me} />} />
-        <Route path="/recoveries/:id" element={<RecoveriesPage me={me} />} />
+        <Route path="/mappings" element={<MappingsPage me={me} />} />
+        <Route path="/mappings/:id" element={<MappingsPage me={me} />} />
       </Routes>
     </MemoryRouter>,
   );
 }
 
-describe("RecoveriesPage", () => {
+describe("MappingsPage", () => {
   beforeEach(() => {
     for (const fn of Object.values(api)) (fn as unknown as MockFn).mockRejectedValue(new Error("not mocked"));
   });
   afterEach(cleanup);
 
-  it("lets a workspace admin ask to recover repos", async () => {
-    (api.recoveries as unknown as MockFn).mockResolvedValue([]);
-    (api.recoveryCoverage as unknown as MockFn).mockResolvedValue([]);
-    (api.startRecovery as unknown as MockFn).mockResolvedValue({ recovery_id: "ESTATE-RCV-2" });
-    at("/recoveries", admin);
-    expect(await screen.findByText("No recoveries yet.")).toBeInTheDocument();
+  it("lets a workspace admin ask to map repos", async () => {
+    (api.mappings as unknown as MockFn).mockResolvedValue([]);
+    (api.mappingCoverage as unknown as MockFn).mockResolvedValue([]);
+    (api.startMapping as unknown as MockFn).mockResolvedValue({ mapping_id: "ESTATE-MAP-2" });
+    at("/mappings", admin);
+    expect(await screen.findByText("No estate mappings yet.")).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText(/Repos/), {
       target: { value: "acme-orders/orders\nacme-pay/ledger" },
     });
     fireEvent.change(screen.getByLabelText(/Prefix/), { target: { value: "acme-" } });
-    fireEvent.click(screen.getByRole("button", { name: "Ask to recover them" }));
+    fireEvent.click(screen.getByRole("button", { name: "Ask to map them" }));
     await waitFor(() =>
-      expect(api.startRecovery).toHaveBeenCalledWith({
+      expect(api.startMapping).toHaveBeenCalledWith({
         workspace: "wrkspc-a",
         repos: ["acme-orders/orders", "acme-pay/ledger"],
         prefix: "acme-",
@@ -104,20 +104,20 @@ describe("RecoveriesPage", () => {
     );
   });
 
-  it("lets an architect start the next batch, listing what's already recovered", async () => {
-    (api.recoveries as unknown as MockFn).mockResolvedValue([]);
-    (api.recoveryCoverage as unknown as MockFn).mockResolvedValue([
-      { repo: "acme-pay/ledger", recovery: "ESTATE-RCV-1" },
+  it("lets an architect start the next batch, listing what's already mapped", async () => {
+    (api.mappings as unknown as MockFn).mockResolvedValue([]);
+    (api.mappingCoverage as unknown as MockFn).mockResolvedValue([
+      { repo: "acme-pay/ledger", mapping: "ESTATE-MAP-1" },
     ]);
-    at("/recoveries", { ...member, groups: ["wrkspc-a/architecture"] } as Me);
-    expect(await screen.findByText(/1 repos already recovered in wrkspc-a/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Ask to recover this batch" })).toBeInTheDocument();
-    expect(api.recoveryCoverage).toHaveBeenCalledWith("wrkspc-a");
+    at("/mappings", { ...member, groups: ["wrkspc-a/architecture"] } as Me);
+    expect(await screen.findByText(/1 repos already mapped in wrkspc-a/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Ask to map this batch" })).toBeInTheDocument();
+    expect(api.mappingCoverage).toHaveBeenCalledWith("wrkspc-a");
   });
 
   it("lets an admin set up a raised domain by starting its inception", async () => {
-    (api.recoveries as unknown as MockFn).mockResolvedValue([]);
-    (api.recoveryCoverage as unknown as MockFn).mockResolvedValue([]);
+    (api.mappings as unknown as MockFn).mockResolvedValue([]);
+    (api.mappingCoverage as unknown as MockFn).mockResolvedValue([]);
     (api.domainsToSetUp as unknown as MockFn).mockResolvedValue([
       {
         id: "legacy",
@@ -127,7 +127,7 @@ describe("RecoveriesPage", () => {
       },
     ]);
     (api.createInception as unknown as MockFn).mockResolvedValue({ feature_id: "INCEPTION-PRD-3" });
-    at("/recoveries", admin);
+    at("/mappings", admin);
     fireEvent.click(await screen.findByRole("button", { name: "Set up" }));
     fireEvent.click(screen.getByRole("button", { name: "Start its inception" }));
     await waitFor(() =>
@@ -143,16 +143,16 @@ describe("RecoveriesPage", () => {
   });
 
   it("offers no form to a member who isn't an admin", async () => {
-    (api.recoveries as unknown as MockFn).mockResolvedValue([]);
-    at("/recoveries", member);
-    expect(await screen.findByText("No recoveries yet.")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Ask to recover them" })).not.toBeInTheDocument();
+    (api.mappings as unknown as MockFn).mockResolvedValue([]);
+    at("/mappings", member);
+    expect(await screen.findByText("No estate mappings yet.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Ask to map them" })).not.toBeInTheDocument();
   });
 
   it("shows the drafted domains and who approves the map", async () => {
-    (api.recovery as unknown as MockFn).mockResolvedValue(recovery);
-    at("/recoveries/ESTATE-RCV-1", member);
-    expect(await screen.findByRole("heading", { name: recovery.title })).toBeInTheDocument();
+    (api.mapping as unknown as MockFn).mockResolvedValue(mapping);
+    at("/mappings/ESTATE-MAP-1", member);
+    expect(await screen.findByRole("heading", { name: mapping.title })).toBeInTheDocument();
     expect(screen.getByRole("rowheader", { name: "orders" })).toBeInTheDocument();
     expect(screen.getByText("L0 only")).toBeInTheDocument();
     expect(screen.getByText(/Decided by group:wrkspc-a\/architecture/)).toBeInTheDocument();
@@ -161,9 +161,9 @@ describe("RecoveriesPage", () => {
   });
 
   it("asks for the estate's org before the domain map can be approved", async () => {
-    (api.recovery as unknown as MockFn).mockResolvedValue(recovery);
+    (api.mapping as unknown as MockFn).mockResolvedValue(mapping);
     (api.decide as unknown as MockFn).mockResolvedValue({ accepted: true });
-    at("/recoveries/ESTATE-RCV-1", member);
+    at("/mappings/ESTATE-MAP-1", member);
     const approve = await screen.findByRole("button", { name: "Approve" });
     expect(approve).toBeDisabled();
     fireEvent.change(screen.getByLabelText(/GitHub org to create the estate in/), {
@@ -171,7 +171,7 @@ describe("RecoveriesPage", () => {
     });
     fireEvent.click(approve);
     await waitFor(() =>
-      expect(api.decide).toHaveBeenCalledWith("ESTATE-RCV-1", "i", {
+      expect(api.decide).toHaveBeenCalledWith("ESTATE-MAP-1", "i", {
         decision: "approve",
         estate_org: "acme-estate",
       }),

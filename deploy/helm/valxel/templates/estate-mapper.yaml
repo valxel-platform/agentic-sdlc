@@ -1,14 +1,14 @@
-{{- if .Values.recover.enabled }}
-{{- $name := "recover" -}}
+{{- if .Values.estateMapper.enabled }}
+{{- $name := "estate-mapper" -}}
 {{- $inst := .Release.Name -}}
 {{- /* The pod count is the tool's: kept as it is on upgrade, 0 on the first install. */ -}}
 {{- $live := lookup "apps/v1" "Deployment" .Release.Namespace $name -}}
 {{- $replicas := 0 -}}
 {{- if $live }}{{- $replicas = $live.spec.replicas | default 0 -}}{{- end }}
-# Recover (valxel-adoption/recover; integrations/recover.py): reads existing code and drafts an
-# estate's domains. Stateless: its store is Postgres (VALXEL_RECOVER_DATABASE_URL), row-level security
-# keeps workspaces apart, so any pod serves any workspace. The tool runs none until a recovery starts,
-# up to recover.maxPods while recoveries run, and none again once they're idle: it may change this
+# Estate Mapper (valxel-adoption/estate-mapper; integrations/estate_mapper.py): reads existing code and drafts an
+# estate's domains. Stateless: its store is Postgres (VALXEL_ESTATE_MAPPER_DATABASE_URL), row-level security
+# keeps workspaces apart, so any pod serves any workspace. The tool runs none until a mapping starts,
+# up to estateMapper.maxPods while mappings run, and none again once they're idle: it may change this
 # Deployment's pod count and nothing else (the Role below).
 apiVersion: apps/v1
 kind: Deployment
@@ -20,12 +20,12 @@ spec:
   selector:
     matchLabels:
       app.kubernetes.io/instance: {{ $inst }}
-      app: recover
+      app: estate-mapper
   template:
     metadata:
       labels:
         {{- include "valxel.labels" . | nindent 8 }}
-        app: recover
+        app: estate-mapper
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
@@ -36,22 +36,22 @@ spec:
       # A pod stopped mid-job loses only that job's lease; the tool retries it on another pod.
       terminationGracePeriodSeconds: 30
       containers:
-        - name: recover
-          image: {{ include "valxel.digest" (dict "what" "recover.image" "image" .Values.recover.image) }}
+        - name: estate-mapper
+          image: {{ include "valxel.digest" (dict "what" "estateMapper.image" "image" .Values.estateMapper.image) }}
           args: ["serve", "--host", "0.0.0.0", "--port", "8080", "--live"]
           ports:
             - name: http
               containerPort: 8080
           envFrom:
-            # VALXEL_RECOVER_API_KEY (the tool's key for Recover), VALXEL_RECOVER_DATABASE_URL (its
+            # VALXEL_ESTATE_MAPPER_API_KEY (the tool's key for Estate Mapper), VALXEL_ESTATE_MAPPER_DATABASE_URL (its
             # own login, not a superuser), VALXEL_LLM_GATEWAY_API_KEY (its caller key at the gateway).
             - secretRef:
-                name: {{ .Values.recover.existingSecret }}
+                name: {{ .Values.estateMapper.existingSecret }}
           env:
             - name: VALXEL_LLM_GATEWAY_URL
               value: http://{{ include "valxel.gateway" . }}:8080
-            - name: VALXEL_RECOVER_JOB_WORKERS
-              value: {{ .Values.recover.workers | quote }}
+            - name: VALXEL_ESTATE_MAPPER_JOB_WORKERS
+              value: {{ .Values.estateMapper.workers | quote }}
             - name: HOME
               value: /data
           readinessProbe:
@@ -61,7 +61,7 @@ spec:
             httpGet: {path: /healthz, port: http}
             periodSeconds: 20
             failureThreshold: 6
-          resources: {{- toYaml .Values.recover.resources | nindent 12 }}
+          resources: {{- toYaml .Values.estateMapper.resources | nindent 12 }}
           securityContext: {{- include "valxel.containerSecurity" . | nindent 12 }}
           volumeMounts:
             - name: scratch   # clones, gone with the pod: a resumed job clones again
@@ -70,7 +70,7 @@ spec:
               mountPath: /tmp
       volumes:
         - name: scratch
-          emptyDir: {sizeLimit: {{ .Values.recover.scratchSize }}}
+          emptyDir: {sizeLimit: {{ .Values.estateMapper.scratchSize }}}
         - name: tmp
           emptyDir: {}
 ---
@@ -82,18 +82,18 @@ metadata:
 spec:
   selector:
     app.kubernetes.io/instance: {{ $inst }}
-    app: recover
+    app: estate-mapper
   ports:
     - name: http
       port: 8080
       targetPort: http
 ---
-# The tool's processes may read and change Recover's pod count, and nothing else about it: the scale
+# The tool's processes may read and change Estate Mapper's pod count, and nothing else about it: the scale
 # subresource can't change the image or the pod spec.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: {{ include "valxel.name" . }}-scale-recover
+  name: {{ include "valxel.name" . }}-scale-estate-mapper
   labels: {{- include "valxel.labels" . | nindent 4 }}
 rules:
   - apiGroups: ["apps"]
@@ -104,12 +104,12 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: {{ include "valxel.name" . }}-scale-recover
+  name: {{ include "valxel.name" . }}-scale-estate-mapper
   labels: {{- include "valxel.labels" . | nindent 4 }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
-  name: {{ include "valxel.name" . }}-scale-recover
+  name: {{ include "valxel.name" . }}-scale-estate-mapper
 subjects:
   - kind: ServiceAccount
     name: {{ include "valxel.name" . }}
@@ -126,7 +126,7 @@ spec:
   podSelector:
     matchLabels:
       app.kubernetes.io/instance: {{ $inst }}
-      app: recover
+      app: estate-mapper
   policyTypes: [Ingress, Egress]
   ingress:
     - from:

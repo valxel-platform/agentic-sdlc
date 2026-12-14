@@ -110,13 +110,13 @@ data:
   VALXEL_GIT_BROKER_URL: {{ include "valxel.egressProxyUrl" . | quote }}
   # Model calls through the gateway: the tool and its sessions hold gateway keys, never a model key.
   VALXEL_LLM_GATEWAY_URL: {{ include "valxel.gatewayUrl" . | quote }}
-  {{- if .Values.recover.enabled }}
-  # Recover (templates/recover.yaml): the tool scales it from 0 while recoveries run. Its key for
-  # Recover, VALXEL_RECOVER_API_KEY, is in the tool's secret.
-  VALXEL_RECOVER_URL: "http://recover:8080"
-  VALXEL_RECOVER_DEPLOYMENT: {{ printf "%s/recover" .Release.Namespace | quote }}
-  VALXEL_RECOVER_MAX_PODS: {{ .Values.recover.maxPods | quote }}
-  VALXEL_RECOVER_IDLE_S: {{ mul .Values.recover.idleMinutes 60 | quote }}
+  {{- if .Values.estateMapper.enabled }}
+  # Estate Mapper (templates/estate-mapper.yaml): the tool scales it from 0 while mappings run. Its key for
+  # Estate Mapper, VALXEL_ESTATE_MAPPER_API_KEY, is in the tool's secret.
+  VALXEL_ESTATE_MAPPER_URL: "http://estate-mapper:8080"
+  VALXEL_ESTATE_MAPPER_DEPLOYMENT: {{ printf "%s/estate-mapper" .Release.Namespace | quote }}
+  VALXEL_ESTATE_MAPPER_MAX_PODS: {{ .Values.estateMapper.maxPods | quote }}
+  VALXEL_ESTATE_MAPPER_IDLE_S: {{ mul .Values.estateMapper.idleMinutes 60 | quote }}
   {{- end }}
   # The tool's own audit records go to Kafka beside the gateway's; the sink keeps both.
   VALXEL_AUDIT_SINK: kafka

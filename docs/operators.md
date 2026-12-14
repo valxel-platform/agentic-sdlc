@@ -276,29 +276,29 @@ products:
 
 - **Creating one.** The tool does it, through the provisioning worker, against a person's approval:
   an inception of a workspace's second product names the estate's org (`estate_org`), and its
-  product gate approves both; or a recovery that finds more than one domain, whose domain map gate
+  product gate approves both; or a mapping that finds more than one domain, whose domain map gate
   approves it. Either opens two pull requests: the estate's first files (a map entry for each
   domain) and the registry's `workspaces:` entry with each product's `domain:`. Operators can still
   run `valxel estate create --workspace wrkspc-acme --org acme-estate --architects acme-estate/architects`
   with the Provisioning App. Without `VALXEL_CONFIG_REPO` the registry change is shown instead.
-- **Recovering existing systems.** With `VALXEL_RECOVER_URL` and `VALXEL_RECOVER_API_KEY` (secret
-  store) set, a workspace admin or architect starts a recovery (`POST /api/recoveries`); Recover
-  (valxel-adoption/recover, `serve --per-workspace`) reads the repos its Architecture group
+- **Mapping existing systems.** With `VALXEL_ESTATE_MAPPER_URL` and `VALXEL_ESTATE_MAPPER_API_KEY` (secret
+  store) set, a workspace admin or architect starts a mapping (`POST /api/mappings`); Estate Mapper
+  (valxel-adoption/estate-mapper, `serve --per-workspace`) reads the repos its Architecture group
   approved, 20 per job, with read-only tokens the tool mints as each job starts, and the tool
-  writes the domain map. Recover estates in batches: each later recovery adds repos, its domain map
-  gate shows what changes against the estate's map, and the Recoveries page lists what's already
-  read. In the tool's cluster Recover is the chart's `recover` section: stateless (its store is
-  Postgres, workspaces kept apart by row-level security), no pods until a recovery starts, one more
-  per recovery started up to `recover.maxPods`, and none again after `recover.idleMinutes` with
-  nothing reading code; the tool may change only its pod count. A job whose Recover pod stopped is
+  writes the domain map. Estate Mapper estates in batches: each later mapping adds repos, its domain map
+  gate shows what changes against the estate's map, and the Mappings page lists what's already
+  read. In the tool's cluster Estate Mapper is the chart's `estateMapper` section: stateless (its store is
+  Postgres, workspaces kept apart by row-level security), no pods until a mapping starts, one more
+  per mapping started up to `estateMapper.maxPods`, and none again after `estateMapper.idleMinutes` with
+  nothing reading code; the tool may change only its pod count. A job whose Estate Mapper pod stopped is
   started again once by itself; a job that fails otherwise, or stops making progress for 30 minutes,
-  waits at the recovery's `retry` gate. Either way Recover's cache keeps what it had already mapped,
+  waits at the mapping's `retry` gate. Either way Estate Mapper's cache keeps what it had already mapped,
   and recordings of one workspace's estate take turns. Until a workspace's estate
-  is registered, it takes one recovery at a time. Once a day the tool re-reads the repos recoveries
+  is registered, it takes one mapping at a time. Once a day the tool re-reads the repos mappings
   recorded that have new commits; it asks the Architecture group only if the domain map changes.
 - **Setting up a raised domain.** A domain its owners raise above L0 shows under "Domains to set up" on
-  the Recoveries page; a workspace admin starts its inception there. The agents write its brief and
-  architecture from what Recover found, and the product gate approves before its governance is created;
+  the Mappings page; a workspace admin starts its inception there. The agents write its brief and
+  architecture from what Estate Mapper found, and the product gate approves before its governance is created;
   its map entry keeps its repos, dependencies and level and gains the product.
 - **Creating the estate from settings.** A workspace admin names the org on the workspace's Groups tab;
   the Architecture group approves, then the tool creates it with the workspace's products as domains.

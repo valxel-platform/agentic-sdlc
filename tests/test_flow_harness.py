@@ -1,7 +1,7 @@
 """The harness around the flows: each flow run end to end in stub mode leaves what the harness needs
 (eval cases labelled at their gates, events the flow check reads) and follows its design.
 
-The scripts follow the prototype's flows: a product inception from intent to setup, and a recovery
+The scripts follow the prototype's flows: a product inception from intent to setup, and a mapping
 from repos to a recorded domain map."""
 
 from __future__ import annotations

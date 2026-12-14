@@ -805,12 +805,12 @@ class RoadmapMixin:
                 f"(valxel estate create --workspace {workspace})"
             )
         steps = sequence.steps_from(list(changes or []), list(contracts or []))
-        for ask in plans or []:  # Recover's draft plans ({domain, program}): their packages become steps
-            if self.services.recover is None:
-                raise estate.EstateError("Recover isn't set up here, so its plans can't be read")
+        for ask in plans or []:  # Estate Mapper's draft plans ({domain, program}): their packages become steps
+            if self.services.estate_mapper is None:
+                raise estate.EstateError("Estate Mapper isn't set up here, so its plans can't be read")
             have = {st["id"] for st in steps}
             more = sequence.steps_from_plan(
-                ask["domain"], self.services.recover.plan(workspace, ask["domain"], ask["program"])
+                ask["domain"], self.services.estate_mapper.plan(workspace, ask["domain"], ask["program"])
             )
             if have & {st["id"] for st in more}:
                 raise sequence.SequenceError(f"{ask['domain']}'s plan repeats a step id already in this program")
@@ -906,7 +906,7 @@ class RoadmapMixin:
                         log.warning("%s: rollback of %s not recorded", program_id, key, exc_info=True)
         return off
 
-    def create_recovery(
+    def create_mapping(
         self,
         *,
         workspace: str,
@@ -918,28 +918,28 @@ class RoadmapMixin:
         mode: str = "",
         previous: dict | None = None,
     ) -> str:
-        """Read a workspace's existing systems with Recover: a person approves the repos first. With no
+        """Read a workspace's existing systems with Estate Mapper: a person approves the repos first. With no
         repos and an estate_org, it creates the workspace's estate from its registered products instead
-        (mode "estate"); the refresh job passes mode "refresh" for repos an earlier recovery read."""
+        (mode "estate"); the refresh job passes mode "refresh" for repos an earlier mapping read."""
         import re
 
         from .. import estate
-        from ..integrations.recover import RecoverError
-        from ..roadmap.recovery import PRODUCT_ID
+        from ..integrations.estate_mapper import EstateMapperError
+        from ..roadmap.estate_mapping import PRODUCT_ID
 
         if not repos and estate_org:
             mode = "estate"
             if estate.estate_of(self.services.settings, workspace) is not None:
                 raise ValueError(f"{workspace} already has an estate")
-        elif self.services.recover is None:
-            raise RecoverError("Recover isn't set up here (VALXEL_RECOVER_URL)")
+        elif self.services.estate_mapper is None:
+            raise EstateMapperError("Estate Mapper isn't set up here (VALXEL_ESTATE_MAPPER_URL)")
         bad = [r for r in repos if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+", r)]
         if (not repos and mode != "estate") or bad:
             raise ValueError(f"Name repos as org/repo: {', '.join(bad) or 'none given'}")
         title = (
             f"Create {workspace}'s estate in {estate_org}"
             if mode == "estate"
-            else f"{'Refresh' if mode == 'refresh' else 'Recover'} {len(repos)} repos in "
+            else f"{'Refresh' if mode == 'refresh' else 'Estate Mapper'} {len(repos)} repos in "
             f"{', '.join(sorted({r.split('/', 1)[0] for r in repos}))}"
         )
         with self._create_lock:  # the check and the new thread together: two starts can't both pass it
@@ -951,13 +951,13 @@ class RoadmapMixin:
             if dup := self._repos_in_flight(workspace, repos):
                 busy, same = dup
                 raise ValueError(
-                    f"{busy} is already recovering {', '.join(same)} in {workspace}: leave them out of this "
-                    "recovery, or start it once that one finishes, so the same code isn't read twice"
+                    f"{busy} is already mapping {', '.join(same)} in {workspace}: leave them out of this "
+                    "mapping, or start it once that one finishes, so the same code isn't read twice"
                 )
-            tid = self._new_id_locked(PRODUCT_ID, "recovery", title, workspace)
-            self._recovery_repos[tid] = list(repos)
+            tid = self._new_id_locked(PRODUCT_ID, "mapping", title, workspace)
+            self._mapping_repos[tid] = list(repos)
         inp = {
-            "recovery_id": tid,
+            "mapping_id": tid,
             "product_id": PRODUCT_ID,
             "workspace": workspace,
             "title": title,
@@ -975,14 +975,14 @@ class RoadmapMixin:
         return tid
 
     def _estate_in_flight(self, workspace: str) -> str:
-        """A recovery in a workspace with no estate yet that may still create one: unfinished, or
+        """A mapping in a workspace with no estate yet that may still create one: unfinished, or
         recorded with an estate whose registry entry isn't merged. '' when there's none."""
         from .. import estate
-        from ..roadmap.recovery import PRODUCT_ID
+        from ..roadmap.estate_mapping import PRODUCT_ID
 
         if estate.estate_of(self.services.settings, workspace) is not None:
             return ""
-        for row in self._rows(PRODUCT_ID, "recovery"):
+        for row in self._rows(PRODUCT_ID, "mapping"):
             s = self._state(row["feature_id"])
             if (s.get("workspace") or row.get("workspace")) != workspace:  # a just-created one has no state yet
                 continue
@@ -996,12 +996,12 @@ class RoadmapMixin:
         return ""
 
     def _repos_in_flight(self, workspace: str, repos: list[str]) -> tuple[str, list[str]] | None:
-        """An unfinished recovery in this workspace that reads any of these repos, and which ones.
-        Recoveries with distinct repos run side by side; only their recording takes turns."""
-        from ..roadmap.recovery import PRODUCT_ID
+        """An unfinished mapping in this workspace that reads any of these repos, and which ones.
+        Mappings with distinct repos run side by side; only their recording takes turns."""
+        from ..roadmap.estate_mapping import PRODUCT_ID
 
         wanted = {r.lower() for r in repos}
-        for row in self._rows(PRODUCT_ID, "recovery"):
+        for row in self._rows(PRODUCT_ID, "mapping"):
             fid, s = row["feature_id"], self._state(row["feature_id"])
             if (s.get("workspace") or row.get("workspace")) != workspace:
                 continue
@@ -1009,38 +1009,38 @@ class RoadmapMixin:
             open_retry = status == "failed" and (self.pending(fid) or self.is_running(fid))
             if status in ("recorded", "unchanged", "dropped", "failed") and not open_retry:
                 continue
-            theirs = s.get("repos") or self._recovery_repos.get(fid) or []
+            theirs = s.get("repos") or self._mapping_repos.get(fid) or []
             if same := sorted(r for r in theirs if r.lower() in wanted):
                 return fid, same
         return None
 
-    def recovered_repos(self, workspace: str) -> list[dict]:
-        """The repos a workspace's recorded recoveries read, and which recovery read each last."""
-        from ..roadmap.recovery import PRODUCT_ID
+    def mapped_repos(self, workspace: str) -> list[dict]:
+        """The repos a workspace's recorded mappings read, and which mapping read each last."""
+        from ..roadmap.estate_mapping import PRODUCT_ID
 
         out: dict[str, str] = {}
-        for row in self._rows(PRODUCT_ID, "recovery"):
+        for row in self._rows(PRODUCT_ID, "mapping"):
             s = self._state(row["feature_id"])
             if s.get("workspace") == workspace and s.get("status") in ("recorded", "unchanged"):
                 out |= dict.fromkeys(s.get("repos") or [], row["feature_id"])
-        return [{"repo": r, "recovery": rid} for r, rid in sorted(out.items())]
+        return [{"repo": r, "mapping": rid} for r, rid in sorted(out.items())]
 
-    def scale_recover(self) -> int | None:
-        """Recover's pods back to none once no recovery has been reading code for its idle time
-        (integrations/recover.py). Only ever down to none: a pod taken away mid-job would interrupt it."""
-        scale = getattr(self.services.recover, "scale", None)
+    def scale_estate_mapper(self) -> int | None:
+        """Estate Mapper's pods back to none once no mapping has been reading code for its idle time
+        (integrations/estate_mapper.py). Only ever down to none: a pod taken away mid-job would interrupt it."""
+        scale = getattr(self.services.estate_mapper, "scale", None)
         if scale is None:
             return None
-        return scale.idle(sum(1 for r in self.recovery_summaries() if r["status"] == "recovering"))
+        return scale.idle(sum(1 for r in self.mapping_summaries() if r["status"] == "mapping"))
 
-    def refresh_recoveries(self) -> list[str]:
-        """Daily: re-read the repos recorded recoveries cover that have new commits since. Their
+    def refresh_mappings(self) -> list[str]:
+        """Daily: re-read the repos recorded mappings cover that have new commits since. Their
         approvers already approved reading them; a person is asked only if the domain map changes."""
-        from ..roadmap.recovery import PRODUCT_ID
+        from ..roadmap.estate_mapping import PRODUCT_ID
 
-        last: dict[str, dict] = {}  # workspace -> repo -> the latest recovery that read it
-        newest: dict[str, dict] = {}  # workspace -> its latest recovery (rows come oldest first)
-        for row in self._rows(PRODUCT_ID, "recovery"):
+        last: dict[str, dict] = {}  # workspace -> repo -> the latest mapping that read it
+        newest: dict[str, dict] = {}  # workspace -> its latest mapping (rows come oldest first)
+        for row in self._rows(PRODUCT_ID, "mapping"):
             s = self._state(row["feature_id"])
             if s.get("status") in ("recorded", "unchanged") and s.get("mode") != "estate":
                 newest[s["workspace"]] = s
@@ -1053,7 +1053,7 @@ class RoadmapMixin:
                 continue
             try:
                 started.append(
-                    self.create_recovery(
+                    self.create_mapping(
                         workspace=ws,
                         repos=changed,
                         prefix=newest[ws].get("prefix", ""),
@@ -1063,7 +1063,7 @@ class RoadmapMixin:
                         background=True,
                     )
                 )
-            except Exception as exc:  # noqa: BLE001 - one recovery still in flight there, or Recover down: tomorrow
+            except Exception as exc:  # noqa: BLE001 - one mapping still in flight there, or Estate Mapper down: tomorrow
                 log.info("refresh of %s skipped: %s", ws, exc)
         return started
 
@@ -1074,11 +1074,11 @@ class RoadmapMixin:
             return False
         return bool(now) and now != sha
 
-    def recovery_summaries(self, workspaces: list[str] | None = None) -> list[dict]:
-        from ..roadmap.recovery import PRODUCT_ID
+    def mapping_summaries(self, workspaces: list[str] | None = None) -> list[dict]:
+        from ..roadmap.estate_mapping import PRODUCT_ID
 
         out = []
-        for row in self._rows(PRODUCT_ID, "recovery"):
+        for row in self._rows(PRODUCT_ID, "mapping"):
             s = self._state(row["feature_id"])
             ws = s.get("workspace") or row.get("workspace") or ""  # a just-created one has no state yet
             if workspaces is not None and ws not in workspaces:
@@ -1097,12 +1097,12 @@ class RoadmapMixin:
             )
         return out
 
-    def recovery_view(self, recovery_id: str) -> dict:
-        s = self._state(recovery_id)
-        if not s or "recovery_id" not in s:
-            raise KeyError(f"Unknown recovery {recovery_id}")
+    def mapping_view(self, mapping_id: str) -> dict:
+        s = self._state(mapping_id)
+        if not s or "mapping_id" not in s:
+            raise KeyError(f"Unknown mapping {mapping_id}")
         return {
-            "id": recovery_id,
+            "id": mapping_id,
             "title": s.get("title", ""),
             "workspace": s.get("workspace", ""),
             "status": s.get("status", ""),
@@ -1127,19 +1127,19 @@ class RoadmapMixin:
             ],
             "pending": [
                 {k: p.get(k) for k in _PENDING_KEYS}
-                for p in self.pending(recovery_id)
+                for p in self.pending(mapping_id)
             ],
             "events": (s.get("events") or [])[-30:],
         }
 
-    def _wait_recover_job(self, packet: dict) -> dict | None:
-        """A recovery's Recover job: done, failed, or still reading."""
-        from ..integrations.recover import RecoverError
+    def _wait_mapper_job(self, packet: dict) -> dict | None:
+        """A mapping's Estate Mapper job: done, failed, or still reading."""
+        from ..integrations.estate_mapper import EstateMapperError
 
         try:
-            job = self.services.recover.job(packet["workspace"], packet["job_id"])
-        except RecoverError as exc:
-            log.warning("%s: Recover job %s: %s", packet.get("feature_id"), packet["job_id"], exc)
+            job = self.services.estate_mapper.job(packet["workspace"], packet["job_id"])
+        except EstateMapperError as exc:
+            log.warning("%s: Estate Mapper job %s: %s", packet.get("feature_id"), packet["job_id"], exc)
             return None  # unreachable for now: the watcher asks again
         summary = {k: job.get(k) for k in ("stage", "repos", "error", "counts", "updated_at")}
         if job.get("stage") == "done":
@@ -1211,11 +1211,11 @@ def summary_line(counts: dict, total: int, musts: list, missing: list) -> str:
 
 
 _PENDING_KEYS = ("interrupt_id", "type", "gate", "wait", "label", "approvers", "allowed", "needs")
-RECOVER_STALL_S = 30 * 60  # Recover saves its job after every mapped unit: this long without one, it's stuck
+MAPPER_STALL_S = 30 * 60  # Estate Mapper saves its job after every mapped unit: this long without one, it's stuck
 
 
 def _stalled(updated_at, now=None) -> str:
-    """Why a Recover job counts as stalled, or '' while it's still moving (or doesn't say)."""
+    """Why an Estate Mapper job counts as stalled, or '' while it's still moving (or doesn't say)."""
     try:
         at = datetime.fromisoformat(str(updated_at).replace("Z", "+00:00"))
     except ValueError:
@@ -1223,4 +1223,4 @@ def _stalled(updated_at, now=None) -> str:
     if at.tzinfo is None:
         at = at.replace(tzinfo=UTC)
     idle = ((now or datetime.now(UTC)) - at).total_seconds()
-    return f"stalled: no progress from Recover for {int(idle // 60)} minutes" if idle > RECOVER_STALL_S else ""
+    return f"stalled: no progress from Estate Mapper for {int(idle // 60)} minutes" if idle > MAPPER_STALL_S else ""
