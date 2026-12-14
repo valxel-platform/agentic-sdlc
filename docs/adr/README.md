@@ -23,6 +23,7 @@ dates are when the decision took effect.
 | [0014](0014-a-google-service-account-per-workspace.md) | On Google Cloud, the tool reaches each workspace's projects as that workspace's own service account | Accepted |
 | [0015](0015-one-policy-decision-point.md) | Who may do what is decided in one function, written as plain Python rules | Accepted |
 | [0016](0016-one-install-serves-every-domain.md) | One install serves every domain; a workspace with more than one domain has an estate, and programs across its domains run in the tool | Accepted |
+| [0017](0017-agent-eval-plans.md) | Each product agent's eval plan is decided at G4, and its cases are checked against it at G5 | Accepted |
 
 Write a new one from [the template](template.md): the context (what forces the choice), the
 decision, what else was considered, and what follows from it, good and bad. Link it from here.

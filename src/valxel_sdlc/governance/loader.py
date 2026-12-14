@@ -42,6 +42,9 @@ class GovernanceSnapshot:
     # The platform's observability templates and the product's approved plan (ops/observability.py, ADR 0013).
     observability_catalog: dict = field(default_factory=dict)
     observability: dict = field(default_factory=dict)
+    # The platform's eval policy and the product's approved agent eval plans (ops/evals.py, ADR 0017).
+    evals_policy: dict = field(default_factory=dict)
+    evals: dict = field(default_factory=dict)
 
     @property
     def version(self) -> str:
@@ -138,6 +141,15 @@ class GovernanceLoader:
                                                             plat["sha"], optional=True) or "")
         except (obs.ObservabilityError, ValueError) as exc:
             raise GovernanceError(f"{plat['org']}/{plat['repo']}: {exc}") from exc
+        from ..ops import evals as evals_mod
+
+        try:
+            evals = evals_mod.load_product(s.read(prod["org"], prod["repo"], "runtime/evals.yaml", prod["sha"],
+                                                  optional=True) or "")
+            evals_policy = evals_mod.load_policy(s.read(plat["org"], plat["repo"], self.settings.platform_evals_path,
+                                                        plat["sha"], optional=True) or "")
+        except (evals_mod.EvalPlanError, ValueError) as exc:
+            raise GovernanceError(f"eval plan: {exc}") from exc
         from ..lessons import LessonError, load_dir
 
         try:
@@ -198,6 +210,7 @@ class GovernanceLoader:
             constitution_text=own_text, dependencies=dependencies, aws_catalog=catalog, alert_rules=alert_rules,
             lessons=lessons, capacity=capacity,
             observability_catalog=observability_catalog, observability=observability,
+            evals_policy=evals_policy, evals=evals,
             remediation=remediation_mod.for_product(remediation, runtime, product.data_class,
                                                     self.settings.data_classes),
         )

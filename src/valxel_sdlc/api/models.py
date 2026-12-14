@@ -180,6 +180,20 @@ class ObservabilityChoice(BaseModel):
                                                "5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000 or 10000 ms")
 
 
+class EvalChoice(BaseModel):
+    """G4: what people chose for one agent of the proposed eval plan (ops/evals.py, ADR 0017). Fields
+    left out keep the proposal's; a list given replaces the proposal's list."""
+    repo: str = Field(min_length=1, max_length=200)
+    k: int | None = Field(default=None, ge=1, le=20, description="Trials per case in live runs")
+    budgets: dict[str, float] | None = Field(default=None, description="steps, tokens, cost_usd, latency_ms")
+    efficiency_tolerance: float | None = Field(default=None, ge=0, le=2)
+    judge: dict[str, float] | None = Field(default=None, description="agreement (0.5-1) and labels_min")
+    task_types: list[dict] | None = Field(default=None, max_length=100,
+                                          description="id, text, threshold, tolerance, min_cases")
+    rubric: list[dict] | None = Field(default=None, max_length=50, description="id, question, required")
+    red_team: list[dict] | None = Field(default=None, max_length=200, description="id, category, target")
+
+
 class AlertVerdict(BaseModel):
     """At an incident's postmortem: whether an SLO alert that fired was useful or noise, or that an
     alert should have caught it where none fired (ADR 0013's tuning loop)."""
@@ -223,6 +237,10 @@ class DecisionIn(BaseModel):
     observability: list[ObservabilityChoice] | None = Field(
         default=None, max_length=100,
         description="G4 only: changes to the proposed observability plan (template and targets per component)")
+    evals: list[EvalChoice] | None = Field(
+        default=None, max_length=50,
+        description="G4 only: changes to the proposed eval plan (per agent: trials, budgets, task types, "
+                    "rubric, red team)")
     alert_verdicts: list[AlertVerdict] | None = Field(
         default=None, max_length=50,
         description="An incident's postmortem only: each SLO alert judged useful or noise, and missed alerts")

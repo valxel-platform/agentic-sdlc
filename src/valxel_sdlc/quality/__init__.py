@@ -226,7 +226,7 @@ def evaluate(stage: str, policy: dict[str, dict], results: list[SuiteResult], wa
         if spec.get("stage") != POLICY_STAGE.get(stage, stage):
             continue
         mine = [r for r in results if r.suite == name]
-        if not mine and spec.get("applies_to") in ("acceptance", "performance", "screens"):
+        if not mine and spec.get("applies_to") in ("acceptance", "performance", "screens", "agent"):
             continue  # only some changes need these; Quality.check reports them when they do
         if not mine:
             mine = [SuiteResult(suite=name, kind=spec["kind"], stage=stage, state="missing")]
@@ -308,8 +308,10 @@ class Quality:
             if spec.get("applies_to") == "performance":
                 need = PERF_LEVELS.index(spec.get("level") or "smoke")
                 mine = [t for t in mine if PERF_LEVELS.index(t.get("perf") or "none") >= need]
+            if spec.get("applies_to") == "agent":  # an agent's evals: only from agent repos (ops/evals.py)
+                mine = [t for t in mine if t.get("role") == "agent"]
             if not mine:
-                if on_acceptance or on_screens or spec.get("applies_to") == "performance":
+                if on_acceptance or on_screens or spec.get("applies_to") in ("performance", "agent"):
                     results.append(SuiteResult(suite=name, kind=spec["kind"], stage=stage, state="not_needed"))
                 continue
             try:

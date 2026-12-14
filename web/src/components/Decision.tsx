@@ -8,6 +8,7 @@ import {
   type AgentEvals,
   type AlertVerdict,
   type LineComment,
+  type EvalChoice,
   type ObservabilityChoice,
   type PendingItem,
   type ReleaseCandidate,
@@ -22,6 +23,7 @@ import {
   ObservabilityPlan,
   changedChoices,
 } from "./Observability";
+import { EvalCoverage, EvalPlan, evalChoices } from "./Evals";
 import { Mockups } from "./Mockups";
 import { Readiness } from "./Readiness";
 import { ScreensBuilt } from "./ScreensBuilt";
@@ -346,6 +348,8 @@ export function DecisionPanel({
   const [ship, setShip] = useState<string | null>(null); // G1: a release id, "" for on its own
   // G4: what the architect changed in the proposed observability plan, by component.
   const [obsEdits, setObsEdits] = useState<Record<string, ObservabilityChoice>>({});
+  // G4: what people changed in the proposed agent eval plans, by agent (ADR 0017).
+  const [evalEdits, setEvalEdits] = useState<Record<string, EvalChoice>>({});
   // A postmortem: on-call's verdicts on the alerts (ADR 0013).
   const [verdicts, setVerdicts] = useState<AlertVerdict[]>([]);
   const [docView, setDocView] = useState<"read" | "comment">("read");
@@ -1366,6 +1370,19 @@ export function DecisionPanel({
         />
       )}
 
+      {item.evals && item.evals.length > 0 && (
+        <EvalPlan
+          recs={item.evals}
+          edits={evalEdits}
+          editable={item.can_decide && mode === null}
+          onEdit={(repo, change) =>
+            setEvalEdits((all) => ({ ...all, [repo]: { ...(all[repo] ?? { repo }), ...change } }))
+          }
+        />
+      )}
+
+      {item.eval_coverage && item.eval_coverage.length > 0 && <EvalCoverage rows={item.eval_coverage} />}
+
       {item.code_read && (
         <div className="small">
           <h3>The code the architect read</h3>
@@ -1739,6 +1756,9 @@ export function DecisionPanel({
                               ...(item.alert_review && verdicts.length ? { alert_verdicts: verdicts } : {}),
                               ...(item.observability && changedChoices(item.observability, obsEdits).length
                                 ? { observability: changedChoices(item.observability, obsEdits) }
+                                : {}),
+                              ...(item.evals && evalChoices(item.evals, evalEdits).length
+                                ? { evals: evalChoices(item.evals, evalEdits) }
                                 : {}),
                               ...(item.launch
                                 ? {

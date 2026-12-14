@@ -567,13 +567,14 @@ def to_platform(services, state: FeatureState, plan: dict) -> dict:
                                      thread_id=state.get("feature_id", ""), dashboards=[board], alerts=rules)
 
 
-def open_pr(services, repo: str, out: dict[str, str], *, branch: str, title: str, body: str) -> dict:
+def open_pr(services, repo: str, out: dict[str, str], *, branch: str, title: str, body: str,
+            labels: list[str] | None = None) -> dict:
     """The files on a branch and one pull request for them, labelled for the governance repo's reviewers."""
     gh = services.github
     for path, content in out.items():
         gh.put_file(repo=repo, branch=branch, path=path, content=content, message=title)
-    pr = gh.open_pr(repo=repo, branch=branch, title=title, files=list(out), labels=["valxel", "observability"],
-                    body=body)
+    pr = gh.open_pr(repo=repo, branch=branch, title=title, files=list(out),
+                    labels=labels or ["valxel", "observability"], body=body)
     return {"url": pr["url"], "files": list(out)}
 
 
