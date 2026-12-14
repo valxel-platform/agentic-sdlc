@@ -1,4 +1,4 @@
-"""Whether the inception, recovery and program flows ran as designed (config/health.yaml `flows`),
+"""Whether the inception, mapping and program flows ran as designed (config/health.yaml `flows`),
 read from each thread's own events: nothing new is recorded. The hourly health job (valxel_sdlc.health)
 runs it and raises one alert listing the threads that don't match.
 
@@ -47,11 +47,11 @@ def check_thread(thread_id: str, kind: str, state: dict, rules: dict, *, waiting
 
 
 def check(engine, flows: dict, *, now: datetime) -> list[dict]:
-    """Every inception, recovery and program thread the engine knows, against config/health.yaml `flows`."""
+    """Every inception, mapping and program thread the engine knows, against config/health.yaml `flows`."""
     from .inception.graph import PRODUCT_ID as INCEPTION
-    from .roadmap.recovery import PRODUCT_ID as ESTATE
+    from .roadmap.estate_mapping import PRODUCT_ID as ESTATE
 
-    product = {"inception": INCEPTION, "recovery": ESTATE, "program": ESTATE}
+    product = {"inception": INCEPTION, "mapping": ESTATE, "program": ESTATE}
     out: list[dict] = []
     for kind, rules in (flows or {}).items():
         if kind not in product:

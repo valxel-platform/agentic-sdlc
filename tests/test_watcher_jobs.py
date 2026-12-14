@@ -71,7 +71,7 @@ def test_interval_jobs_run_on_their_interval():
     assert len(calls) == 2  # at 0 and 900 s
 
 
-def test_a_job_without_success_for_26_hours_alerts_once_then_daily_and_on_recovery(caplog):
+def test_a_job_without_success_for_26_hours_alerts_once_then_daily_and_on_mapping(caplog):
     clock = Clock()
     jobs, said = jobs_with(clock)
     broken = {"on": True}

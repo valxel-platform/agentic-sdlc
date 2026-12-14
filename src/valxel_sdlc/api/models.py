@@ -55,18 +55,18 @@ class ProgramContractIn(BaseModel):
 
 class ProgramPlanIn(BaseModel):
     domain: str = Field(pattern=r"^[a-z][a-z0-9-]{0,39}$")
-    program: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,62}$", description="Recover's plan id for the domain")
+    program: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,62}$", description="Estate Mapper's plan id for the domain")
 
 
-class RecoveryIn(BaseModel):
-    """Read a workspace's existing systems with Recover (ADR 0016): its Architecture group approves the
+class MappingIn(BaseModel):
+    """Read a workspace's existing systems with Estate Mapper (ADR 0016): its Architecture group approves the
     repos first, then the domain map."""
 
     workspace: str = Field(min_length=1, max_length=100)
     repos: list[str] = Field(min_length=1, max_length=200, description="org/repo, each")
     prefix: str = Field("", max_length=40, description="Stripped from org names to get domain ids (acme-)")
     estate_org: str = Field("", max_length=100, pattern=r"^$|^[A-Za-z0-9][A-Za-z0-9-]*$",
-                            description="Where the estate repo goes if Recover finds more than one domain")
+                            description="Where the estate repo goes if Estate Mapper finds more than one domain")
 
 
 class ProgramIn(BaseModel):
@@ -77,7 +77,7 @@ class ProgramIn(BaseModel):
     request: str = Field(min_length=10, max_length=4000, description="The outcome wanted across domains")
     changes: list[ProgramChangeIn] = Field(default_factory=list, max_length=40)
     contracts: list[ProgramContractIn] = Field(default_factory=list, max_length=20)
-    plans: list[ProgramPlanIn] = Field(default_factory=list, max_length=20, description="Recover's draft plans")
+    plans: list[ProgramPlanIn] = Field(default_factory=list, max_length=20, description="Estate Mapper's draft plans")
 
 
 class ProblemIn(BaseModel):
@@ -112,7 +112,7 @@ class InceptionIn(BaseModel):
         description="Who approves the estate's programs and domain map (default: Architecture)",
     )
     domain: str = Field("", max_length=63, pattern=r"^$|^[a-z0-9][a-z0-9-]*$",
-                        description="A recovered domain raised above L0 that this inception sets up as a product")
+                        description="A mapped domain raised above L0 that this inception sets up as a product")
     research: str = Field("quick", pattern="^(quick|thorough|own)$",
                           description="quick or thorough web research, or 'own': your research is in the vision")
 
@@ -245,7 +245,7 @@ class DecisionIn(BaseModel):
         default=None, max_length=50,
         description="An incident's postmortem only: each SLO alert judged useful or noise, and missed alerts")
     estate_org: str | None = Field(default=None, max_length=39, pattern=r"^[A-Za-z0-9][A-Za-z0-9-]*$",
-                                   description="A recovery's domain map: the GitHub org to create the estate in")
+                                   description="A mapping's domain map: the GitHub org to create the estate in")
     comments: list[LineComment] | None = Field(default=None, max_length=50,
                                                description="Revise: comments on specific lines of the document")
 

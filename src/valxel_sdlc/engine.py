@@ -72,9 +72,9 @@ class FeatureEngine(WatchingMixin, RoadmapMixin, OperationsMixin, CostsMixin, Re
         from .ops.incident import build_incident_graph
         from .ops.signals import InMemorySignalStore
         from .outcomes.review import build_review_graph
+        from .roadmap.estate_mapping import build_mapping_graph
         from .roadmap.graphs import build_initiative_graph, build_release_graph
         from .roadmap.programs import build_program_graph
-        from .roadmap.recovery import build_recovery_graph
         from .tenancy import thread_bound
 
         # Writes LangGraph commits from its own worker threads carry no scope: they belong to the
@@ -90,7 +90,7 @@ class FeatureEngine(WatchingMixin, RoadmapMixin, OperationsMixin, CostsMixin, Re
                        "inception": build_inception_graph(services, checkpointer=checkpointer),
                        "review": build_review_graph(services, checkpointer=checkpointer),
                        "program": build_program_graph(services, checkpointer=checkpointer),
-                       "recovery": build_recovery_graph(services, checkpointer=checkpointer)}
+                       "mapping": build_mapping_graph(services, checkpointer=checkpointer)}
         if getattr(services, "signals", None) is None:
             services.signals = InMemorySignalStore()
         if getattr(services, "readings", None) is None:
@@ -133,8 +133,8 @@ class FeatureEngine(WatchingMixin, RoadmapMixin, OperationsMixin, CostsMixin, Re
         self.cost_tolerance = float(os.environ.get("VALXEL_COST_TOLERANCE") or 0.2)
         self.index = index or InMemoryIndex()
         self._create_lock = threading.Lock()
-        # Each recovery's repos from its start, before its state is written.
-        self._recovery_repos: dict[str, list[str]] = {}
+        # Each mapping's repos from its start, before its state is written.
+        self._mapping_repos: dict[str, list[str]] = {}
         services.features = self.feature_summaries  # what the product has built, for agents and G4
         services.initiatives = self.initiative_summaries
         # A program asks a domain through its intake (ADR 0016): the child initiative runs on its own.
@@ -387,7 +387,7 @@ class FeatureEngine(WatchingMixin, RoadmapMixin, OperationsMixin, CostsMixin, Re
         try:
             s = self._state(feature_id)
             kind = kind_of(feature_id)
-            result = ({} if not s or kind in ("program", "recovery") else self.work.sync(s) if kind == "feature" else
+            result = ({} if not s or kind in ("program", "mapping") else self.work.sync(s) if kind == "feature" else
                       self.work.sync_initiative(s) if kind == "initiative" else
                       self.work.sync_incident(s) if kind == "incident" else self.work.sync_release(s))
             self.sync_errors.pop(feature_id, None)
@@ -694,7 +694,7 @@ class FeatureEngine(WatchingMixin, RoadmapMixin, OperationsMixin, CostsMixin, Re
         """Whoever wrote the work doesn't approve it (valxel_sdlc.separation): every way a decision
         arrives comes through here. Recorded on the decision when the rule applied."""
         kind = kind_of(feature_id)
-        if item.get("type") not in ("gate", "handback") or kind not in ("feature", "recovery"):
+        if item.get("type") not in ("gate", "handback") or kind not in ("feature", "mapping"):
             d.pop("waiver_reason", None)
             return
         from . import separation

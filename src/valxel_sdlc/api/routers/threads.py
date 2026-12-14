@@ -16,9 +16,9 @@ from ...web.auth import (
 from ..models import (
     InceptionIn,
     InitiativeIn,
+    MappingIn,
     NotifyIn,
     ProgramIn,
-    RecoveryIn,
     ReleaseIn,
     RequestIn,
     ShipIn,
@@ -59,7 +59,7 @@ def build(ctx: SimpleNamespace) -> APIRouter:
     @api.post("/programs", status_code=201)
     def create_program(body: ProgramIn, user: User = Depends(current_user)) -> dict:
         from ...estate import EstateError, domains_in
-        from ...integrations.recover import RecoverError
+        from ...integrations.estate_mapper import EstateMapperError
         from ...roadmap.sequence import SequenceError
 
         mine = [p for p in domains_in(eng().services.settings, body.workspace) if p in lanes_for(user)]
@@ -76,7 +76,7 @@ def build(ctx: SimpleNamespace) -> APIRouter:
             raise HTTPException(409, str(exc)) from exc
         except SequenceError as exc:
             raise HTTPException(422, str(exc)) from exc
-        except RecoverError as exc:
+        except EstateMapperError as exc:
             raise HTTPException(502, str(exc)) from exc
         return {"program_id": pid}
 
@@ -94,40 +94,40 @@ def build(ctx: SimpleNamespace) -> APIRouter:
             raise HTTPException(404, f"Unknown program {program_id}")
         return v
 
-    # --- recoveries: reading a workspace's existing systems with Recover (ADR 0016) ---
+    # --- mappings: reading a workspace's existing systems with Estate Mapper (ADR 0016) ---
     def _member_workspaces(user: User) -> list[str]:
         """Workspaces the person belongs to, whether or not they have products yet."""
         return sorted(w for w, role in (user.roles or {}).items() if role)
 
-    @api.post("/recoveries", status_code=201)
-    def create_recovery(body: RecoveryIn, user: User = Depends(current_user)) -> dict:
-        from ...integrations.recover import RecoverError
+    @api.post("/mappings", status_code=201)
+    def create_mapping(body: MappingIn, user: User = Depends(current_user)) -> dict:
+        from ...integrations.estate_mapper import EstateMapperError
 
         if not role_in(user, body.workspace):  # not a member: as if it didn't exist
             raise HTTPException(404, f"Unknown workspace {body.workspace}")
         if not user.matches(f"group:{body.workspace}/architecture"):
             admin_of(user, body.workspace)  # its admins or Architecture start one; another architect approves it
         try:
-            rid = eng().create_recovery(workspace=body.workspace, repos=body.repos, prefix=body.prefix,
+            rid = eng().create_mapping(workspace=body.workspace, repos=body.repos, prefix=body.prefix,
                                         estate_org=body.estate_org, created_by=user.login, background=True)
-        except RecoverError as exc:
+        except EstateMapperError as exc:
             raise HTTPException(503, str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
-        return {"recovery_id": rid}
+        return {"mapping_id": rid}
 
-    @api.get("/recoveries")
-    def recoveries(user: User = Depends(current_user)) -> list[dict]:
-        return eng().recovery_summaries(_member_workspaces(user))
+    @api.get("/mappings")
+    def mappings(user: User = Depends(current_user)) -> list[dict]:
+        return eng().mapping_summaries(_member_workspaces(user))
 
-    @api.get("/recoveries/coverage")
-    def recovery_coverage(workspace: str, user: User = Depends(current_user)) -> list[dict]:
-        """The repos already recovered in a workspace: what the next batch needn't name."""
+    @api.get("/mappings/coverage")
+    def mapping_coverage(workspace: str, user: User = Depends(current_user)) -> list[dict]:
+        """The repos already mapped in a workspace: what the next batch needn't name."""
         if not role_in(user, workspace):
             raise HTTPException(404, f"Unknown workspace {workspace}")
-        return eng().recovered_repos(workspace)
+        return eng().mapped_repos(workspace)
 
-    @api.get("/recoveries/to-set-up")
+    @api.get("/mappings/to-set-up")
     def domains_to_set_up(workspace: str, user: User = Depends(current_user)) -> list[dict]:
         """A workspace's domains raised above L0 with no product yet: each is set up by an inception."""
         from ...estate import to_set_up
@@ -140,14 +140,14 @@ def build(ctx: SimpleNamespace) -> APIRouter:
         except Exception as exc:  # the estate can't be read now
             raise HTTPException(502, f"The estate can't be read: {exc}") from exc
 
-    @api.get("/recoveries/{recovery_id}")
-    def recovery(recovery_id: str, user: User = Depends(current_user)) -> dict:
+    @api.get("/mappings/{mapping_id}")
+    def mapping(mapping_id: str, user: User = Depends(current_user)) -> dict:
         try:
-            v = eng().recovery_view(recovery_id)
+            v = eng().mapping_view(mapping_id)
         except KeyError as exc:
             raise HTTPException(404, str(exc)) from exc
         if not role_in(user, v["workspace"]):
-            raise HTTPException(404, f"Unknown recovery {recovery_id}")
+            raise HTTPException(404, f"Unknown mapping {mapping_id}")
         return v
 
     @api.get("/me/notifications")
@@ -319,7 +319,7 @@ def build(ctx: SimpleNamespace) -> APIRouter:
             raise HTTPException(403, f"Only {', '.join(starters) or 'the inception starters'} can start a product inception")
         existing = bool(body.product_id) and body.product_id in settings.registry
         setup_text = ""
-        if body.domain:  # set up a recovered domain: its map entry and what Recover found go to the agents
+        if body.domain:  # set up a mapped domain: its map entry and what Estate Mapper found go to the agents
             from ...agents import untrusted
             from ...estate import EstateError, setup_context
 
@@ -330,7 +330,7 @@ def build(ctx: SimpleNamespace) -> APIRouter:
             except EstateError as exc:
                 raise HTTPException(422, str(exc)) from exc
             body.org = body.org or entry.get("org", "")
-            setup_text = "What Recover found in the domain's code:\n" + untrusted.wrap("recover", text)
+            setup_text = "What Estate Mapper found in the domain's code:\n" + untrusted.wrap("estate-mapper", text)
         if existing:
             member_of(user, body.product_id)
             org = settings.entry(body.product_id).governance.org

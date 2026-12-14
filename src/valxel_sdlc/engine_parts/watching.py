@@ -215,7 +215,7 @@ class WatchingMixin:
 
         return [
             Job("recover_stranded", self.recover_stranded, 60),  # threads a replica dropped (recovery.py)
-            Job("scale_recover", self.scale_recover, 300, stale_hours=1),  # type: ignore[attr-defined]  # (roadmap.py)
+            Job("scale_estate_mapper", self.scale_estate_mapper, 300, stale_hours=1),  # type: ignore[attr-defined]  # (roadmap.py)
             Job("publish_audit", self.services.audit.relay, 0, stale_hours=1),  # the outbox, to the audit sink
             Job("check_tool_metrics", self._metrics_checker().run, 300, stale_hours=1),  # alerts (metrics.py)
             # Alerts sent while the tool couldn't receive them, and resolutions it missed (T-196).
@@ -246,7 +246,7 @@ class WatchingMixin:
             Job("remove_drafts", self.remove_drafts, DAILY),  # finished features' drafts (drafts.py)
             Job("warn_release_dates", self.warn_release_dates, DAILY),  # a week before a release's date
             Job("check_estates", self.check_estates, DAILY),  # domain maps against the registry (ADR 0016)
-            Job("refresh_recoveries", self.refresh_recoveries, DAILY),  # repos with new commits (ADR 0016)
+            Job("refresh_mappings", self.refresh_mappings, DAILY),  # repos with new commits (ADR 0016)
             # VM tier: fails while the last backup is over 26 hours old, so it alerts within two (T-69).
             Job("check_backups", self.check_backups, 3600, stale_hours=2),
             Job("check_connections", self.check_connections, 3600),
@@ -349,8 +349,8 @@ class WatchingMixin:
     def _release_waits(self, packet: dict) -> dict | None:
         if str(packet.get("wait", "")).startswith("program_"):  # programs and their releases (ADR 0016)
             return self._program_waits(packet)  # type: ignore[attr-defined]
-        if packet.get("wait") == "recover_job":
-            return self._wait_recover_job(packet)  # type: ignore[attr-defined]
+        if packet.get("wait") == "mapper_job":
+            return self._wait_mapper_job(packet)  # type: ignore[attr-defined]
         if packet["wait"] == "flag_step":
             from ..ops import rollout as ro
 

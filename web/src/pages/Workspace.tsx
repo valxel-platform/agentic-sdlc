@@ -479,8 +479,8 @@ function EstateForm({ ws }: { ws: string }) {
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     api
-      .startRecovery({ workspace: ws, repos: [], prefix: "", estate_org: org.trim() })
-      .then((r) => nav(`/recoveries/${r.recovery_id}`))
+      .startMapping({ workspace: ws, repos: [], prefix: "", estate_org: org.trim() })
+      .then((r) => nav(`/mappings/${r.mapping_id}`))
       .catch((x: Error) => setErr(x.message));
   };
   return (

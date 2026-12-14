@@ -1,18 +1,18 @@
-"""Recover (valxel-adoption/recover): the service that reads existing code and drafts an estate's
+"""Estate Mapper (valxel-adoption/estate-mapper): the service that reads existing code and drafts an estate's
 domains, catalogs, levels and plans. The tool drives it (ADR 0016): a person approves which repos it
 reads, the tool mints a read-only token per org for the job, and the tool writes what comes back
-to Git. Recover writes nothing to GitHub.
+to Git. Estate Mapper writes nothing to GitHub.
 
-With VALXEL_RECOVER_URL set, the tool calls it with its own key (VALXEL_RECOVER_API_KEY, from the
+With VALXEL_ESTATE_MAPPER_URL set, the tool calls it with its own key (VALXEL_ESTATE_MAPPER_API_KEY, from the
 secret store, never given to an agent session), naming the workspace on every request
-(X-Valxel-Workspace): Recover keeps every workspace's records apart. In stub mode a small in-process
+(X-Valxel-Workspace): Estate Mapper keeps every workspace's records apart. In stub mode a small in-process
 stand-in answers instead.
 
-In the tool's cluster Recover is stateless (its store is Postgres) and runs no pods until it's needed
-(the chart's recover section, VALXEL_RECOVER_DEPLOYMENT). Before calling it the tool starts one pod
-and waits for it; each recovery it starts adds a pod, up to VALXEL_RECOVER_MAX_PODS; and once no
-recovery has been running for VALXEL_RECOVER_IDLE_S, the watcher scales it back to none
-(`RecoverScale.idle`). The tool may change only the Deployment's pod count (the chart's Role on
+In the tool's cluster Estate Mapper is stateless (its store is Postgres) and runs no pods until it's needed
+(the chart's estateMapper section, VALXEL_ESTATE_MAPPER_DEPLOYMENT). Before calling it the tool starts one pod
+and waits for it; each mapping it starts adds a pod, up to VALXEL_ESTATE_MAPPER_MAX_PODS; and once no
+mapping has been running for VALXEL_ESTATE_MAPPER_IDLE_S, the watcher scales it back to none
+(`EstateMapperScale.idle`). The tool may change only the Deployment's pod count (the chart's Role on
 deployments/scale), never what runs in it.
 """
 
@@ -27,21 +27,22 @@ from typing import Any
 
 import httpx
 
-URL_ENV, KEY_ENV = "VALXEL_RECOVER_URL", "VALXEL_RECOVER_API_KEY"
-SCALE_ENV, MAX_ENV, IDLE_ENV = "VALXEL_RECOVER_DEPLOYMENT", "VALXEL_RECOVER_MAX_PODS", "VALXEL_RECOVER_IDLE_S"
+URL_ENV, KEY_ENV = "VALXEL_ESTATE_MAPPER_URL", "VALXEL_ESTATE_MAPPER_API_KEY"
+SCALE_ENV, MAX_ENV, IDLE_ENV = (
+    "VALXEL_ESTATE_MAPPER_DEPLOYMENT", "VALXEL_ESTATE_MAPPER_MAX_PODS", "VALXEL_ESTATE_MAPPER_IDLE_S")
 
 
-class RecoverError(RuntimeError):
-    """Recover refused or couldn't be reached."""
+class EstateMapperError(RuntimeError):
+    """Estate Mapper refused or couldn't be reached."""
 
 
-class RecoverScale:
-    """Recover's pod count, through the cluster's API: `namespace/deployment`, its scale subresource only."""
+class EstateMapperScale:
+    """Estate Mapper's pod count, through the cluster's API: `namespace/deployment`, its scale subresource only."""
 
     def __init__(self, ref: str, max_pods: int = 4, idle_s: float = 900.0, *, kube: Any = None) -> None:
         self.ns, _, self.name = ref.partition("/")
         if not (self.ns and self.name):
-            raise RecoverError(f"{SCALE_ENV} must be <namespace>/<deployment>: {ref!r}")
+            raise EstateMapperError(f"{SCALE_ENV} must be <namespace>/<deployment>: {ref!r}")
         self.max_pods, self.idle_s = max(1, max_pods), idle_s
         if kube is None:
             from ..dataplanes import KubernetesJobs
@@ -77,17 +78,17 @@ class RecoverScale:
         return self.pods()
 
 
-class RecoverClient:
+class EstateMapperClient:
     def __init__(self, url: str, key: str, *, timeout: float = 30.0, transport: Any = None,
-                 scale: RecoverScale | None = None, ready_s: float = 180.0) -> None:
-        if not url.startswith(("https://", "http://localhost", "http://127.0.0.1", "http://recover")):
-            raise RecoverError(f"{URL_ENV} must be https (or a local or in-cluster address): {url!r}")
+                 scale: EstateMapperScale | None = None, ready_s: float = 180.0) -> None:
+        if not url.startswith(("https://", "http://localhost", "http://127.0.0.1", "http://estate-mapper")):
+            raise EstateMapperError(f"{URL_ENV} must be https (or a local or in-cluster address): {url!r}")
         self.url, self._key, self.timeout, self.transport = url.rstrip("/"), key, timeout, transport
         self.scale, self.ready_s = scale, ready_s
         self._up_until = 0.0
 
     def _up(self) -> None:
-        """At least one pod, answering: started from none when the tool needs Recover."""
+        """At least one pod, answering: started from none when the tool needs Estate Mapper."""
         if self.scale is None or time.monotonic() < self._up_until:
             return
         self.scale.last_used = time.monotonic()
@@ -103,7 +104,7 @@ class RecoverClient:
             except httpx.HTTPError:
                 pass
             if time.monotonic() > deadline:
-                raise RecoverError(f"Recover didn't start within {self.ready_s:.0f}s")
+                raise EstateMapperError(f"Estate Mapper didn't start within {self.ready_s:.0f}s")
             time.sleep(2)
 
     def _call(self, method: str, path: str, workspace: str, **kw) -> Any:
@@ -113,16 +114,16 @@ class RecoverClient:
             with httpx.Client(timeout=self.timeout, transport=self.transport) as c:
                 r = c.request(method, self.url + path, headers=headers, **kw)
         except httpx.HTTPError as exc:
-            raise RecoverError(f"Recover can't be reached: {type(exc).__name__}") from exc
+            raise EstateMapperError(f"Estate Mapper can't be reached: {type(exc).__name__}") from exc
         if r.status_code >= 400:
-            raise RecoverError(f"Recover answered {r.status_code} to {method} {path}: {r.text[:300]}")
+            raise EstateMapperError(f"Estate Mapper answered {r.status_code} to {method} {path}: {r.text[:300]}")
         return r.json() if r.content else None
 
     def start(
         self, workspace: str, repos: list[str], credentials: dict[str, str], *, data_class: str = "general"
     ) -> dict:
         scope = [{"repo": f"https://github.com/{r}.git"} for r in repos]
-        if self.scale is not None:  # one more recovery running: one more pod, up to the cap
+        if self.scale is not None:  # one more mapping running: one more pod, up to the cap
             self._up()
             self.scale.at_least(self.scale.pods() + 1)
         return self._call(
@@ -141,9 +142,9 @@ class RecoverClient:
         return self._call("GET", "/v1/estate/plan", workspace, params={"domain": domain, "program": program})
 
 
-class StubRecover:
-    """Stub mode's Recover: every job finishes at once, and each repo's org is its domain (the
-    workspace's prefix stripped), as Recover's one-organization-per-domain layout does."""
+class StubEstateMapper:
+    """Stub mode's Estate Mapper: every job finishes at once, and each repo's org is its domain (the
+    workspace's prefix stripped), as Estate Mapper's one-organization-per-domain layout does."""
 
     def __init__(self) -> None:
         self.jobs: dict[tuple[str, str], dict] = {}
@@ -164,7 +165,7 @@ class StubRecover:
         try:
             return self.jobs[(workspace, job_id)]
         except KeyError as exc:
-            raise RecoverError("Recover answered 404: no such job") from exc
+            raise EstateMapperError("Estate Mapper answered 404: no such job") from exc
 
     def draft(self, workspace: str, *, prefix: str = "", overrides: Mapping[str, str] | None = None) -> dict:
         domains: dict[str, dict] = {}
@@ -212,17 +213,17 @@ def _domain(org: str, prefix: str) -> str:
     return re.sub(r"[^a-z0-9-]+", "-", did.lower()).strip("-")[:40] or "unassigned"
 
 
-def recover_client(env: Mapping[str, str] | None = None, *, stub: bool = False):
-    """The configured Recover, the stub in stub mode, or None (adoption isn't set up here)."""
+def estate_mapper_client(env: Mapping[str, str] | None = None, *, stub: bool = False):
+    """The configured Estate Mapper, the stub in stub mode, or None (adoption isn't set up here)."""
     from ..secret_ring import current
 
     env = env if env is not None else os.environ
     if env.get(URL_ENV):
         key = current(KEY_ENV, env)
         if not key:
-            raise RecoverError(f"{URL_ENV} is set but {KEY_ENV} isn't in the secret store")
+            raise EstateMapperError(f"{URL_ENV} is set but {KEY_ENV} isn't in the secret store")
         scale = None
         if env.get(SCALE_ENV):
-            scale = RecoverScale(env[SCALE_ENV], int(env.get(MAX_ENV) or 4), float(env.get(IDLE_ENV) or 900))
-        return RecoverClient(env[URL_ENV], key, scale=scale)
-    return StubRecover() if stub else None
+            scale = EstateMapperScale(env[SCALE_ENV], int(env.get(MAX_ENV) or 4), float(env.get(IDLE_ENV) or 900))
+        return EstateMapperClient(env[URL_ENV], key, scale=scale)
+    return StubEstateMapper() if stub else None

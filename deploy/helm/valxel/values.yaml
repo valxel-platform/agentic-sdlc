@@ -238,19 +238,19 @@ gateway:
     callerNamespace: valxel-rehearsal
     callerApp: release-rehearsal
 
-# --- Recover (templates/recover.yaml): reads existing code for recoveries. Stateless, on Postgres;
-# the tool runs 0 pods until a recovery starts, up to maxPods while recoveries run.
-recover:
+# --- Estate Mapper (templates/estate-mapper.yaml): reads existing code for mappings. Stateless, on Postgres;
+# the tool runs 0 pods until a mapping starts, up to maxPods while mappings run.
+estateMapper:
   enabled: false
-  image: {repository: ghcr.io/valxel-adoption/recover, digest: "", ref: ""}   # ref: the recover_image pin
+  image: {repository: ghcr.io/valxel-adoption/estate-mapper, digest: "", ref: ""}   # ref: the estate_mapper_image pin
   maxPods: 4
-  idleMinutes: 15                  # no recovery running for this long: back to 0 pods
-  workers: 2                       # recoveries one pod runs at once
-  existingSecret: valxel-recover   # VALXEL_RECOVER_API_KEY, VALXEL_RECOVER_DATABASE_URL, VALXEL_LLM_GATEWAY_API_KEY
+  idleMinutes: 15                  # no mapping running for this long: back to 0 pods
+  workers: 2                       # mappings one pod runs at once
+  existingSecret: valxel-estate-mapper   # VALXEL_ESTATE_MAPPER_API_KEY, VALXEL_ESTATE_MAPPER_DATABASE_URL, VALXEL_LLM_GATEWAY_API_KEY
   # With externalSecrets on, that Secret made from the store, as an externalSecrets.items entry
   # without `secret` (key: a JSON secret; data and template: single values and keys built from them).
   externalSecret: {}
-  gatewayKeySha256: ""             # required when enabled: Recover's gateway key, hashed
+  gatewayKeySha256: ""             # required when enabled: Estate Mapper's gateway key, hashed
   budgetUsdPerDay: 100
   scratchSize: 20Gi                # clones, per pod
   resources: {requests: {cpu: 500m, memory: 1Gi}, limits: {memory: 4Gi}}

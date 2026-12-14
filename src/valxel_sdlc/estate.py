@@ -74,8 +74,8 @@ _KNOWN = ("id", "name", "org", "owners", "product", "level", "purpose")
 
 def parse_domain(text: str, path: str = "") -> dict | None:
     """One domains/<id>.yaml: id, name, org, owners, product (registry id; "" at L0), level, purpose,
-    and whatever Recover recorded beside them (repos, depends_on, record_supports, ...), kept as is.
-    Recover's older drafts said `organization` for `org`."""
+    and whatever Estate Mapper recorded beside them (repos, depends_on, record_supports, ...), kept as is.
+    Estate Mapper's older drafts said `organization` for `org`."""
     try:
         raw = yaml.safe_load(text or "") or {}
     except yaml.YAMLError:
@@ -146,7 +146,7 @@ def to_set_up(services, workspace: str) -> list[dict]:
 
 
 def setup_context(services, workspace: str, domain: str) -> tuple[dict, str]:
-    """A raised domain to set up: its map entry, and what Recover found in its code (repos, catalog)
+    """A raised domain to set up: its map entry, and what Estate Mapper found in its code (repos, catalog)
     as text for the agents. That text came from the customer's code, so callers wrap it as untrusted."""
     d = domain_entry(services, workspace, domain)
     if d.get("product"):
@@ -159,7 +159,7 @@ def setup_context(services, workspace: str, domain: str) -> tuple[dict, str]:
     catalog = src.read(ptr.org, ptr.repo, f"{DOMAINS_DIR}/{domain}/catalog.yaml", sha, optional=True) or ""
     repos = [str(r.get("repo") or "") if isinstance(r, dict) else str(r) for r in d.get("repos") or []]
     deps = ", ".join(d.get("depends_on") or []) or "nothing"
-    text = (f"Existing code for domain {domain} (raised to {d['level']}), as Recover read it.\n"
+    text = (f"Existing code for domain {domain} (raised to {d['level']}), as Estate Mapper read it.\n"
             f"Repos: {', '.join(repos) or 'none listed'}\nDepends on: {deps}\n"
             f"Purpose: {d.get('purpose') or 'not recorded'}\n\nCatalog:\n{catalog[:20000] or 'none recorded'}")
     return d, text
@@ -274,7 +274,7 @@ def creation_files(
     catalogs: dict[str, dict] | None = None,
 ) -> dict[str, str]:
     """The new estate repo's first files: estate.yaml, and a map entry for each domain: those the
-    registry has in the workspace (delivered domains), and those Recover drafted (`domains`, at L0,
+    registry has in the workspace (delivered domains), and those Estate Mapper drafted (`domains`, at L0,
     with their catalogs beside them until each domain has a governance repo of its own)."""
     files = {
         ESTATE_FILE: yaml.safe_dump(
@@ -349,13 +349,13 @@ def create(
     pull request adding it to the tool's registry. Each step is recorded; a failed one doesn't stop
     the others, and running it again skips what's done.
 
-    `backed_by` is the thread whose approval stands behind it (a recovery's domain map gate, or an
+    `backed_by` is the thread whose approval stands behind it (a mapping's domain map gate, or an
     inception's product gate): the provisioning worker creates the repo only against that approval
     (security S4). Without it (an operator's `valxel estate create`), the GitHub client it's given
     creates the repo."""
     settings, gh = services.settings, services.github
     if not domains_in(settings, workspace) and not domains:
-        raise EstateError(f"No products are registered in {workspace}, and no recovered domains were given")
+        raise EstateError(f"No products are registered in {workspace}, and no mapped domains were given")
     if estate_of(settings, workspace) is not None:
         raise EstateError(f"{workspace} has an estate already: {estate_of(settings, workspace).full_name}")
     if not architects:
