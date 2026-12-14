@@ -247,7 +247,9 @@ recover:
   idleMinutes: 15                  # no recovery running for this long: back to 0 pods
   workers: 2                       # recoveries one pod runs at once
   existingSecret: valxel-recover   # VALXEL_RECOVER_API_KEY, VALXEL_RECOVER_DATABASE_URL, VALXEL_LLM_GATEWAY_API_KEY
-  externalSecretKey: ""            # with externalSecrets on: the store's JSON secret that Secret is made from
+  # With externalSecrets on, that Secret made from the store, as an externalSecrets.items entry
+  # without `secret` (key: a JSON secret; data and template: single values and keys built from them).
+  externalSecret: {}
   gatewayKeySha256: ""             # required when enabled: Recover's gateway key, hashed
   budgetUsdPerDay: 100
   scratchSize: 20Gi                # clones, per pod

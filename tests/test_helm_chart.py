@@ -434,5 +434,10 @@ def test_recover_starts_with_no_pods_and_the_tool_may_change_only_its_pod_count(
     assert policy["callers"]["recover"]["key_sha256"] == "d" * 64
     ingress = by[("NetworkPolicy", "recover")]["spec"]["ingress"][0]["from"][0]["podSelector"]
     assert ingress["matchExpressions"][0]["values"] == ["valxel-sdlc", "valxel-sdlc-worker"]
+    assert ("ExternalSecret", "valxel-recover") not in by  # none unless asked for
+    docs = _render("recover.enabled=true", "recover.image.ref=" + ref, "recover.gatewayKeySha256=" + "d" * 64,
+                   "externalSecrets.enabled=true", "recover.externalSecret.key=valxel/tools/recover/env")
+    es = next(d for d in docs if d["kind"] == "ExternalSecret" and d["metadata"]["name"] == "valxel-recover")
+    assert es["spec"]["dataFrom"] == [{"extract": {"key": "valxel/tools/recover/env"}}]
     _render("recover.enabled=true", "recover.image.ref=" + ref, ok=False)  # no gateway key, no Recover
     assert ("Deployment", "recover") not in {(d["kind"], d["metadata"]["name"]) for d in _render()}

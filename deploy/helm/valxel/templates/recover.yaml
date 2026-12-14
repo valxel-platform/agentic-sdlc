@@ -153,21 +153,4 @@ spec:
       ports:
         - {port: 443, protocol: TCP}
         - {port: 5432, protocol: TCP}
-{{- if and .Values.externalSecrets.enabled .Values.recover.externalSecretKey }}
----
-# Its keys and database URL, from the store (a JSON secret of its own).
-apiVersion: external-secrets.io/v1
-kind: ExternalSecret
-metadata:
-  name: {{ .Values.recover.existingSecret }}
-  labels: {{- include "valxel.labels" . | nindent 4 }}
-spec:
-  refreshInterval: {{ .Values.externalSecrets.refreshInterval }}
-  secretStoreRef: {{- toYaml .Values.externalSecrets.storeRef | nindent 4 }}
-  target:
-    name: {{ .Values.recover.existingSecret }}
-  dataFrom:
-    - extract:
-        key: {{ .Values.recover.externalSecretKey }}
-{{- end }}
 {{- end }}
