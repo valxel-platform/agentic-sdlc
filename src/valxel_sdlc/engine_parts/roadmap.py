@@ -915,25 +915,40 @@ class RoadmapMixin:
         estate_org: str = "",
         created_by: str = "",
         background: bool = False,
+        mode: str = "",
+        previous: dict | None = None,
     ) -> str:
-        """Read a workspace's existing systems with Recover: a person approves the repos first."""
+        """Read a workspace's existing systems with Recover: a person approves the repos first. With no
+        repos and an estate_org, it creates the workspace's estate from its registered products instead
+        (mode "estate"); the refresh job passes mode "refresh" for repos an earlier recovery read."""
         import re
 
+        from .. import estate
         from ..integrations.recover import RecoverError
         from ..roadmap.recovery import PRODUCT_ID
 
-        if self.services.recover is None:
+        if not repos and estate_org:
+            mode = "estate"
+            if estate.estate_of(self.services.settings, workspace) is not None:
+                raise ValueError(f"{workspace} already has an estate")
+        elif self.services.recover is None:
             raise RecoverError("Recover isn't set up here (VALXEL_RECOVER_URL)")
         bad = [r for r in repos if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+", r)]
-        if not repos or bad:
+        if (not repos and mode != "estate") or bad:
             raise ValueError(f"Name repos as org/repo: {', '.join(bad) or 'none given'}")
-        if busy := self._estate_in_flight(workspace):
-            raise ValueError(
-                f"{busy} may create {workspace}'s estate and its registry pull request isn't merged yet: "
-                "start the next batch once it is, so the workspace doesn't get two estates"
-            )
-        title = f"Recover {len(repos)} repos in {', '.join(sorted({r.split('/', 1)[0] for r in repos}))}"
-        tid = self._new_id(PRODUCT_ID, "recovery", title, workspace=workspace)
+        title = (
+            f"Create {workspace}'s estate in {estate_org}"
+            if mode == "estate"
+            else f"{'Refresh' if mode == 'refresh' else 'Recover'} {len(repos)} repos in "
+            f"{', '.join(sorted({r.split('/', 1)[0] for r in repos}))}"
+        )
+        with self._create_lock:  # the check and the new thread together: two starts can't both pass it
+            if busy := self._estate_in_flight(workspace):
+                raise ValueError(
+                    f"{busy} may create {workspace}'s estate and its registry pull request isn't merged yet: "
+                    "start the next batch once it is, so the workspace doesn't get two estates"
+                )
+            tid = self._new_id_locked(PRODUCT_ID, "recovery", title, workspace)
         inp = {
             "recovery_id": tid,
             "product_id": PRODUCT_ID,
@@ -943,6 +958,9 @@ class RoadmapMixin:
             "repos": list(dict.fromkeys(repos)),
             "prefix": prefix,
             "estate_org": estate_org,
+            "estate_repo": f"{estate_org}/{estate.DEFAULT_REPO}" if mode == "estate" else "",
+            "mode": mode,
+            "previous": previous or {},
             "status": "awaiting_scope",
         }
         self.bus.publish({"type": "feature.created", "feature_id": tid, "product_id": PRODUCT_ID})
@@ -966,7 +984,7 @@ class RoadmapMixin:
                 return fid
             if status == "failed" and (self.pending(fid) or self.is_running(fid)):  # its retry gate is open
                 return fid
-            if status not in ("recorded", "dropped", "failed"):
+            if status not in ("recorded", "unchanged", "dropped", "failed"):
                 return fid
         return ""
 
@@ -977,9 +995,50 @@ class RoadmapMixin:
         out: dict[str, str] = {}
         for row in self._rows(PRODUCT_ID, "recovery"):
             s = self._state(row["feature_id"])
-            if s.get("workspace") == workspace and s.get("status") == "recorded":
+            if s.get("workspace") == workspace and s.get("status") in ("recorded", "unchanged"):
                 out |= dict.fromkeys(s.get("repos") or [], row["feature_id"])
         return [{"repo": r, "recovery": rid} for r, rid in sorted(out.items())]
+
+    def refresh_recoveries(self) -> list[str]:
+        """Daily: re-read the repos recorded recoveries cover that have new commits since. Their
+        approvers already approved reading them; a person is asked only if the domain map changes."""
+        from ..roadmap.recovery import PRODUCT_ID
+
+        last: dict[str, dict] = {}  # workspace -> repo -> the latest recovery that read it
+        newest: dict[str, dict] = {}  # workspace -> its latest recovery (rows come oldest first)
+        for row in self._rows(PRODUCT_ID, "recovery"):
+            s = self._state(row["feature_id"])
+            if s.get("status") in ("recorded", "unchanged") and s.get("mode") != "estate":
+                newest[s["workspace"]] = s
+                for r in s.get("repos") or []:
+                    last.setdefault(s["workspace"], {})[r] = s
+        started = []
+        for ws, repos in sorted(last.items()):
+            changed = [r for r, s in sorted(repos.items()) if self._moved(r, (s.get("heads") or {}).get(r, ""))]
+            if not changed:
+                continue
+            try:
+                started.append(
+                    self.create_recovery(
+                        workspace=ws,
+                        repos=changed,
+                        prefix=newest[ws].get("prefix", ""),
+                        created_by="valxel (daily refresh)",
+                        mode="refresh",
+                        previous=newest[ws].get("domains") or {},
+                        background=True,
+                    )
+                )
+            except Exception as exc:  # noqa: BLE001 - one recovery still in flight there, or Recover down: tomorrow
+                log.info("refresh of %s skipped: %s", ws, exc)
+        return started
+
+    def _moved(self, repo: str, sha: str) -> bool:
+        try:
+            now = self.services.github.head_sha(repo=repo) or ""
+        except Exception:  # noqa: BLE001 - can't tell: leave it for tomorrow
+            return False
+        return bool(now) and now != sha
 
     def recovery_summaries(self, workspaces: list[str] | None = None) -> list[dict]:
         from ..roadmap.recovery import PRODUCT_ID

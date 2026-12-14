@@ -290,7 +290,14 @@ products:
   read. A job cut off by a Recover restart is marked failed when Recover starts again, and one that
   stops making progress for 30 minutes counts as stalled; either way the recovery's `retry` gate
   starts it again, and Recover's cache keeps what it had already mapped. Until a workspace's estate
-  is registered, it takes one recovery at a time.
+  is registered, it takes one recovery at a time. Once a day the tool re-reads the repos recoveries
+  recorded that have new commits; it asks the Architecture group only if the domain map changes.
+- **Setting up a raised domain.** A domain its owners raise above L0 shows under "Domains to set up" on
+  the Recoveries page; a workspace admin starts its inception there. The agents write its brief and
+  architecture from what Recover found, and the product gate approves before its governance is created;
+  its map entry keeps its repos, dependencies and level and gains the product.
+- **Creating the estate from settings.** A workspace admin names the org on the workspace's Groups tab;
+  the Architecture group approves, then the tool creates it with the workspace's products as domains.
 - **Keeping it in step.** The domain map is the source. `valxel estate check` (and the watcher's
   daily `check_estates`, which tells the operators when it starts and stops failing) reports a
   registry line with no map entry, an organization that differs, a map entry naming a product that
