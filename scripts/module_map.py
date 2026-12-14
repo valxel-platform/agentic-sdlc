@@ -57,10 +57,11 @@ CAPS = [
         "selfeval",
         "Self-evaluation",
         "Replays the tool's own agents on real cases: config evals, coder and reviewer evals, injection suites,"
-        " drift and health; rehearses its own releases against a copy of its database, and watches them once"
+        " drift and health; rehearses its own releases against a copy of its database, evaluates them at release,"
+        " and watches them once"
         " deployed.",
         ["evals", "code_evals", "code_eval_runner", "coder_injection", "injection", "drift", "health", "flows",
-         "what_changed", "rehearsal", "post_deploy"],
+         "what_changed", "rehearsal", "release_evals", "post_deploy"],
     ),
     (
         "root",

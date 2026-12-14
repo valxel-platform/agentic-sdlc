@@ -310,8 +310,8 @@ def known_gaps(services) -> list[str]:
     """What runs, but can't be checked: strict mode warns about these and starts anyway."""
     out = []
     if not env_value("VALXEL_CONFIG_REPO"):
-        out.append("VALXEL_CONFIG_REPO is not set: changes to models and settings aren't evaluated against past "
-                   "work before they merge")
+        out.append("VALXEL_CONFIG_REPO is not set: registry and estate changes can't be proposed as pull "
+                   "requests to the deployment's config")
     s = services.settings
     from .models import available_roles, optional_roles
 

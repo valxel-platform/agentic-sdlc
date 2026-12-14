@@ -873,7 +873,7 @@ layers, its JSON reply, its caps) is the same whichever vendor runs it.
 
   **The plugin pin is config.** Moving `knowledge_work_plugins.ref` in `config/plugins.yaml`
   changes every agent's instructions, so it goes the way a model or prompt change does: a pull
-  request to the config repo, replayed against past documents (`valxel / evals`), and if wanted
+  request to the config repo, evaluated when its release is proposed (`release_evals.py`), and if wanted
   the canary. A config that pins a commit other than the image's (an eval run's candidate, the
   canary) gets its own copy at that commit, fetched once from GitHub and laid out by
   `plugins/prepare.sh` like the image's. The Dockerfile's `KNOWLEDGE_WORK_PLUGINS_REF` names the

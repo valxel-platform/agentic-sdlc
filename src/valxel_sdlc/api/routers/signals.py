@@ -44,7 +44,6 @@ def build(ctx: SimpleNamespace) -> APIRouter:
     api = APIRouter()
     eng = ctx.eng
     current_user = ctx.current_user
-    config_gate = ctx.config_gate
     independent_review = ctx.independent_review
     member_of = ctx.member_of
     confirm_decider = ctx.confirm_decider
@@ -513,15 +512,9 @@ def build(ctx: SimpleNamespace) -> APIRouter:
             *[b.get("name") for b in event.get("branches") or [] if isinstance(b, dict)],
         }
         features = {b.split("/", 1)[1] for b in branches if b and b.startswith("feature/")}
-        gate = config_gate()
         pr = event.get("pull_request") or {}
-        if (gate is not None and request.headers.get("x-github-event") == "pull_request"
-                and (event.get("repository") or {}).get("full_name") == gate.config_repo
-                and event.get("action") in ("opened", "synchronize", "reopened") and pr.get("head", {}).get("sha")):
-            # A change to the tool's config: replay past documents under it before it merges.
-            run = gate.start(pr["head"]["sha"], (pr.get("base") or {}).get("sha", ""),
-                             requested_by=(pr.get("user") or {}).get("login", ""))
-            return {"event": "pull_request", "eval_run": run["id"]}
+        # A config repo pull request isn't replayed here any more: config ships as a pinned image and is
+        # evaluated at release, outside the serving tool (valxel_sdlc.release_evals).
         kind = request.headers.get("x-github-event", "")
         if kind == "status" and event.get("context") == "valxel/image":
             # A publish workflow signed a new image: propose its release (valxel_sdlc.release_proposals).

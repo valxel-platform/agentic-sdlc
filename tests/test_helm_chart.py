@@ -385,3 +385,33 @@ def test_on_azure_the_agent_collector_sends_to_application_insights():
 ])
 def test_the_agent_collector_says_what_it_is_missing(sets, says):
     assert says in _render(*sets, *COLLECTOR, ok=False)
+
+
+def test_the_eval_gateway_is_apart_from_the_serving_one_and_only_the_rehearsal_reaches_it():
+    docs = _render("gateway.eval.enabled=true", "gateway.eval.keySha256=" + "a" * 64)
+    by = {(d["kind"], d["metadata"]["name"]): d for d in docs}
+    pods = dict(_pods(docs))
+    env = {e["name"]: e for e in pods["valxel-llm-gateway-eval"]["containers"][0]["env"]}
+    assert env["GATEWAY_ENVIRONMENT"]["value"] == "eval"
+    assert env["ANTHROPIC_API_KEY"]["valueFrom"]["secretKeyRef"]["name"] == "valxel-llm-gateway-eval"
+    serving = {e["name"]: e for e in pods["valxel-llm-gateway"]["containers"][0]["env"]}
+    assert serving["ANTHROPIC_API_KEY"]["valueFrom"]["secretKeyRef"]["name"] == "valxel-llm-gateway"
+    policy = yaml.safe_load(by[("ConfigMap", "valxel-llm-gateway-eval-policy")]["data"]["policy.yaml"])
+    main = yaml.safe_load(by[("ConfigMap", "valxel-llm-gateway-policy")]["data"]["policy.yaml"])
+    assert set(policy["callers"]) == {"release-evals"}
+    assert policy["providers"] == main["providers"] and policy["pricing"] == main["pricing"]
+    ingress = by[("NetworkPolicy", "valxel-llm-gateway-eval")]["spec"]["ingress"][0]["from"][0]
+    assert ingress["namespaceSelector"]["matchLabels"] == {"kubernetes.io/metadata.name": "valxel-rehearsal"}
+    assert "release-evals" not in main["callers"]
+    _render("gateway.eval.enabled=true", ok=False)  # no key, no eval gateway
+
+
+def test_a_pinned_config_image_is_the_config_every_tool_process_reads():
+    ref = "ghcr.io/valxel-platform/sdlc-config:main@sha256:" + "b" * 64
+    pods = dict(_pods(_render("configImage.ref=" + ref)))
+    for name in ("valxel-api", "valxel-worker", "valxel-provisioner"):
+        spec = pods[name]
+        assert spec["initContainers"][0]["image"] == ref, name
+        env = {e["name"]: e.get("value") for e in spec["containers"][0]["env"]}
+        assert env["VALXEL_CONFIG_DIR"] == "/etc/valxel/config", name
+    assert "VALXEL_CONFIG_DIR" not in {e["name"] for e in dict(_pods(_render()))["valxel-api"]["containers"][0]["env"]}
