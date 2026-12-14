@@ -215,6 +215,7 @@ class WatchingMixin:
 
         return [
             Job("recover_stranded", self.recover_stranded, 60),  # threads a replica dropped (recovery.py)
+            Job("scale_recover", self.scale_recover, 300, stale_hours=1),  # type: ignore[attr-defined]  # (roadmap.py)
             Job("publish_audit", self.services.audit.relay, 0, stale_hours=1),  # the outbox, to the audit sink
             Job("check_tool_metrics", self._metrics_checker().run, 300, stale_hours=1),  # alerts (metrics.py)
             # Alerts sent while the tool couldn't receive them, and resolutions it missed (T-196).

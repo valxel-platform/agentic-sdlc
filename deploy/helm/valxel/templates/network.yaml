@@ -144,6 +144,7 @@ spec:
     - fromEndpoints:
         - matchLabels: {app: valxel-sdlc}
         - matchLabels: {app: valxel-sdlc-worker}
+        - matchLabels: {app: recover}    # templates/recover.yaml, its own caller
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: {{ $ns }}
             app: agent-session
@@ -284,7 +285,7 @@ spec:
     - from:
         - podSelector:
             matchExpressions:
-              - {key: app, operator: In, values: [valxel-sdlc, valxel-sdlc-worker]}
+              - {key: app, operator: In, values: [valxel-sdlc, valxel-sdlc-worker, recover]}
         - namespaceSelector:
             matchLabels: {kubernetes.io/metadata.name: {{ $ns }}}
           podSelector:

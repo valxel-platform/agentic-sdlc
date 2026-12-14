@@ -981,6 +981,14 @@ class RoadmapMixin:
                 out |= dict.fromkeys(s.get("repos") or [], row["feature_id"])
         return [{"repo": r, "recovery": rid} for r, rid in sorted(out.items())]
 
+    def scale_recover(self) -> int | None:
+        """Recover's pods back to none once no recovery has been reading code for its idle time
+        (integrations/recover.py). Only ever down to none: a pod taken away mid-job would interrupt it."""
+        scale = getattr(self.services.recover, "scale", None)
+        if scale is None:
+            return None
+        return scale.idle(sum(1 for r in self.recovery_summaries() if r["status"] == "recovering"))
+
     def recovery_summaries(self, workspaces: list[str] | None = None) -> list[dict]:
         from ..roadmap.recovery import PRODUCT_ID
 

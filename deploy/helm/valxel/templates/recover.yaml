@@ -1,0 +1,173 @@
+{{- if .Values.recover.enabled }}
+{{- $name := "recover" -}}
+{{- $inst := .Release.Name -}}
+{{- /* The pod count is the tool's: kept as it is on upgrade, 0 on the first install. */ -}}
+{{- $live := lookup "apps/v1" "Deployment" .Release.Namespace $name -}}
+{{- $replicas := 0 -}}
+{{- if $live }}{{- $replicas = $live.spec.replicas | default 0 -}}{{- end }}
+# Recover (valxel-adoption/recover; integrations/recover.py): reads existing code and drafts an
+# estate's domains. Stateless: its store is Postgres (VALXEL_RECOVER_DATABASE_URL), row-level security
+# keeps workspaces apart, so any pod serves any workspace. The tool runs none until a recovery starts,
+# up to recover.maxPods while recoveries run, and none again once they're idle: it may change this
+# Deployment's pod count and nothing else (the Role below).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels: {{- include "valxel.labels" . | nindent 4 }}
+spec:
+  replicas: {{ $replicas }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ $inst }}
+      app: recover
+  template:
+    metadata:
+      labels:
+        {{- include "valxel.labels" . | nindent 8 }}
+        app: recover
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext: {{- include "valxel.podSecurity" . | nindent 8 }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      # A pod stopped mid-job loses only that job's lease; the tool retries it on another pod.
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: recover
+          image: {{ include "valxel.digest" (dict "what" "recover.image" "image" .Values.recover.image) }}
+          args: ["serve", "--host", "0.0.0.0", "--port", "8080", "--live"]
+          ports:
+            - name: http
+              containerPort: 8080
+          envFrom:
+            # VALXEL_RECOVER_API_KEY (the tool's key for Recover), VALXEL_RECOVER_DATABASE_URL (its
+            # own login, not a superuser), VALXEL_LLM_GATEWAY_API_KEY (its caller key at the gateway).
+            - secretRef:
+                name: {{ .Values.recover.existingSecret }}
+          env:
+            - name: VALXEL_LLM_GATEWAY_URL
+              value: http://{{ include "valxel.gateway" . }}:8080
+            - name: VALXEL_RECOVER_JOB_WORKERS
+              value: {{ .Values.recover.workers | quote }}
+            - name: HOME
+              value: /data
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 20
+            failureThreshold: 6
+          resources: {{- toYaml .Values.recover.resources | nindent 12 }}
+          securityContext: {{- include "valxel.containerSecurity" . | nindent 12 }}
+          volumeMounts:
+            - name: scratch   # clones, gone with the pod: a resumed job clones again
+              mountPath: /data
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: scratch
+          emptyDir: {sizeLimit: {{ .Values.recover.scratchSize }}}
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels: {{- include "valxel.labels" . | nindent 4 }}
+spec:
+  selector:
+    app.kubernetes.io/instance: {{ $inst }}
+    app: recover
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+# The tool's processes may read and change Recover's pod count, and nothing else about it: the scale
+# subresource can't change the image or the pod spec.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "valxel.name" . }}-scale-recover
+  labels: {{- include "valxel.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments/scale"]
+    resourceNames: [{{ $name }}]
+    verbs: ["get", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "valxel.name" . }}-scale-recover
+  labels: {{- include "valxel.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "valxel.name" . }}-scale-recover
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "valxel.name" . }}
+    namespace: {{ .Release.Namespace }}
+---
+# In: only the tool's processes. Out: DNS, the gateway, its database, and GitHub over 443 (clones, with
+# the read-only token the tool minted for the job).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}
+  labels: {{- include "valxel.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ $inst }}
+      app: recover
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - {key: app, operator: In, values: [valxel-sdlc, valxel-sdlc-worker]}
+      ports:
+        - {port: 8080, protocol: TCP}
+  egress:
+    - ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: {{ $inst }}
+              app: llm-gateway
+      ports:
+        - {port: 8080, protocol: TCP}
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [169.254.169.254/32]
+      ports:
+        - {port: 443, protocol: TCP}
+        - {port: 5432, protocol: TCP}
+{{- if and .Values.externalSecrets.enabled .Values.recover.externalSecretKey }}
+---
+# Its keys and database URL, from the store (a JSON secret of its own).
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: {{ .Values.recover.existingSecret }}
+  labels: {{- include "valxel.labels" . | nindent 4 }}
+spec:
+  refreshInterval: {{ .Values.externalSecrets.refreshInterval }}
+  secretStoreRef: {{- toYaml .Values.externalSecrets.storeRef | nindent 4 }}
+  target:
+    name: {{ .Values.recover.existingSecret }}
+  dataFrom:
+    - extract:
+        key: {{ .Values.recover.externalSecretKey }}
+{{- end }}
+{{- end }}

@@ -75,6 +75,13 @@ class RecoveryState(TypedDict, total=False):
     gate_decisions: Annotated[list[dict], operator.add]
     events: Annotated[list[dict], operator.add]
     record: Annotated[dict, last]
+    auto_retries: Annotated[int, last]  # jobs started again because their Recover pod stopped
+
+
+# Recover fails a job this way when its pod stopped mid-job (a scale-down, a node gone): nothing went
+# wrong with the job itself, so it starts again once by itself, before asking a person.
+INTERRUPTED = "interrupted:"
+AUTO_RETRIES = 1
 
 
 def _decide(raw) -> dict:
@@ -169,6 +176,14 @@ def wait_job(services, state: RecoveryState) -> Command:
         }
     )
     job = res.get("job") or {}
+    reason = str(res.get("reason") or job.get("error") or "")
+    retried = state.get("auto_retries") or 0
+    if res.get("status") != "success" and reason.startswith(INTERRUPTED) and retried < AUTO_RETRIES:
+        return Command(
+            goto="start",
+            update={"job": job, "auto_retries": retried + 1,
+                    "events": [event("wait", "job_interrupted", reason)]},
+        )
     if res.get("status") != "success":
         return Command(
             goto="retry_gate",
@@ -324,6 +339,25 @@ def _entries(state: Any) -> list[dict]:
 
 
 def record(services, state: RecoveryState) -> dict:
+    """One recovery at a time writes a workspace's estate (recoveries run in parallel up to here):
+    two creating it, or two opening its domain map's pull request at once, would collide."""
+    import time
+
+    cluster, lease = getattr(services, "cluster", None), None
+    if cluster is not None:
+        deadline = time.monotonic() + 300
+        while (lease := cluster.lock(f"estate-record:{state['workspace']}")) is None:
+            if time.monotonic() > deadline:
+                return _failed(TimeoutError("another recovery is still recording this workspace's estate"))
+            time.sleep(2)
+    try:
+        return _record(services, state)
+    finally:
+        if lease is not None:
+            lease.release()
+
+
+def _record(services, state: RecoveryState) -> dict:
     ws, domains = state["workspace"], state.get("domains") or {}
     approver = next(
         (g["approver"] for g in reversed(state.get("gate_decisions") or []) if g.get("gate") == "domains"), ""

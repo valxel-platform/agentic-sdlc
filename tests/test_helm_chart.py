@@ -415,3 +415,24 @@ def test_a_pinned_config_image_is_the_config_every_tool_process_reads():
         env = {e["name"]: e.get("value") for e in spec["containers"][0]["env"]}
         assert env["VALXEL_CONFIG_DIR"] == "/etc/valxel/config", name
     assert "VALXEL_CONFIG_DIR" not in {e["name"] for e in dict(_pods(_render()))["valxel-api"]["containers"][0]["env"]}
+
+
+def test_recover_starts_with_no_pods_and_the_tool_may_change_only_its_pod_count():
+    ref = "ghcr.io/valxel-adoption/recover:main@sha256:" + "c" * 64
+    docs = _render("recover.enabled=true", "recover.image.ref=" + ref, "recover.gatewayKeySha256=" + "d" * 64)
+    by = {(d["kind"], d["metadata"]["name"]): d for d in docs}
+    dep = by[("Deployment", "recover")]
+    assert dep["spec"]["replicas"] == 0 and dep["spec"]["template"]["spec"]["containers"][0]["image"] == ref
+    assert dep["spec"]["template"]["spec"]["automountServiceAccountToken"] is False
+    rules = by[("Role", "valxel-scale-recover")]["rules"]
+    assert rules == [{"apiGroups": ["apps"], "resources": ["deployments/scale"], "resourceNames": ["recover"],
+                      "verbs": ["get", "patch"]}]
+    settings = next(d for d in docs if d["kind"] == "ConfigMap" and d["metadata"]["name"].endswith("-settings"))["data"]
+    assert settings["VALXEL_RECOVER_URL"] == "http://recover:8080"
+    assert settings["VALXEL_RECOVER_DEPLOYMENT"].endswith("/recover") and settings["VALXEL_RECOVER_MAX_PODS"] == "4"
+    policy = yaml.safe_load(by[("ConfigMap", "valxel-llm-gateway-policy")]["data"]["policy.yaml"])
+    assert policy["callers"]["recover"]["key_sha256"] == "d" * 64
+    ingress = by[("NetworkPolicy", "recover")]["spec"]["ingress"][0]["from"][0]["podSelector"]
+    assert ingress["matchExpressions"][0]["values"] == ["valxel-sdlc", "valxel-sdlc-worker"]
+    _render("recover.enabled=true", "recover.image.ref=" + ref, ok=False)  # no gateway key, no Recover
+    assert ("Deployment", "recover") not in {(d["kind"], d["metadata"]["name"]) for d in _render()}
