@@ -127,10 +127,6 @@ def build(ctx: SimpleNamespace) -> APIRouter:
         if product_id != scope.name or not repo:
             raise HTTPException(403, f"{body['agent']} isn't an agent of {scope.name}")
         cluster = eng().cluster
-        back = await run_in_threadpool(lambda: agent_evals.touch(cluster, scope.name, body["agent"],
-                                                                 body["environment"]))
-        if back:  # it had been reported quiet
-            await ingest([back])
         if body["kind"] in ("violation", "drift"):
             return await ingest([agent_evals.signal_of(scope.name, body)])
         if body["kind"] == "case":

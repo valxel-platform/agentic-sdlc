@@ -460,8 +460,8 @@ within budget).
   product's **eval case inbox** on the Support page, where the eval plan's approvers (security
   approvers for a safety case) accept it, which opens a pull request with a draft case, or drop it.
   Once a month the review raises thresholds production clearly beats. The grader is watched too:
-  alerts when it's down, silent while the agent runs, failing to send or read, or backed up, and a
-  signal from the tool when it has sent nothing for 36 hours.
+  the cloud's log alarms say when it's down, silent while the agent runs, failing to send or read,
+  or backed up, and reach on-call through the plane's alarm queue like any other alarm.
 - **What the product provides.** A test tenant and its seeder in dev and staging, and IdP clients
   for the driver (`agent:run agent:evals`), the test reviewer (`agent:review`) and the grader
   (`agent:evals-read`), with the stage's gateway key for the judge and the product's signals token,

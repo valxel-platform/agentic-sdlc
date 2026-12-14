@@ -69,7 +69,9 @@ G4 refuses a plan that can't reach its own thresholds.
   driver, the test reviewer and the grader, in its own vault; the tool holds none of them.
 - Content never leaves the product: spans and signals carry ids, rules and counts; the grader
   reads runs from the agent inside the product's account.
-- A grader that stops is silent, so it is watched like a service: its own metrics and traces, the
-  platform's alert rules for every agent (grader down, silent while the agent runs, signals failing,
-  a backlog, runs it can't read), and the tool's heartbeat (a signal after 36 hours without word).
+- A grader that stops is silent, so the platform watches it: the cloud's log alarms on fixed
+  markers the grader and the agent log (grader down, silent while the agent runs, signals failing,
+  runs it can't read, a backlog), from each agent's `agent-grader-alarms` Resource (platform-resources;
+  the tool adds one per agent, like an uptime check). They reach the tool through the plane's alarm
+  queue like every other alarm; the tool only listens. The grader's `/metrics` are for dashboards.
 - Canary comparison of prompt and model variants stays a follow-up.

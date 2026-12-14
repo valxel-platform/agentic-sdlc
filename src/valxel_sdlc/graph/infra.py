@@ -182,12 +182,17 @@ def realm_plan(services, state: FeatureState, snap, hld: str) -> list[dict]:
 
 UPTIME_TYPE = "uptime-check"
 UPTIME_PATH = "/auth/me"  # every BFF answers it with 200, signed in or not (template-bff AuthController)
+GRADER_TYPE = "agent-grader-alarms"
+# role -> (type, name suffix, outputs): what the platform watches on each component of that role
+WATCHED = {"bff": (UPTIME_TYPE, "uptime", {"id": "the cloud's check, from several places on the internet"}),
+           "agent": (GRADER_TYPE, "grader", {})}
 
 
 def uptime_plan(services, state: FeatureState, snap) -> list[dict]:
-    """Can people reach the product from outside (T-190): one uptime-check Resource per BFF, the
-    product's only way in, until OpenChoreo already runs it. The cloud's own checker requests the
-    BFF's address once uptime_addresses sets it."""
+    """What the platform watches, until OpenChoreo already runs it: one uptime-check Resource per BFF,
+    the product's only way in (T-190), whose checker requests the BFF's address once uptime_addresses
+    sets it; and one agent-grader-alarms Resource per agent, the cloud's log alarms on its eval grader
+    (ADR 0017). Both alarm through the plane's alarm queue."""
     from ..cloud import tags_for
     from ..repo_policy import component_name
 
@@ -197,18 +202,19 @@ def uptime_plan(services, state: FeatureState, snap) -> list[dict]:
     owner = _resource_owner(snap)
     out = []
     for r in snap.product.repos or []:
-        if r.role != "bff":
+        if r.role not in WATCHED:
             continue
+        kind, suffix, outputs = WATCHED[r.role]
         comp = component_name(snap.product, r.name)
-        name = f"{comp}-uptime"[:63].rstrip("-")
+        name = f"{comp}-{suffix}"[:63].rstrip("-")
         if name in existing:
             continue
         project, namespace = owner(r.name.split("/", 1)[-1])
-        out.append({"name": name, "type": UPTIME_TYPE, "project": project, "namespace": namespace, "owner": comp,
+        out.append({"name": name, "type": kind, "project": project, "namespace": namespace, "owner": comp,
                     "stateful": False, "sizes": {},
                     "parameters": {"component": comp, "tags": tags_for(cloud, {
                         "valxel:product": state["product_id"], "valxel:resource": name})},
-                    "outputs": {"id": "the cloud's check, from several places on the internet"}})
+                    "outputs": outputs})
     return out
 
 
