@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from valxel_sdlc.graph.infra import UPTIME_TYPE, uptime_addresses, uptime_plan
+from valxel_sdlc.graph.infra import GRADER_TYPE, UPTIME_TYPE, uptime_addresses, uptime_plan
 from valxel_sdlc.integrations.openchoreo import check_promotion
 
 
@@ -78,3 +78,17 @@ def test_no_https_address_means_nothing_checked_yet():
         oc = _OpenChoreo(url)
         assert uptime_addresses(SimpleNamespace(openchoreo=oc), _state("development", "agent:dev"), "dev") == ""
         assert oc.binds == []
+
+
+def test_each_agent_gets_its_graders_alarms_and_no_address():
+    """ADR 0017: the platform watches each agent's eval grader with the cloud's log alarms; nothing to
+    set per environment, so uptime_addresses leaves it alone."""
+    oc = _OpenChoreo("https://x.example")
+    snap = _snap(repos=(("acme/emr-agent", "agent"),))
+    [res] = uptime_plan(SimpleNamespace(openchoreo=oc), {"product_id": "EMR"}, snap)
+    assert (res["name"], res["type"], res["owner"]) == ("emr-agent-grader", GRADER_TYPE, "emr-agent")
+    assert res["outputs"] == {}
+    assert res["parameters"]["component"] == "emr-agent"
+    state = _state("development", "agent:dev")
+    state["deployments"]["resource:emr-bff-uptime"]["spec"]["type"] = GRADER_TYPE
+    assert uptime_addresses(SimpleNamespace(openchoreo=oc), state, "dev") == "" and oc.binds == []

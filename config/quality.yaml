@@ -18,6 +18,7 @@ sources:
   openchoreo-workflow: valxel_sdlc.quality.sources:OpenChoreoWorkflowTasks      # steps inside the OpenChoreo build
   acceptance-runs: valxel_sdlc.quality.sources:AcceptanceRuns                   # the product acceptance repo's run per feature
   screen-scans: valxel_sdlc.screens:ScreenScans                                 # axe and screenshots of the built screens
+  agent-evals: valxel_sdlc.ops.agent_evals:AgentEvalVerdicts                   # an agent's eval grader's verdict on the release
 
 # The recommended profile: a common industry baseline (OWASP SAMM / NIST SSDF practices, the
 # test pyramid). Tools in `match` are the defaults we suggest, not requirements.
@@ -42,13 +43,13 @@ suites:
     source: github-checks
     match: { checks: ["evals*"] }
     required: false             # required on agent repos by their branch ruleset (config/repos.yaml)
-  # An agent's evals on the release build (ops/evals.py, ADR 0017): every case k times against the
-  # real model, the red-team set included, judged against the eval plan approved at G4.
+  # An agent's evals on the release build (ops/evals.py, ADR 0017): the eval driver beside the
+  # deployed agent runs every case k times through its API on a test tenant, the red-team set
+  # included; its grader judges them against the eval plan approved at G4 and sends the verdict.
   evals-staging:
     kind: test
     stage: staging
-    source: github-checks
-    match: { checks: ["evals-staging*"] }
+    source: agent-evals
     applies_to: agent           # expected only from repos with the agent role
     required: true
   # A knowledge repo's golden set (valxel_sdlc.retrieval): recall of the expected passages, and

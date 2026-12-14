@@ -105,6 +105,69 @@ def build(ctx: SimpleNamespace) -> APIRouter:
             raise HTTPException(400, "Body is not JSON") from exc
         return await ingest(await within(scope, from_alertmanager(payload)))
 
+    @api.post("/signals/agent-evals", status_code=202)
+    async def agent_evals(request: Request) -> dict:
+        """A product agent's eval grader (template-agent evals/grader.py), with that product's signals
+        token: violations and drift become signals for the incident flow; cases go to the product's
+        eval case inbox; summaries and release verdicts are kept for the review and the staging gate.
+        Run ids, rules and tools only: anything else in the body is dropped (ops/agent_evals.py)."""
+        from ...ops import agent_evals
+        from ...ops.signals import resolve_product
+
+        scope = sender(request, "product")
+        if scope.kind != "product":
+            raise HTTPException(403, "Send this with the product's own signals token")
+        try:
+            body = agent_evals.parse(json.loads(await request.body() or b"{}"))
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        services = eng().services
+        product_id, repo = await run_in_threadpool(
+            lambda: resolve_product(services, {"product_id": scope.name, "component": body["agent"]}))
+        if product_id != scope.name or not repo:
+            raise HTTPException(403, f"{body['agent']} isn't an agent of {scope.name}")
+        cluster = eng().cluster
+        if body["kind"] in ("violation", "drift"):
+            return await ingest([agent_evals.signal_of(scope.name, body)])
+        if body["kind"] == "case":
+            got = await run_in_threadpool(lambda: agent_evals.record_case(cluster, scope.name, body, repo=repo))
+            return {"case": got["id"], "status": got["status"]}
+        if body["kind"] == "summary":
+            await run_in_threadpool(lambda: agent_evals.record_summary(cluster, scope.name, body, repo=repo))
+        else:
+            await run_in_threadpool(lambda: agent_evals.record_verdict(cluster, scope.name, body, repo))
+        return {"kept": body["kind"]}
+
+    @api.get("/products/{product_id}/eval-cases")
+    def eval_cases(product_id: str, status: str | None = None, user: User = Depends(current_user)) -> list[dict]:
+        """The product's eval case inbox: production failures waiting for a person (ADR 0017)."""
+        from ...ops import agent_evals
+
+        member_of(user, product_id)
+        return agent_evals.cases(eng().cluster, product_id, status)
+
+    @api.post("/products/{product_id}/eval-cases/{case_id}")
+    def decide_eval_case(product_id: str, case_id: str, body: dict, user: User = Depends(current_user)) -> dict:
+        """Accept (a pull request with the draft case) or drop, by a person who may decide for the product."""
+        from ...ops import agent_evals
+
+        member_of(user, product_id)
+        case = next((c for c in agent_evals.cases(eng().cluster, product_id) if c["id"] == case_id), None)
+        if case is None:
+            raise HTTPException(404, "No such case")
+        approvers = agent_evals.deciders(eng().services.snapshot(product_id).product, case)
+        if not can_decide(user, {"approvers": approvers}):
+            raise HTTPException(403, "Only the product's eval plan approvers (G4) decide this case; a safety "
+                                     "case goes to its security approvers")
+        confirm_decider(user, approvers)
+        try:
+            return agent_evals.decide(eng().services, eng().cluster, product_id, case_id,
+                                      str(body.get("decision") or ""), user.login, str(body.get("reason") or ""))
+        except KeyError as exc:
+            raise HTTPException(404, "No such case") from exc
+        except agent_evals.EvalSignalError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
     @api.post("/signals/sentry", status_code=202)
     async def sentry(request: Request) -> dict:
         """Sentry internal integration webhook, verified with its client secret (Sentry-Hook-Signature)."""

@@ -69,7 +69,8 @@ locals {
     "roles/artifactregistry.reader"]
     crossplane = ["roles/cloudsql.admin", "roles/pubsub.admin", "roles/datastore.owner", "roles/storage.admin",
       "roles/monitoring.alertPolicyEditor", "roles/monitoring.notificationChannelEditor",
-    "roles/iam.serviceAccountAdmin"]
+      # agent-grader-alarms' log-based metrics (ADR 0017)
+    "roles/logging.configWriter", "roles/iam.serviceAccountAdmin"]
     db-logins        = ["roles/cloudsql.client", "roles/cloudsql.instanceUser"]
     cert-manager     = ["roles/dns.admin"]
     external-secrets = ["roles/secretmanager.secretAccessor"]

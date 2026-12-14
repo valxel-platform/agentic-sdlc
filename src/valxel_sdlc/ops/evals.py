@@ -153,7 +153,9 @@ def _tasks(repo: str, rows: list) -> list[dict]:
         out.append({"id": tid, "text": str(t.get("text") or "")[:200],
                     "threshold": _num(repo, "threshold", t.get("threshold", DEFAULTS["threshold"])),
                     "tolerance": _num(repo, "tolerance", t.get("tolerance", DEFAULTS["tolerance"])),
-                    "min_cases": int(_num(repo, "min_cases", t.get("min_cases", DEFAULTS["min_cases"])))})
+                    "min_cases": int(_num(repo, "min_cases", t.get("min_cases", DEFAULTS["min_cases"]))),
+                    # The production run types (task.type) it covers: the grader holds their rate to it.
+                    "runs": [str(r)[:100] for r in (t.get("runs") or []) if str(r).strip()][:20]})
     if not out:
         raise EvalPlanError(f"{repo}: an agent needs at least one task type")
     return out

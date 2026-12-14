@@ -2278,6 +2278,14 @@ export const api = {
       `/workspaces/${encodeURIComponent(ws)}/connections/${encodeURIComponent(tool)}/${encodeURIComponent(account)}`,
     ),
   workspaceAudit: (ws: string) => request<AuditEntry[]>("GET", `/workspaces/${encodeURIComponent(ws)}/audit`),
+  evalCases: (productId: string) =>
+    request<EvalCase[]>("GET", `/products/${encodeURIComponent(productId)}/eval-cases`),
+  decideEvalCase: (productId: string, caseId: string, decision: "accept" | "drop", reason = "") =>
+    request<EvalCase>(
+      "POST",
+      `/products/${encodeURIComponent(productId)}/eval-cases/${encodeURIComponent(caseId)}`,
+      { decision, reason },
+    ),
   observabilityStatus: (productId: string) =>
     request<ObservabilityStatus>("GET", `/products/${encodeURIComponent(productId)}/observability`),
   reviewObservability: (productId: string) =>
@@ -2396,6 +2404,27 @@ export interface EvalChoice {
   task_types?: EvalTaskType[];
   rubric?: EvalRubricQuestion[];
   red_team?: EvalRedTeam[];
+}
+
+/** A production failure an agent's eval grader sent, waiting for a person (ops/agent_evals.py). */
+export interface EvalCase {
+  id: string;
+  agent: string;
+  kind: "violation" | "drift" | "case";
+  rule: string;
+  task_type: string;
+  repo: string;
+  count: number;
+  run_ids: string[];
+  tools?: string[];
+  environment: string;
+  status: "open" | "accepted" | "dropped";
+  source: string;
+  first_seen: string;
+  last_seen: string;
+  decided_by?: string;
+  reason?: string;
+  pr?: string;
 }
 
 export interface EvalCoverageRow {

@@ -477,6 +477,12 @@ Resources:
                          route53:GetHealthCheck, route53:GetHealthCheckStatus, route53:ChangeTagsForResource,
                          route53:ListTagsForResource]
                 Resource: "*"
+              # agent-grader-alarms (ADR 0017): count the grader's log lines on the container log group
+              # only; a metric filter only counts matching lines into a metric.
+              - Sid: LogMetricFilters
+                Effect: Allow
+                Action: [logs:PutMetricFilter, logs:DeleteMetricFilter, logs:DescribeMetricFilters]
+                Resource: !Sub "arn:${AWS::Partition}:logs:*:${AWS::AccountId}:log-group:/aws/containerinsights/*"
               - Sid: ComponentPodIdentities
                 Effect: Allow
                 Action: [eks:CreatePodIdentityAssociation, eks:DeletePodIdentityAssociation, eks:DescribePodIdentityAssociation,
