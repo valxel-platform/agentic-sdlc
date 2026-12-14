@@ -1,15 +1,15 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { api, type DomainToSetUp, type Me, type Recovery, type RecoverySummary } from "../api";
+import { api, type DomainToSetUp, type Me, type Mapping, type MappingSummary } from "../api";
 import { threadPath } from "../vocab";
 import { useLive } from "../live";
 
-// Recoveries: Recover reading a workspace's existing systems (ADR 0016). A workspace admin starts
+// Mappings: Estate Mapper reading a workspace's existing systems (ADR 0016). A workspace admin starts
 // one; its Architecture group approves the repos, then the domain map, in the inbox.
 
 const STATUS: Record<string, string> = {
   awaiting_scope: "Waiting for the repos to be approved",
-  recovering: "Recover is reading",
+  mapping: "Estate Mapper is reading",
   awaiting_approval: "Waiting for the domain map to be approved",
   recorded: "Recorded",
   dropped: "Stopped",
@@ -29,12 +29,12 @@ function Start({ me }: { me: Me }) {
   const [prefix, setPrefix] = useState("");
   const [estateOrg, setEstateOrg] = useState("");
   const [err, setErr] = useState("");
-  const [covered, setCovered] = useState<{ repo: string; recovery: string }[]>([]);
+  const [covered, setCovered] = useState<{ repo: string; mapping: string }[]>([]);
   const nav = useNavigate();
   useEffect(() => {
     if (!workspace) return;
     api
-      .recoveryCoverage(workspace)
+      .mappingCoverage(workspace)
       .then(setCovered)
       .catch(() => setCovered([]));
   }, [workspace]);
@@ -46,18 +46,18 @@ function Start({ me }: { me: Me }) {
       .map((r) => r.trim())
       .filter(Boolean);
     api
-      .startRecovery({ workspace, repos: list, prefix, estate_org: estateOrg })
-      .then((r) => nav(`/recoveries/${r.recovery_id}`))
+      .startMapping({ workspace, repos: list, prefix, estate_org: estateOrg })
+      .then((r) => nav(`/mappings/${r.mapping_id}`))
       .catch((x: Error) => setErr(x.message));
   };
   return (
     <form className="panel" onSubmit={submit} aria-labelledby="h-start">
       <h2 id="h-start" className="section-title">
-        Recover existing systems
+        Map existing systems
       </h2>
       <p className="small muted">
-        Nothing is read until the workspace's Architecture group approves these repos. Recover reads them with
-        a read-only token made for this recovery only.
+        Nothing is read until the workspace's Architecture group approves these repos. Estate Mapper reads
+        them with a read-only token made for this mapping only.
       </p>
       <label>
         Workspace
@@ -72,12 +72,12 @@ function Start({ me }: { me: Me }) {
       {covered.length > 0 && (
         <details className="small">
           <summary>
-            {covered.length} repos already recovered in {workspace}: the next batch needn't name them
+            {covered.length} repos already mapped in {workspace}: the next batch needn't name them
           </summary>
           <ul className="plain-list">
             {covered.map((c) => (
               <li key={c.repo}>
-                {c.repo} <Link to={`/recoveries/${c.recovery}`}>{c.recovery}</Link>
+                {c.repo} <Link to={`/mappings/${c.mapping}`}>{c.mapping}</Link>
               </li>
             ))}
           </ul>
@@ -92,7 +92,7 @@ function Start({ me }: { me: Me }) {
         <input value={prefix} onChange={(e) => setPrefix(e.target.value)} placeholder="acme-" />
       </label>
       <label>
-        Org for the estate repo, if Recover finds more than one domain
+        Org for the estate repo, if Estate Mapper finds more than one domain
         <input value={estateOrg} onChange={(e) => setEstateOrg(e.target.value)} placeholder="acme-estate" />
       </label>
       {err && (
@@ -101,13 +101,13 @@ function Start({ me }: { me: Me }) {
         </p>
       )}
       <button className="btn" type="submit">
-        {covered.length > 0 ? "Ask to recover this batch" : "Ask to recover them"}
+        {covered.length > 0 ? "Ask to map this batch" : "Ask to map them"}
       </button>
     </form>
   );
 }
 
-/** Domains their owners raised above L0 with no product yet: an inception sets each up, from what Recover
+/** Domains their owners raised above L0 with no product yet: an inception sets each up, from what Estate Mapper
  * found; the agents design it and the product gate approves before anything is created. */
 function ToSetUp({ me }: { me: Me }) {
   const admin = Object.entries(me.roles ?? {})
@@ -156,8 +156,9 @@ function ToSetUp({ me }: { me: Me }) {
         Domains to set up
       </h2>
       <p className="small muted">
-        Raised above L0 and not in the tool yet. Setting one up starts an inception from what Recover found in
-        its code: agents write its brief and design, and the product gate approves before anything is created.
+        Raised above L0 and not in the tool yet. Setting one up starts an inception from what Estate Mapper
+        found in its code: agents write its brief and design, and the product gate approves before anything is
+        created.
       </p>
       {err && (
         <p className="error-note" role="alert">
@@ -205,11 +206,11 @@ function ToSetUp({ me }: { me: Me }) {
 }
 
 function List({ me }: { me: Me }) {
-  const [rows, setRows] = useState<RecoverySummary[] | null>(null);
+  const [rows, setRows] = useState<MappingSummary[] | null>(null);
   const [err, setErr] = useState("");
   useEffect(() => {
     api
-      .recoveries()
+      .mappings()
       .then(setRows)
       .catch((e: Error) => setErr(e.message));
   }, []);
@@ -217,9 +218,9 @@ function List({ me }: { me: Me }) {
     <>
       <div className="page-head">
         <div>
-          <h1>Recoveries</h1>
+          <h1>Estate mappings</h1>
           <p className="muted">
-            Recover reads existing systems and drafts their domains; every domain starts at L0.
+            Estate Mapper reads existing systems and drafts their domains; every domain starts at L0.
           </p>
         </div>
       </div>
@@ -228,12 +229,12 @@ function List({ me }: { me: Me }) {
           {err}
         </p>
       )}
-      {rows && rows.length === 0 && <p className="muted">No recoveries yet.</p>}
+      {rows && rows.length === 0 && <p className="muted">No estate mappings yet.</p>}
       {rows && rows.length > 0 && (
         <ul className="plain-list">
           {rows.map((r) => (
             <li key={r.id}>
-              <Link to={`/recoveries/${r.id}`}>{r.title}</Link>{" "}
+              <Link to={`/mappings/${r.id}`}>{r.title}</Link>{" "}
               <span className="chip plain">{STATUS[r.status] ?? r.status}</span>{" "}
               <span className="small muted">
                 {r.id} · {r.workspace}
@@ -250,12 +251,12 @@ function List({ me }: { me: Me }) {
 }
 
 const GATE: Record<string, { ask: string; yes: string }> = {
-  repos: { ask: "Approve which repos Recover reads", yes: "Approve" },
+  repos: { ask: "Approve which repos Estate Mapper reads", yes: "Approve" },
   domains: { ask: "Approve the domain map", yes: "Approve" },
-  retry: { ask: "Recover's job failed: start it again?", yes: "Retry" },
+  retry: { ask: "Estate Mapper's job failed: start it again?", yes: "Retry" },
 };
 
-function Gate({ id, g, onDone }: { id: string; g: Recovery["pending"][number]; onDone: () => void }) {
+function Gate({ id, g, onDone }: { id: string; g: Mapping["pending"][number]; onDone: () => void }) {
   const [org, setOrg] = useState("");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
@@ -282,7 +283,7 @@ function Gate({ id, g, onDone }: { id: string; g: Recovery["pending"][number]; o
       <p className="small muted">Decided by {(g.approvers ?? []).join(", ")}</p>
       {needsOrg && (
         <label>
-          GitHub org to create the estate in (this recovery found more than one domain)
+          GitHub org to create the estate in (this mapping found more than one domain)
           <input value={org} onChange={(e) => setOrg(e.target.value)} placeholder="acme-estate" />
         </label>
       )}
@@ -302,11 +303,11 @@ function Gate({ id, g, onDone }: { id: string; g: Recovery["pending"][number]; o
 }
 
 function Detail({ id }: { id: string }) {
-  const [r, setR] = useState<Recovery | null>(null);
+  const [r, setR] = useState<Mapping | null>(null);
   const [err, setErr] = useState("");
   const load = useCallback(() => {
     api
-      .recovery(id)
+      .mapping(id)
       .then((v) => {
         setR(v);
         setErr("");
@@ -333,8 +334,8 @@ function Detail({ id }: { id: string }) {
           </p>
         </div>
         <div className="head-actions">
-          <Link className="btn secondary" to="/recoveries">
-            All recoveries
+          <Link className="btn secondary" to="/mappings">
+            All mappings
           </Link>
         </div>
       </div>
@@ -369,7 +370,7 @@ function Detail({ id }: { id: string }) {
         ) : (
           <div className="table-scroll">
             <table className="quality">
-              <caption className="visually-hidden">The domains Recover drafted</caption>
+              <caption className="visually-hidden">The domains Estate Mapper drafted</caption>
               <thead>
                 <tr>
                   <th scope="col">Domain</th>
@@ -414,7 +415,7 @@ function Detail({ id }: { id: string }) {
         {r.estate_repo && <p className="small muted">The estate repo, if approved: {r.estate_repo}</p>}
         {r.status === "recorded" && (
           <p>
-            <Link to="/recoveries">Recover another batch in this workspace</Link>
+            <Link to="/mappings">Map another batch in this workspace</Link>
           </p>
         )}
       </section>
@@ -422,7 +423,7 @@ function Detail({ id }: { id: string }) {
   );
 }
 
-export function RecoveriesPage({ me }: { me: Me }) {
+export function MappingsPage({ me }: { me: Me }) {
   const { id } = useParams();
   return id ? <Detail id={id} /> : <List me={me} />;
 }

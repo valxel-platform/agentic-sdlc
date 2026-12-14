@@ -71,7 +71,7 @@ def steps_from(changes: list[dict], contracts: list[dict]) -> list[dict]:
 
 
 def steps_from_plan(domain: str, plan: dict) -> list[dict]:
-    """Steps from Recover's draft plan for one domain: each fully specified package is a step in that
+    """Steps from Estate Mapper's draft plan for one domain: each fully specified package is a step in that
     domain, needing the packages it depends on. Outline packages wait for a later plan (the rolling
     horizon), so they and anything that needs them are left out."""
     firm = [p for p in plan.get("packages") or [] if p.get("status") != "outline"]

@@ -112,8 +112,8 @@ export function threadPath(id: string): string {
           ? `/reviews/${id}`
           : kind === "PRG"
             ? `/programs/${id}`
-            : kind === "RCV"
-              ? `/recoveries/${id}`
+            : kind === "MAP"
+              ? `/mappings/${id}`
               : kind === "INC"
                 ? `/incidents/${id}`
                 : `/features/${id}`;

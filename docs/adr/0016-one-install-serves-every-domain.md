@@ -45,15 +45,15 @@ release reaches every domain.
   check`, the watcher's `check_estates`) reports where they disagree, including a domain raised
   above L0 that isn't set up yet. The tool creates an estate, through the provisioning worker,
   against a person's approval: an inception's product gate for a workspace's second product (the
-  inception names the estate's org), or a recovery's domain map gate. `valxel estate create` stays
+  inception names the estate's org), or a mapping's domain map gate. `valxel estate create` stays
   as the operators' fallback.
-- **Recover is its own service, driven by the tool** (`roadmap/recovery.py`, ids
-  `ESTATE-RCV-<n>`; `integrations/recover.py`). A workspace admin starts a recovery; its
+- **Estate Mapper is its own service, driven by the tool** (`roadmap/estate_mapping.py`, ids
+  `ESTATE-MAP-<n>`; `integrations/estate_mapper.py`). A workspace admin starts a mapping; its
   Architecture group approves the exact repos; the tool mints a read-only token per org for those
-  repos and starts the Recover job; Recover reads and returns drafts (domains, catalogs,
+  repos and starts the Estate Mapper job; Estate Mapper reads and returns drafts (domains, catalogs,
   `record_supports`); the Architecture group approves the domain map; the tool writes it. More than
-  one domain makes the estate. Every domain starts at L0 and is raised by its owner. Recover keeps a
-  store per workspace and writes nothing to GitHub. A program can take its steps from Recover's
+  one domain makes the estate. Every domain starts at L0 and is raised by its owner. Estate Mapper keeps a
+  store per workspace and writes nothing to GitHub. A program can take its steps from Estate Mapper's
   draft plan for a domain.
 - **Programs run in the tool** as portfolio-scope initiatives in the roadmap seam
   (`roadmap/programs.py`, thread ids `ESTATE-PRG-<n>`). The estate's architects approve a program
