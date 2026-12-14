@@ -1014,6 +1014,17 @@ errors and network failures are retried for about two minutes. The incident page
 sent, and says so plainly when a product has no PagerDuty service or PagerDuty refused a page.
 Without `VALXEL_PAGERDUTY_ROUTING_KEYS` nothing is sent (offline).
 
+**No production without on-call.** G6 can't be approved for a product with no PagerDuty service in
+`VALXEL_PAGERDUTY_ROUTING_KEYS`: the approval is refused with what to add. That holds once any
+product has one, and always when the tool runs live; strict mode warns at startup when none is set.
+Offline stand-ins (stub mode, no keys) page nobody and don't hold G6.
+
+**A plane that goes quiet is an incident.** If the product's production plane stops sending
+telemetry (its collector, the exporter or the cloud's metrics store), every other alert would go
+quiet with it. The platform's Grafana sync adds a `plane-quiet` rule for every product with a
+production plane (platform-foundation docs/grafana.md); after 10 minutes with nothing scraped it
+opens a SEV2 on the product, which stays open until scrapes return.
+
 **The incident.**
 
 1. *A second opinion*: the tool asks OpenChoreo's SRE agent to investigate the failing component

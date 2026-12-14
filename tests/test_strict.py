@@ -40,6 +40,9 @@ def live_ish(services):
     from valxel_sdlc.telemetry import Telemetry, TelemetryConfig
 
     services.telemetry = Telemetry(TelemetryConfig(endpoint="http://collector:4318"), provider=_Provider())
+    from valxel_sdlc.ops.paging import RecordingPager
+
+    services.pager = RecordingPager({"CLN": "cln-key"})
     return services
 
 

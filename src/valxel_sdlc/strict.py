@@ -330,6 +330,9 @@ def known_gaps(services) -> list[str]:
             out.append(f"config/plugins.yaml pins knowledge-work-plugins at {pinned[:12]}, but the installed plugins "
                        f"are at {have[:12]}: the agents follow the installed ones until the image is rebuilt from "
                        "the config's pin")
+    out += [] if getattr(getattr(services, "pager", None), "routing_keys", None) else [
+        "VALXEL_PAGERDUTY_ROUTING_KEYS is not set: nobody is paged for incidents, and no product can pass G6 "
+        "until its on-call is"]
     tel = getattr(services, "telemetry", None)
     if tel is None or not tel.enabled:
         out.append("VALXEL_OTEL_ENDPOINT is not set: agent sessions aren't traced, so a session can't be "
