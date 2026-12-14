@@ -27,6 +27,8 @@ from typing import Any
 
 import httpx
 
+from .. import telemetry
+
 URL_ENV, KEY_ENV = "VALXEL_ESTATE_MAPPER_URL", "VALXEL_ESTATE_MAPPER_API_KEY"
 SCALE_ENV, MAX_ENV, IDLE_ENV = (
     "VALXEL_ESTATE_MAPPER_DEPLOYMENT", "VALXEL_ESTATE_MAPPER_MAX_PODS", "VALXEL_ESTATE_MAPPER_IDLE_S")
@@ -109,7 +111,7 @@ class EstateMapperClient:
 
     def _call(self, method: str, path: str, workspace: str, **kw) -> Any:
         self._up()
-        headers = {"Authorization": f"Bearer {self._key}", "X-Valxel-Workspace": workspace}
+        headers = {**kw.pop("headers", {}), "Authorization": f"Bearer {self._key}", "X-Valxel-Workspace": workspace}
         try:
             with httpx.Client(timeout=self.timeout, transport=self.transport) as c:
                 r = c.request(method, self.url + path, headers=headers, **kw)
@@ -126,8 +128,14 @@ class EstateMapperClient:
         if self.scale is not None:  # one more mapping running: one more pod, up to the cap
             self._up()
             self.scale.at_least(self.scale.pods() + 1)
+        # The job's spans join this trace (Estate Mapper's telemetry.py).
+        trace = {"traceparent": tp} if (tp := telemetry.current_traceparent()) else {}
         return self._call(
-            "POST", "/v1/jobs", workspace, json={"scope": scope, "data_class": data_class, "credentials": credentials}
+            "POST",
+            "/v1/jobs",
+            workspace,
+            json={"scope": scope, "data_class": data_class, "credentials": credentials},
+            headers=trace,
         )
 
     def job(self, workspace: str, job_id: str) -> dict:

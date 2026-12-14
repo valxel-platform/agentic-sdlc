@@ -443,3 +443,13 @@ def test_the_estate_mapper_starts_with_no_pods_and_the_tool_may_change_only_its_
     assert es["spec"]["dataFrom"] == [{"extract": {"key": "valxel/tools/estate-mapper/env"}}]
     _render("estateMapper.enabled=true", "estateMapper.image.ref=" + ref, ok=False)  # no gateway key, no Estate Mapper
     assert ("Deployment", "estate-mapper") not in {(d["kind"], d["metadata"]["name"]) for d in _render()}
+    env = {e["name"]: e.get("value") for e in dep["spec"]["template"]["spec"]["containers"][0]["env"]}
+    assert "OTEL_EXPORTER_OTLP_ENDPOINT" not in env  # no collector configured: nothing exported
+    docs = _render(*on, "tool.otelEndpoint=http://collector.agent-observability:4318")
+    dep = next(d for d in docs if d["kind"] == "Deployment" and d["metadata"]["name"] == "estate-mapper")
+    env = {e["name"]: e.get("value") for e in dep["spec"]["template"]["spec"]["containers"][0]["env"]}
+    assert env["OTEL_EXPORTER_OTLP_ENDPOINT"] == "http://collector.agent-observability:4318"
+    assert env["OTEL_SERVICE_NAME"] == "estate-mapper"
+    policy = next(d for d in docs if d["kind"] == "NetworkPolicy" and d["metadata"]["name"] == "estate-mapper")
+    egress = policy["spec"]["egress"]
+    assert any({"port": 4318, "protocol": "TCP"} in r.get("ports", []) for r in egress)
