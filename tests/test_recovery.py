@@ -745,3 +745,12 @@ def test_two_starts_at_once_cant_both_pass_the_one_at_a_time_check(tmp_path, gov
     [t.start() for t in ts]
     [t.join() for t in ts]
     assert len([o for o in out if o]) == 1
+
+
+def test_a_just_created_recovery_is_listed_before_its_first_step_is_saved(tmp_path, gov_root):
+    from valxel_sdlc.roadmap.recovery import PRODUCT_ID
+
+    eng, _ = make(tmp_path, gov_root)
+    eng.index.add(f"{PRODUCT_ID}-RCV-9", PRODUCT_ID, "Read the clinic's systems", 9, "recovery", "wrkspc-clinic")
+    assert [r["id"] for r in eng.recovery_summaries(["wrkspc-clinic"])] == [f"{PRODUCT_ID}-RCV-9"]
+    assert eng.recovery_summaries(["wrkspc-farm"]) == []

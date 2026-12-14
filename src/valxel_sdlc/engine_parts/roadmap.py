@@ -1054,13 +1054,14 @@ class RoadmapMixin:
         out = []
         for row in self._rows(PRODUCT_ID, "recovery"):
             s = self._state(row["feature_id"])
-            if workspaces is not None and s.get("workspace") not in workspaces:
+            ws = s.get("workspace") or row.get("workspace") or ""  # a just-created one has no state yet
+            if workspaces is not None and ws not in workspaces:
                 continue
             out.append(
                 {
                     "id": row["feature_id"],
                     "title": s.get("title") or row["title"],
-                    "workspace": s.get("workspace", ""),
+                    "workspace": ws,
                     "status": s.get("status", "awaiting_scope"),
                     "repos": len(s.get("repos") or []),
                     "domains": sorted(s.get("domains") or {}),
