@@ -133,6 +133,8 @@ class FeatureEngine(WatchingMixin, RoadmapMixin, OperationsMixin, CostsMixin, Re
         self.cost_tolerance = float(os.environ.get("VALXEL_COST_TOLERANCE") or 0.2)
         self.index = index or InMemoryIndex()
         self._create_lock = threading.Lock()
+        # Each recovery's repos from its start, before its state is written.
+        self._recovery_repos: dict[str, list[str]] = {}
         services.features = self.feature_summaries  # what the product has built, for agents and G4
         services.initiatives = self.initiative_summaries
         # A program asks a domain through its intake (ADR 0016): the child initiative runs on its own.

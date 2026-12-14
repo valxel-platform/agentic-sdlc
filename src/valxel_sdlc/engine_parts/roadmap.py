@@ -948,7 +948,14 @@ class RoadmapMixin:
                     f"{busy} may create {workspace}'s estate and its registry pull request isn't merged yet: "
                     "start the next batch once it is, so the workspace doesn't get two estates"
                 )
+            if dup := self._repos_in_flight(workspace, repos):
+                busy, same = dup
+                raise ValueError(
+                    f"{busy} is already recovering {', '.join(same)} in {workspace}: leave them out of this "
+                    "recovery, or start it once that one finishes, so the same code isn't read twice"
+                )
             tid = self._new_id_locked(PRODUCT_ID, "recovery", title, workspace)
+            self._recovery_repos[tid] = list(repos)
         inp = {
             "recovery_id": tid,
             "product_id": PRODUCT_ID,
@@ -987,6 +994,25 @@ class RoadmapMixin:
             if status not in ("recorded", "unchanged", "dropped", "failed"):
                 return fid
         return ""
+
+    def _repos_in_flight(self, workspace: str, repos: list[str]) -> tuple[str, list[str]] | None:
+        """An unfinished recovery in this workspace that reads any of these repos, and which ones.
+        Recoveries with distinct repos run side by side; only their recording takes turns."""
+        from ..roadmap.recovery import PRODUCT_ID
+
+        wanted = {r.lower() for r in repos}
+        for row in self._rows(PRODUCT_ID, "recovery"):
+            fid, s = row["feature_id"], self._state(row["feature_id"])
+            if (s.get("workspace") or row.get("workspace")) != workspace:
+                continue
+            status = s.get("status", "awaiting_scope")
+            open_retry = status == "failed" and (self.pending(fid) or self.is_running(fid))
+            if status in ("recorded", "unchanged", "dropped", "failed") and not open_retry:
+                continue
+            theirs = s.get("repos") or self._recovery_repos.get(fid) or []
+            if same := sorted(r for r in theirs if r.lower() in wanted):
+                return fid, same
+        return None
 
     def recovered_repos(self, workspace: str) -> list[dict]:
         """The repos a workspace's recorded recoveries read, and which recovery read each last."""

@@ -258,6 +258,17 @@ def test_no_second_batch_while_an_earlier_one_may_still_create_the_estate(tmp_pa
     eng.create_recovery(workspace="wrkspc-shared", repos=["acme-hr/people"], created_by="a")  # has an estate: fine
 
 
+def test_a_repo_already_being_recovered_in_the_workspace_isnt_read_twice(tmp_path, gov_root):
+    eng, _ = make(tmp_path, gov_root)
+    first = eng.create_recovery(workspace="wrkspc-shared", repos=["acme-hr/people", "acme-hr/pay"], created_by="a")
+    with pytest.raises(ValueError, match=f"{first} is already recovering acme-hr/pay"):
+        eng.create_recovery(workspace="wrkspc-shared", repos=["acme-tools/barn", "ACME-HR/pay"], created_by="b")
+    eng.create_recovery(workspace="wrkspc-shared", repos=["acme-tools/barn"], created_by="b")  # distinct: side by side
+    eng.decide(first, gate(eng, first, "repos")["interrupt_id"], {"decision": "abort", "approver": "arch"})
+    idle(eng)  # dropped: its repos are free again
+    eng.create_recovery(workspace="wrkspc-shared", repos=["acme-hr/pay"], created_by="b")
+
+
 def test_a_recovery_names_repos_as_org_and_repo_and_needs_recover(tmp_path, gov_root):
     eng, svc = make(tmp_path, gov_root)
     with pytest.raises(ValueError, match="org/repo"):
