@@ -242,3 +242,35 @@ def test_a_webhook_pages_and_answers_before_triage_runs(eng, monkeypatch):
     assert gate(eng, "CLN-INC-1", "incident")  # nothing recent to undo: on-call is needed
     client.post("/api/auth/dev-login", json={"login": "oncall-1", "orgs": ["acme-clinic"]})
     assert [h["action"] for h in client.get("/api/features/CLN-INC-1").json()["paging"]] == ["heads_up", "urgent"]
+
+
+def test_g6_waits_until_the_product_has_on_call_to_page(eng):
+    from valxel_sdlc.graph import InvalidDecision
+
+    eng.services.pager = paging.RecordingPager({"FARM": "farm-key"}, "https://sdlc.valxel.dev")
+    fid = eng.create(product_id="CLN", title="Consent capture at intake")
+    with pytest.raises(InvalidDecision, match="CLN has no on-call to page"):
+        eng.auto_drive(fid)
+    g6 = gate(eng, fid, "g6")  # still waiting there
+    eng.services.pager.routing_keys["CLN"] = "cln-key"
+    eng.decide(fid, g6["interrupt_id"], {"decision": "approve", "approver": "auto-approver"})
+    assert not any(p.get("gate") == "g6" for p in eng.pending(fid))
+
+
+def test_offline_stand_ins_page_nobody_and_dont_hold_g6(eng):
+    eng.services.pager = paging.RecordingPager({}, "https://sdlc.valxel.dev")  # stub mode, nothing set up
+    fid = eng.create(product_id="CLN", title="Consent capture at intake")
+    eng.auto_drive(fid)
+    assert not any(p.get("gate") == "g6" for p in eng.pending(fid))
+
+
+def test_a_plane_gone_quiet_opens_an_incident_on_the_product(eng):
+    released(eng)
+    quiet = {"alerts": [{"status": "firing", "fingerprint": "q1", "startsAt": "2026-12-12T21:00:00Z",
+                         "labels": {"alertname": "plane-quiet", "severity": "high", "environment": "production",
+                                    "valxel_product": "CLN"},
+                         "annotations": {"summary": "No telemetry from CLN's production plane"}}]}
+    [iid] = eng.ingest(from_alertmanager(quiet))
+    v = eng.view(iid)
+    assert (v["product_id"], v["severity"]) == ("CLN", "sev2")
+    assert "No telemetry from CLN's production plane" in v["title"]
