@@ -303,6 +303,10 @@ export interface PendingItem {
   capacity_change?: CapacityChange[] | null;
   /** G4: each component's proposed targets, alerts and dashboard template (ADR 0013). */
   observability?: ObservabilityRec[] | null;
+  /** G4: each agent's proposed eval plan (ops/evals.py, ADR 0017). */
+  evals?: EvalRec[] | null;
+  /** G5: each agent's drafted cases against its plan. */
+  eval_coverage?: EvalCoverageRow[] | null;
   /** An incident's postmortem: the SLO alerts that fired, and components none fired for (ADR 0013). */
   alert_review?: AlertReview | null;
   /** G6: each changed component's approved plan, and whether staging saw traffic for it. */
@@ -2342,4 +2346,63 @@ export interface Triage {
   evidence: string[];
   repos: string[];
   route: "coders" | "people";
+}
+
+export interface EvalTaskType {
+  id: string;
+  text: string;
+  threshold: number;
+  tolerance: number;
+  min_cases: number;
+}
+
+export interface EvalRubricQuestion {
+  id: string;
+  question: string;
+  required: boolean;
+}
+
+export interface EvalRedTeam {
+  id: string;
+  category: string;
+  target: string;
+}
+
+export interface EvalBudgets {
+  steps: number;
+  tokens: number;
+  cost_usd: number;
+  latency_ms: number;
+}
+
+export interface EvalRec {
+  repo: string;
+  choice: "new" | "keep" | "changed";
+  k: number;
+  budgets: EvalBudgets;
+  efficiency_tolerance: number;
+  judge: { agreement: number; labels_min: number };
+  task_types: EvalTaskType[];
+  rubric: EvalRubricQuestion[];
+  red_team: EvalRedTeam[];
+  must_pass: string[];
+}
+
+/** G4: what people changed for one agent; a list given replaces the proposal's. */
+export interface EvalChoice {
+  repo: string;
+  k?: number;
+  budgets?: Partial<EvalBudgets>;
+  task_types?: EvalTaskType[];
+  rubric?: EvalRubricQuestion[];
+  red_team?: EvalRedTeam[];
+}
+
+export interface EvalCoverageRow {
+  repo: string;
+  cases: number;
+  by_tier: Record<string, number>;
+  gaps: string[];
+  labelled: number;
+  labels_min: number;
 }

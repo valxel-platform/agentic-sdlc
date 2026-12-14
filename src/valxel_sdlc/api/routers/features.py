@@ -53,6 +53,21 @@ def _check_observability(item: dict, body: DecisionIn) -> None:
         raise HTTPException(422, str(exc)) from exc
 
 
+def _check_evals(item: dict, body: DecisionIn) -> None:
+    """G4's eval plan choices (ADR 0017): only where it proposes one, and checked against it."""
+    if body.evals is None:
+        return
+    from ...ops import evals as evals_mod
+
+    recs = item.get("evals") or []
+    if item.get("gate") != "g4" or not recs:
+        raise HTTPException(422, "Only G4 takes eval plan choices, where it proposes a plan")
+    try:
+        evals_mod.choose(recs, [c.model_dump(exclude_none=True) for c in body.evals])
+    except evals_mod.EvalPlanError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
 def build(ctx: SimpleNamespace) -> APIRouter:
     api = APIRouter()
     eng = ctx.eng
@@ -356,6 +371,7 @@ def build(ctx: SimpleNamespace) -> APIRouter:
                                     "with traceability gaps")
             confirm_decider(user, who)
         _check_observability(item, body)
+        _check_evals(item, body)
         decision = body.model_dump(exclude_none=True) | {"approver": user.login,
                                                           "viewed_s": read_s(interrupt_id, user.login)}
         if item.get("type") == "gate" and decision.get("decision") == "approve":

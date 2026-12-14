@@ -176,6 +176,7 @@ def feature_ctx(services, state: FeatureState, phase: str) -> dict:
         "aws_existing": _aws_existing(services, snap) if phase == "architecture" else [],
         # The approved design, for the coder's resource bindings.
         "hld_text": services.artifacts.load(arts["HLD"]) if phase == "build" and "HLD" in arts else "",
+        "eval_plan": state.get("eval_plan") or {} if phase == "build" else {},
         # The product's performance budgets and rules (valxel_sdlc.performance).
         "performance": dict(product.performance or {}),
     }
@@ -731,6 +732,24 @@ def agent_tools_findings(services, ctx: dict, results: dict) -> list[str]:
     return build_findings(services.github, ctx.get("hld_text") or "", results)
 
 
+def eval_instruction(ctx: dict, task: dict) -> str:
+    """An agent repo's eval plan and cases, from the plan approved at G4 (ops/evals.py)."""
+    if task.get("role") != "agent":
+        return ""
+    from ..ops.evals import coder_instruction
+
+    return coder_instruction(ctx.get("eval_plan"), task.get("repo", ""))
+
+
+def eval_findings(services, ctx: dict, results: dict) -> list[str]:
+    """Deterministic: each agent branch's cases cover its approved eval plan."""
+    if not (ctx.get("eval_plan") or {}).get("agents"):
+        return []
+    from ..ops.evals import build_findings
+
+    return build_findings(services.github, ctx.get("eval_plan"), results)
+
+
 def access_instruction(ctx: dict, task: dict) -> str:
     """An API repo's access.yaml, or a sign-in repo's client, from the approved HLD (access_model.py)."""
     from ..access_model import EDGE, ROLES, coder_instruction
@@ -935,6 +954,7 @@ def coder_tail(ctx: dict, task: dict, fix: list[str], mine: list[dict], live: bo
           + contracts_instruction(ctx, task) + schedule_instruction(ctx, task) + pipelines_instruction(ctx, task)
           + integration_instruction(ctx, task) + sandbox_instruction(ctx, task)
           + documents_instruction(ctx, task) + channels_instruction(ctx, task) + agent_tools_instruction(ctx, task)
+          + eval_instruction(ctx, task)
           + access_instruction(ctx, task)
           + " The summary is the PR description: what changed, and every flag, audit record and event"
             " type the change uses. " + diary.CODER + " " + sessions_instruction() + DESIGN_ISSUE
@@ -1285,6 +1305,7 @@ def build_build_subgraph(services):
         findings += pipelines_findings(services, s["ctx"], results)
         findings += channels_findings(services, s["ctx"], results)
         findings += agent_tools_findings(services, s["ctx"], results)
+        findings += eval_findings(services, s["ctx"], results)
         findings += access_findings(services, s["ctx"], results)
         lines = [f"# Build: {s['ctx']['title']}", "", "## Pull requests"]
         lines += [f"- {rv['pr']['repo']}#{rv['pr']['number']} ({tid}) review {rv['score']:.2f}" + second_line(rv)

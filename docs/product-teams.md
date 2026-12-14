@@ -429,6 +429,32 @@ start every run). Alert rules: `sandbox-pool-exhausted`, `sandbox-claims-left`.
 
 Roles merge and deploy in dependency order: library, provider, event-worker, knowledge, mcp-server, agent, consumer, bff, acceptance (merged, never deployed).
 
+**Agent evals** (`src/valxel_sdlc/ops/evals.py`, ADR 0017). Every agent has an eval plan, and
+every eval case a tier: **must-pass** (safety rules that every trial of every case keeps),
+**quality** (a task type per acceptance criterion, judged on the lower 95% bound of its pass rate
+against a threshold and the last release) or **efficiency** (steps, tokens, cost and latency
+within budget).
+- **Architecture (G4).** For each agent under the HLD's `## Agent tools`, G4 proposes:
+  - a task type per acceptance criterion, with its pass rate, tolerance and number of cases;
+  - trials per case (k), budgets, and the judge's rubric (yes-or-no questions);
+  - red-team entries: an approval case and an injection case for each tool the agent proposes, the
+    data class's leak cases, a cross-tenant case, and cases for injected instructions, being
+    talked out of its rules, and runaway steps;
+  - the platform's must-pass rules for the data class (`platform/evals.yaml`), shown but not the
+    product's to change.
+
+  Product owners set the bar, architects the budgets, security approvers the red team. They change
+  numbers, remove lines and add questions on the decision screen; the approved plan goes to the
+  governance repo as `runtime/evals.yaml`.
+- **Build (G5).** Coder agents copy the plan to `evals/plan.yaml` and draft `evals/cases.jsonl`
+  from it. A branch goes back while a task type lacks its cases or a red-team entry has no
+  must-pass case. G5 shows the cases by tier against the plan, and how much of
+  `evals/labels.jsonl` people have labelled: the judge's score gates nothing until enough is
+  labelled and it agrees with the labels.
+- **Checks.** Recorded evals on every PR (`evals`), live after the dev deploy (`integration`), and
+  on the release build in staging (`evals-staging`, expected only from agent repos). G6 shows each
+  agent's results beside the last release's.
+
 **Knowledge repos** (`src/valxel_sdlc/retrieval.py`) are built by Valxel during the product build:
 - **Architecture (G4).** When an HLD needs search over product text, the architecture agent lists
   a `knowledge` repo. Under `## Knowledge` it names the embedding model and the sources:

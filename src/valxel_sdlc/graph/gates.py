@@ -144,6 +144,10 @@ def make_gate(gate: str, services):
 
         obs_recs = obs.for_feature(services, state, snap) if gate == "g4" else []
         obs_choice: list | None = None
+        from ..ops import evals as evals_mod
+
+        eval_recs = evals_mod.for_feature(services, state, snap) if gate == "g4" else []
+        eval_choice: list | None = None
         corrections: list[dict] = []
         taken: list[tuple[dict, str, str]] = []  # (decision, agents' draft, person's version)
         human: str | None = None
@@ -215,6 +219,11 @@ def make_gate(gate: str, services):
                                     if gate == "g4" and lane_id == state["product_id"] else None),
                 # G4: each component's targets, alerts and dashboard template, to keep, reuse or create.
                 "observability": (obs_recs or None) if gate == "g4" and lane_id == state["product_id"] else None,
+                # G4: each agent's eval plan (ops/evals.py): task types, thresholds, budgets, red team.
+                "evals": (eval_recs or None) if gate == "g4" and lane_id == state["product_id"] else None,
+                # G5: each agent's drafted cases against its plan, and how much is labelled for the judge.
+                "eval_coverage": (evals_mod.coverage(services, state)
+                                  if gate == "g5" and lane_id == state["product_id"] else None),
                 # G6: each changed component's approved plan, and whether staging saw traffic for it.
                 "observability_evidence": (_observability_evidence(services, state, lane)
                                            if gate == "g6" and lane_id == state["product_id"] else None),
@@ -279,6 +288,8 @@ def make_gate(gate: str, services):
             records.append(_record(gate, phase, d, lane_id))
             if lane_id == state["product_id"] and d.get("observability") is not None:
                 obs_choice = list(d["observability"])
+            if lane_id == state["product_id"] and d.get("evals") is not None:
+                eval_choice = list(d["evals"])
             if predicted:  # kept beside the decision: how often each level held up (confidence.calibration)
                 records[-1]["confidence"] = {k: predicted[k] for k in ("level", "lower_bound", "decisions")}
                 if lane_id == approving[0]:
@@ -408,6 +419,8 @@ def make_gate(gate: str, services):
         update["events"].append(record_documents(services, {**state, **human_update}, gate, approvers))
         if gate == "g4" and obs_recs:
             update.update(_observability_plan(services, state, obs_recs, obs_choice, approvers, update["events"]))
+        if gate == "g4" and eval_recs:
+            update.update(_eval_plan(services, state, eval_recs, eval_choice, approvers, update["events"]))
         if gate == "g4" and review is not None:
             # Approved designs are visible to every other feature of the product while in flight.
             design = {k: review[k] for k in ("builds_on", "supersedes", "contracts", "record")}
@@ -519,9 +532,10 @@ def make_gate(gate: str, services):
     return gate_node, (*dest, phase, END)
 
 
-# The suites that run an agent's evals (replayed on every PR, against the real model after dev),
+# The suites that run an agent's evals (replayed on every PR, against the real model after dev and
+# on the release build in staging),
 # and a knowledge repo's retrieval evals (the golden set on every PR, the real models after dev).
-AGENT_EVAL_SUITES = {"pr": "evals", "dev": "integration"}
+AGENT_EVAL_SUITES = {"pr": "evals", "dev": "integration", "staging": "evals-staging"}
 
 
 EVAL_SUITES = {"agent": AGENT_EVAL_SUITES, "knowledge": {"pr": "retrieval", "dev": "integration"}}
@@ -629,6 +643,30 @@ def _observability_plan(services, state: FeatureState, recs: list[dict], choice:
         events.append(event("g4", "observability_dashboard_pr", shown["url"], files=shown.get("files", [])))
     else:
         events.append(event("g4", "observability_dashboard_skipped", str(shown.get("why", ""))[:500]))
+    return out
+
+
+def _eval_plan(services, state: FeatureState, recs: list[dict], choice: list | None, approvers: str,
+               events: list) -> dict:
+    """G4 approved: each agent's eval plan as people chose it, and its pull request (ADR 0017). The
+    API checks the choice first; one that still fails here falls back to the proposal, said."""
+    from ..ops import evals as evals_mod
+
+    try:
+        plan = evals_mod.choose(recs, choice, approver=approvers)
+    except evals_mod.EvalPlanError as exc:
+        plan = evals_mod.choose(recs, None, approver=approvers)
+        events.append(event("g4", "eval_choice_refused", str(exc)[:500], approver=approvers))
+    events.append(event("g4", "eval_plan", "; ".join(
+        f"{repo.split('/', 1)[-1]}: k {p['k']}, {len(p['task_types'])} task types, {len(p['red_team'])} red-team"
+        for repo, p in sorted(plan["agents"].items()))[:1000], approver=approvers))
+    out: dict = {"eval_plan": plan}
+    pr = evals_mod.record(services, state, plan)
+    if pr.get("url"):
+        out["eval_pr"] = pr["url"]
+        events.append(event("g4", "eval_pr", pr["url"], files=pr["files"]))
+    elif pr.get("error"):
+        events.append(event("g4", "eval_pr_failed", pr["error"]))
     return out
 
 
