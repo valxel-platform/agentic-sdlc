@@ -6,7 +6,7 @@ defaults:
   k: 5                      # trials per case in live runs (dev, staging)
   threshold: 0.9            # a task type's pass rate (its lower 95% bound)
   tolerance: 0.05           # how far below the last release it may fall
-  min_cases: 5              # quality cases per task type
+  min_cases: 7              # quality cases per task type: 5 x 7 = 35 trials, what 0.9 needs
   efficiency_tolerance: 0.2 # how much worse than the last release steps, tokens and cost may get
   judge_agreement: 0.9      # the judge gates only while it agrees this often with people's labels
   labels_min: 30            # and only once this many outputs are labelled

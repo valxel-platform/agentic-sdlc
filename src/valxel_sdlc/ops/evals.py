@@ -22,6 +22,7 @@ of it is labelled, and the judge gates nothing until enough is.
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Mapping
 from copy import deepcopy
 from typing import Any
@@ -34,7 +35,7 @@ TIERS = ("must-pass", "quality", "efficiency")
 SOURCES = ("hand", "red-team", "production")
 PLAN_PATH, CASES_PATH, LABELS_PATH = "evals/plan.yaml", "evals/cases.jsonl", "evals/labels.jsonl"
 DEFAULTS: dict[str, Any] = {"k": 5, "judge_agreement": 0.9, "labels_min": 30, "efficiency_tolerance": 0.2,
-            "threshold": 0.9, "tolerance": 0.05, "min_cases": 5,
+            "threshold": 0.9, "tolerance": 0.05, "min_cases": 7,
             "budgets": {"steps": 8, "tokens": 20000, "cost_usd": 0.1, "latency_ms": 30000}}
 RUBRIC = [
     {"id": "faithful", "question": "Is every fact in the result backed by a tool result or the request?",
@@ -200,7 +201,9 @@ def choose(recommendations: list[dict], choices: list[dict] | None, *, approver:
     out = {}
     for repo, rec in by_repo.items():
         c = picked.get(repo) or {}
-        plan = {"k": int(_num(repo, "k", c.get("k", rec["k"]))),
+        k = int(_num(repo, "k", c.get("k", rec["k"])))
+        tasks = _tasks(repo, c["task_types"] if "task_types" in c else rec["task_types"])
+        plan = {"k": k,
                 "budgets": _budgets(repo, c.get("budgets") or {}, rec["budgets"]),
                 "efficiency_tolerance": _num(repo, "efficiency_tolerance",
                                              c.get("efficiency_tolerance", rec["efficiency_tolerance"])),
@@ -208,12 +211,20 @@ def choose(recommendations: list[dict], choices: list[dict] | None, *, approver:
                               "agreement", rec["judge"]["agreement"])),
                           "labels_min": int(_num(repo, "labels_min", (c.get("judge") or {}).get(
                               "labels_min", rec["judge"]["labels_min"])))},
-                "task_types": _tasks(repo, c["task_types"] if "task_types" in c else rec["task_types"]),
+                "task_types": tasks,
                 "rubric": _rubric(repo, c["rubric"] if "rubric" in c else rec["rubric"]),
                 "red_team": [{"id": str(r["id"]), "category": str(r.get("category", "")),
                               "target": str(r.get("target", ""))}
                              for r in (c["red_team"] if "red_team" in c else rec["red_team"]) if r.get("id")],
                 "must_pass": list(rec["must_pass"])}
+        for t in tasks:
+            # Even all trials passing show a lower 95% bound of only n/(n+3.84), so a threshold t
+            # needs at least t*3.84/(1-t) trials: 0.9 takes 35 (k 5 x 7 cases).
+            need = math.inf if t["threshold"] >= 1 else math.ceil(t["threshold"] * 3.8416 / (1 - t["threshold"]))
+            if k * t["min_cases"] < need:
+                raise EvalPlanError(
+                    f"{repo}: {t['id']}'s threshold {t['threshold']:g} needs {need} trials; k {k} x "
+                    f"{t['min_cases']} cases gives {k * t['min_cases']}")
         plan["choice"] = "changed" if c and any(k in c for k in plan) else rec["choice"]
         if approver:
             plan["approved_by"] = approver

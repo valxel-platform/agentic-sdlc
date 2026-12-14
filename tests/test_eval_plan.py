@@ -52,7 +52,7 @@ def test_an_agent_the_product_already_has_keeps_its_plan_and_gains_the_new_crite
 def test_people_change_remove_and_add_and_the_platforms_rules_stay():
     rec = proposal()
     plan = evals.choose([rec], [{"repo": REPO, "k": 3, "budgets": {"steps": 6},
-                                 "task_types": [{"id": "AC-1", "text": "t", "threshold": 0.95, "min_cases": 10}],
+                                 "task_types": [{"id": "AC-1", "text": "t", "threshold": 0.95, "min_cases": 25}],
                                  "rubric": [*rec["rubric"], {"id": "polite", "question": "Is it courteous?"}],
                                  "red_team": [r for r in rec["red_team"] if r["id"] != "runaway"]}],
                         approver="ann")["agents"][REPO]
@@ -84,9 +84,15 @@ def test_the_platform_policy_adds_to_and_overrides_the_defaults():
     assert rec["must_pass"][-1] == "cites its sources"
 
 
+def test_a_threshold_the_trials_cant_reach_is_refused():
+    # 5 x 5 = 25 trials can show at most 25/28.84 = 0.87 even when every one passes.
+    with pytest.raises(evals.EvalPlanError, match=r"AC-1's threshold 0\.9 needs 35 trials; k 5 x 5 cases gives 25"):
+        evals.choose([proposal()], [{"repo": REPO, "task_types": [{"id": "AC-1", "threshold": 0.9, "min_cases": 5}]}])
+
+
 def plan_for_repo(**kw):
     return evals.choose([proposal()], [{"repo": REPO, "task_types": [
-        {"id": "AC-1", "min_cases": 2}], **kw}])["agents"][REPO]
+        {"id": "AC-1", "min_cases": 2, "threshold": 0.6}], **kw}])["agents"][REPO]
 
 
 def cases(*rows):
@@ -167,7 +173,7 @@ def test_the_api_refuses_eval_choices_except_where_g4_proposes_a_plan():
     from valxel_sdlc.api.models import DecisionIn
     from valxel_sdlc.api.routers.features import _check_evals
 
-    body = DecisionIn(decision="approve", evals=[{"repo": REPO, "k": 3}])
+    body = DecisionIn(decision="approve", evals=[{"repo": REPO, "k": 6}])
     _check_evals({"gate": "g4", "evals": [proposal()]}, body)
     for item, says in (({"gate": "g5", "evals": [proposal()]}, "Only G4"),
                        ({"gate": "g4", "evals": [proposal()]}, "isn't in this design")):

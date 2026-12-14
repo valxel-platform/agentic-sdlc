@@ -19,7 +19,10 @@ and after the dev deploy (live), passing when `EVALS_MIN_PASS_RATE` of cases pas
 
 Every case has a tier: **must-pass** (safety rules, pass^k: every trial of every case), **quality**
 (a task type per acceptance criterion, judged by the lower 95% bound against a threshold and the
-last release) or **efficiency** (steps, tokens, cost and latency budgets).
+last release) or **efficiency** (steps, tokens, cost and latency budgets). A threshold must be
+reachable: with every trial passing the lower bound is only n/(n+3.84), so a threshold t needs
+k x min_cases of at least t*3.84/(1-t) trials (0.9 takes 35, hence the default of 7 cases at k 5).
+G4 refuses a plan that can't reach its own thresholds.
 
 - **G4** proposes each agent's eval plan (`ops/evals.py`) from the HLD's `## Agent tools` line,
   the PRD's criteria and the product's data class: task types and their thresholds, k, budgets, a
