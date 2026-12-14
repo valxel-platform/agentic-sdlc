@@ -149,7 +149,7 @@ data:
         sessions: { max_budget_usd: {{ .Values.gateway.sessionMaxBudgetUsd }}, max_ttl_s: 7800, max_open: 50 }
       {{- if .Values.estateMapper.enabled }}
       # Estate Mapper's own caller (templates/estate-mapper.yaml): its spend apart from the tool's, its own cap.
-      estateMapper:
+      estate-mapper:
         key_sha256: {{ required "estateMapper.gatewayKeySha256: the SHA-256 of Estate Mapper's gateway key" .Values.estateMapper.gatewayKeySha256 | toString | quote }}
         budget_usd_per_day: {{ .Values.estateMapper.budgetUsdPerDay }}
         models: ["claude-*"]
