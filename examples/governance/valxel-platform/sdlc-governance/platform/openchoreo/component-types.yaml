@@ -1191,6 +1191,24 @@ spec:
             type: string
           default: []
           description: The database and event brokers outside the cluster, per environment
+        evals:
+          type: boolean
+          default: true
+          description: Run the agent's eval grader beside it (template-agent evals/grader.py)
+        evalsCommit:
+          type: string
+          default: ''
+          description: The commit being deployed, set by the Valxel SDLC on every deploy; the grader's verdict names it
+        evalsDrive:
+          type: boolean
+          default: false
+          description: Run the eval driver once per start against this release (dev and staging, set by the Valxel SDLC)
+        evalsEgressCIDRs:
+          type: array
+          items:
+            type: string
+          default: []
+          description: Where the grader reaches the product's IdP and the SDLC tool's signals route
   resources:
   - id: deployment
     template:
@@ -1249,7 +1267,9 @@ spec:
                 "value": metadata.componentName}, {"name": "OTEL_RESOURCE_ATTRIBUTES", "value": "service.version="
                 + workload.container.image + ",deployment.environment.name=" + metadata.environmentName + ",valxel.product="
                 + metadata.projectName + ",valxel.data_class=" + parameters.dataClass}] + [{"name": "AGENT_ALLOWED_TOOLS",
-                "value": environmentConfigs.allowedTools}, {"name": "AGENT_READ_ONLY_TOOLS", "value": environmentConfigs.readOnlyTools}]}'
+                "value": environmentConfigs.allowedTools}, {"name": "AGENT_READ_ONLY_TOOLS", "value": environmentConfigs.readOnlyTools}]
+                + (environmentConfigs.evals ? [{"name": "EVALS_OTLP_ENDPOINT", "value": "http://" + metadata.componentName
+                + "-evals:8090"}] : [])}'
               envFrom: ${configurations.toContainerEnvFrom()}
               volumeMounts: '${configurations.toContainerVolumeMounts() + dependencies.toContainerVolumeMounts()
                 + [{"name": "tmp", "mountPath": "/tmp"}]}'
@@ -1420,6 +1440,13 @@ spec:
             port: 4317
           - protocol: TCP
             port: 4318
+        - to:
+          - podSelector:
+              matchLabels:
+                valxel.io/evals-of: ${metadata.componentName}
+          ports:
+          - protocol: TCP
+            port: 8090
         - to: '${environmentConfigs.egressCIDRs.map(c, {"ipBlock": {"cidr": c}})}'
   - id: pdb
     includeWhen: ${environmentConfigs.replicas >= 2}
@@ -1511,7 +1538,7 @@ spec:
         namespace: ${metadata.namespace}
         labels: ${metadata.labels}
   - id: mesh-callers
-    includeWhen: ${size(parameters.allowedCallers) > 0 || parameters.fromIngress}
+    includeWhen: ${size(parameters.allowedCallers) > 0 || parameters.fromIngress || environmentConfigs.evals}
     template:
       apiVersion: security.istio.io/v1
       kind: AuthorizationPolicy
@@ -1524,9 +1551,202 @@ spec:
           matchLabels: ${metadata.podSelectors}
         action: ALLOW
         rules: '${parameters.allowedCallers.map(c, {"from": [{"source": {"principals": ["cluster.local/ns/" + metadata.namespace
-          + "/sa/" + c.component]}}], "to": [{"operation": {"ports": c.ports.map(p, string(p))}}]}) + (parameters.fromIngress
+          + "/sa/" + c.component]}}], "to": [{"operation": {"ports": c.ports.map(p, string(p))}}]}) + (environmentConfigs.evals
+          ? [{"from": [{"source": {"principals": ["cluster.local/ns/" + metadata.namespace + "/sa/" + metadata.componentName
+          + "-evals"]}}], "to": [{"operation": {"ports": ["8080"]}}]}] : []) + (parameters.fromIngress
           ? [{"from": [{"source": {"namespaces": [gateway.ingress.external.namespace]}}], "to": [{"operation": {"notPorts":
           ["8081"]}}]}] : [])}'
+  # The eval grader (template-agent evals/grader.py, ADR 0017): the same image, its own deployment,
+  # service account and secret, so the agent never holds the grader's read-any-run client or the
+  # driver's. It reads runs from the agent's API, takes the agent's spans on 8090, and in dev and
+  # staging drives the release once per start. Nothing but the agent may reach it.
+  - id: evals-serviceaccount
+    includeWhen: ${environmentConfigs.evals}
+    template:
+      apiVersion: v1
+      kind: ServiceAccount
+      metadata:
+        name: ${metadata.componentName}-evals
+        namespace: ${metadata.namespace}
+        labels: ${metadata.labels}
+  - id: evals-secret
+    includeWhen: ${environmentConfigs.evals}
+    template:
+      apiVersion: external-secrets.io/v1
+      kind: ExternalSecret
+      metadata:
+        name: ${metadata.componentName}-evals
+        namespace: ${metadata.namespace}
+      spec:
+        refreshInterval: 15s
+        secretStoreRef:
+          name: ${dataplane.secretStore}
+          kind: ClusterSecretStore
+        target:
+          name: ${metadata.componentName}-evals
+          creationPolicy: Owner
+        dataFrom:
+        - extract:
+            key: ${metadata.projectName}/${metadata.componentName}-evals
+  - id: evals-deployment
+    includeWhen: ${environmentConfigs.evals}
+    template:
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: ${metadata.name}-evals
+        namespace: ${metadata.namespace}
+        labels: ${metadata.labels}
+      spec:
+        replicas: 1
+        selector:
+          matchLabels:
+            valxel.io/evals-of: ${metadata.componentName}
+        template:
+          metadata:
+            labels:
+              valxel.io/evals-of: ${metadata.componentName}
+              valxel.io/role: evals
+          spec:
+            automountServiceAccountToken: false
+            runtimeClassName: '${parameters.isolation == "gvisor" ? "gvisor" : oc_omit()}'
+            securityContext:
+              runAsNonRoot: true
+              runAsUser: 10001
+              seccompProfile:
+                type: RuntimeDefault
+            serviceAccountName: ${metadata.componentName}-evals
+            containers:
+            - name: grader
+              image: ${workload.container.image}
+              imagePullPolicy: ${environmentConfigs.imagePullPolicy}
+              command:
+              - python
+              - -m
+              - evals.grader
+              env: '${dependencies.toContainerEnvs() + [{"name": "OTEL_EXPORTER_OTLP_ENDPOINT", "value": "http://otel-collector.observability.svc.cluster.local:4318"},
+                {"name": "OTEL_EXPORTER_OTLP_PROTOCOL", "value": "http/protobuf"}, {"name": "MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_ENDPOINT",
+                "value": "http://otel-collector.observability.svc.cluster.local:4318/v1/traces"}, {"name": "OTEL_COLLECTOR_URL",
+                "value": "http://otel-collector.observability.svc.cluster.local:4318"}, {"name": "OTEL_SERVICE_NAME",
+                "value": metadata.componentName + "-evals"}, {"name": "OTEL_RESOURCE_ATTRIBUTES", "value": "service.version="
+                + workload.container.image + ",deployment.environment.name=" + metadata.environmentName + ",valxel.product="
+                + metadata.projectName + ",valxel.data_class=" + parameters.dataClass}] + [{"name": "AGENT_URL", "value": "http://"
+                + metadata.componentName + ":8080"}, {"name": "EVALS_AGENT", "value": metadata.componentName}, {"name": "EVALS_ENVIRONMENT",
+                "value": metadata.environmentName}, {"name": "EVALS_COMMIT", "value": environmentConfigs.evalsCommit}, {"name":
+                "EVALS_DRIVE", "value": environmentConfigs.evalsDrive ? "true" : "false"}]}'
+              envFrom:
+              - secretRef:
+                  name: ${metadata.componentName}-evals
+              ports:
+              - containerPort: 8090
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 256Mi
+                limits:
+                  memory: 256Mi
+              securityContext:
+                readOnlyRootFilesystem: true
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                  - ALL
+              readinessProbe:
+                httpGet:
+                  path: /healthz
+                  port: 8090
+                periodSeconds: 10
+              volumeMounts:
+              - name: tmp
+                mountPath: /tmp
+            volumes:
+            - name: tmp
+              emptyDir:
+                sizeLimit: 64Mi
+  - id: evals-service
+    includeWhen: ${environmentConfigs.evals}
+    template:
+      apiVersion: v1
+      kind: Service
+      metadata:
+        name: ${metadata.componentName}-evals
+        namespace: ${metadata.namespace}
+        labels: ${metadata.labels}
+      spec:
+        type: ClusterIP
+        selector:
+          valxel.io/evals-of: ${metadata.componentName}
+        ports:
+        - name: otlp-http
+          port: 8090
+          targetPort: 8090
+  - id: evals-ingress
+    includeWhen: ${environmentConfigs.evals}
+    template:
+      apiVersion: networking.k8s.io/v1
+      kind: NetworkPolicy
+      metadata:
+        name: ${metadata.name}-evals-ingress
+        namespace: ${metadata.namespace}
+        labels: ${metadata.labels}
+      spec:
+        podSelector:
+          matchLabels:
+            valxel.io/evals-of: ${metadata.componentName}
+        policyTypes:
+        - Ingress
+        ingress:
+        - from:
+          - podSelector:
+              matchLabels: ${metadata.podSelectors}
+          ports:
+          - protocol: TCP
+            port: 8090
+  - id: evals-egress
+    includeWhen: ${environmentConfigs.evals}
+    template:
+      apiVersion: networking.k8s.io/v1
+      kind: NetworkPolicy
+      metadata:
+        name: ${metadata.name}-evals-egress
+        namespace: ${metadata.namespace}
+        labels: ${metadata.labels}
+      spec:
+        podSelector:
+          matchLabels:
+            valxel.io/evals-of: ${metadata.componentName}
+        policyTypes:
+        - Egress
+        egress:
+        - to:
+          - namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: kube-system
+            podSelector:
+              matchLabels:
+                k8s-app: kube-dns
+          ports:
+          - protocol: UDP
+            port: 53
+          - protocol: TCP
+            port: 53
+        - to:
+          - podSelector:
+              matchLabels: ${metadata.podSelectors}
+          ports:
+          - protocol: TCP
+            port: 8080
+        - to:
+          - namespaceSelector: {}
+            podSelector:
+              matchExpressions:
+              - key: valxel.io/role
+                operator: In
+                values:
+                - llm-gateway
+                - evals-seeder
+        - to: '${environmentConfigs.evalsEgressCIDRs.map(c, {"ipBlock": {"cidr": c}})}'
+
 ---
 apiVersion: openchoreo.dev/v1alpha1
 kind: ClusterComponentType

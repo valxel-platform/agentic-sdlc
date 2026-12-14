@@ -36,8 +36,21 @@ G4 refuses a plan that can't reach its own thresholds.
   must-pass case.
 - **G5** shows each agent's cases against the plan and how much of `evals/labels.jsonl` people have
   labelled. Labels are people's: the judge's score gates nothing until it agrees with enough of them.
-- **Staging** runs the release build's evals (`evals-staging`, applies to agent repos); G6 already
-  shows each agent's evals beside the last release's.
+- **Staging** tests the deployed agent itself. The platform's agent type runs the agent's eval
+  grader beside it in every environment, from the same image, as its own deployment and service
+  account. In dev and staging the grader runs the driver once per release: it seeds the product's
+  test tenant per trial, sends each case k times through the agent's API, and approves as a test
+  reviewer. The grader hears runs end from the agent's own spans (a second exporter: the plane's
+  collector serves every product), reads each run read-only from the agent, grades it, and sends
+  its verdict with the release's commit to `/api/signals/agent-evals`. `evals-staging` waits for
+  that verdict (`ops/agent_evals.AgentEvalVerdicts`).
+- **Production** has the same grader on real runs: the must-pass rules on every run, the judge on
+  a sample where the data class allows it, rolling rates. A broken rule or fast drift is a signal
+  for the incident flow; a failed grade or a guardrail trip is a case in the product's inbox, which
+  pages no one. A person accepts a case (a pull request with a draft case, completed by a person)
+  or drops it; an incident the grader raised proposes its rule as a case when it closes. Once a
+  month the review raises thresholds production clearly beats (a pull request) and sends misses to
+  the inbox.
 
 ## Alternatives
 
@@ -52,5 +65,8 @@ G4 refuses a plan that can't reach its own thresholds.
   observability plan; the tool drafts so they never start from a blank page.
 - `template-agent` must read `evals/plan.yaml`: tiers, k trials, pass^k, confidence bounds,
   budgets and the calibrated judge (its own pull request).
-- Production checks (online grading, probes, canary comparison, the loop back from rejected runs)
-  are the next step, not part of this decision.
+- Each product provides a test tenant, its seeder (non-production only), and IdP clients for the
+  driver, the test reviewer and the grader, in its own vault; the tool holds none of them.
+- Content never leaves the product: spans and signals carry ids, rules and counts; the grader
+  reads runs from the agent inside the product's account.
+- Canary comparison of prompt and model variants stays a follow-up.

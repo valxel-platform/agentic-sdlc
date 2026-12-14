@@ -1,3 +1,4 @@
+import { EvalCaseInbox } from "../components/Evals";
 import { MonitoringPanel } from "../components/Observability";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -147,6 +148,7 @@ function ProductSupport({ product, focus }: { product: SupportProduct; focus?: S
           <Observe productId={product.product} observe={detail.observe} focus={focus} />
         )}
         <MonitoringPanel productId={product.product} />
+        <EvalCaseInbox productId={product.product} />
         {detail?.settings && <TraceAccess productId={product.product} detail={detail} onSaved={load} />}
       </div>
     </section>

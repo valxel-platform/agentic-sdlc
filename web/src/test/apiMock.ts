@@ -138,6 +138,8 @@ function applyDefaults() {
   apiMock.workspaceAudit.mockResolvedValue([]);
   apiMock.lessons.mockResolvedValue(undefined);
   apiMock.observabilityStatus.mockResolvedValue(undefined);
+  apiMock.evalCases.mockResolvedValue([]);
+  apiMock.decideEvalCase.mockResolvedValue(undefined);
   apiMock.reviewObservability.mockResolvedValue(undefined);
   apiMock.pilotReport.mockResolvedValue(undefined);
 }
@@ -227,6 +229,8 @@ export const apiMock = {
   workspaceAudit: vi.fn(),
   lessons: vi.fn(),
   observabilityStatus: vi.fn(),
+  evalCases: vi.fn(),
+  decideEvalCase: vi.fn(),
   reviewObservability: vi.fn(),
   pilotReport: vi.fn(),
 };
