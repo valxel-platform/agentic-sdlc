@@ -716,22 +716,30 @@ step does elsewhere must therefore converge, or be asked once (`tests/test_repea
 | Production change log | One record per key, keyed by what happened (`<feature>:g6:<n>`, a rollout step, the reading that found a regression) |
 | ServiceNow receipts | Found by correlation id before one is created; receipts lost with a stopped process are sent by the watcher's hourly catch-up |
 | Pages (PagerDuty) | Deduplicated by key, and remembered as sent |
-| Alerts sent while the tool was down | Found by the watcher's signal catch-up (below): after any gap, then hourly |
+| Alerts sent while the tool was down | Cloud alarms wait in each plane's queue; Grafana and GlitchTip are caught up (below) |
 | Work tracker items (Jira, OpenProject) | Found by the feature's label or marker before one is created. A comment posted just before a crash may appear twice |
 | Email notices | Remembered as sent; one sent just before a crash may go twice |
 
-**Alerts sent while the tool couldn't receive them** are caught up (`ops/catch_up.py`, the
-watcher's `catch_up_signals` job, every five minutes; real work after a gap of 10 minutes or more,
-and hourly). Senders differ: EventBridge retries CloudWatch alarms for a day and Grafana resends at
-every group interval, but an Azure action group gives up within minutes, a Cloud Monitoring webhook
-and GlitchTip try once, and every sender may drop a resolution. So the job asks each source what is
-firing now and opens or resolves incidents to match, through the same path as the webhooks:
+**Cloud alarms wait for the tool.** Each data plane's alarms go to a queue in its own account,
+project or subscription, which the watcher's `read_alarm_queues` job reads every 30 seconds with the
+identity the tool already has there (`ops/alarm_queues.py`):
+
+| Cloud | Where they wait | Kept | Read as |
+| --- | --- | --- | --- |
+| AWS | An SQS queue per region (`*sdlc-alarms`), filled by the plane's `AlarmRouting` | 14 days | `VALXEL_AWS_INVENTORY_ROLE` (platform-foundation's account baseline: receive and delete on `*sdlc-alarms`) |
+| Google Cloud | The `valxel-sdlc-alarms` subscription on the plane's alarm topic | 7 days | The project's `valxel-agents` (`pubsub.subscriber` on that subscription only) |
+| Azure | The `valxel-sdlc-alarms` event hub the plane's action group publishes to | 7 days | The subscription's `valxel-agents` (Data Receiver on that hub only) |
+
+A message is acknowledged once recorded; one that can't be is read again. An alarm counts only if
+it names the account it came from and a product that runs there.
+
+**Grafana and GlitchTip are caught up** (`ops/catch_up.py`, the watcher's `catch_up_signals` job,
+every five minutes; real work after a gap of 10 minutes or more, and hourly). They call the tool
+directly: Grafana resends a firing alert but drops a resolution it couldn't deliver, and GlitchTip
+tries once.
 
 | Source | How the catch-up finds what it missed | Needs |
 | --- | --- | --- |
-| CloudWatch alarms | `DescribeAlarms` in ALARM in each product account, against the alarm board | `VALXEL_AWS_INVENTORY_ROLE` with `cloudwatch:DescribeAlarms` (platform-foundation's account baseline) |
-| Azure Monitor alerts | Fired alerts and their rules, from Resource Graph | The subscription's connection (`valxel-agents`, Reader) |
-| Cloud Monitoring alerts | Open alerts and their policies (Monitoring API) | The project's connection (`valxel-agents`, `roles/monitoring.viewer`) |
 | Grafana alerts | One the tool hasn't heard about within Grafana's repeat interval (4 hours) has cleared | Nothing: no Grafana credential |
 | GlitchTip issues | After a gap only: unresolved production issues first seen during it | The product's API token (`VALXEL_GLITCHTIP_TOKENS`) |
 

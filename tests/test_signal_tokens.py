@@ -42,16 +42,7 @@ def test_a_products_token_raises_that_products_signals_only(client):
                        json=am("cln-intake-api")).status_code == 202
 
 
-def test_an_accounts_token_sends_that_accounts_events_only(client):
-    r = client.post("/api/signals/cloudwatch", json=event(), headers=bearer("account", "333333333333"))
-    assert r.status_code == 202 and r.json()["recorded"] == 1
-    # The same token claiming another account's event, or another account's token:
-    assert client.post("/api/signals/cloudwatch", json=event(env="staging"),
-                       headers=bearer("account", "333333333333")).status_code == 401
-    assert client.post("/api/signals/cloudwatch", json=event(),
-                       headers=bearer("account", "222222222222")).status_code == 401
-    # A product's token isn't an account's.
-    assert client.post("/api/signals/cloudwatch", json=event(), headers=bearer("product", "FARM")).status_code == 401
+
 
 
 def test_the_platform_token_until_tokens_are_scoped(client, monkeypatch):

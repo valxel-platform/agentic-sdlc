@@ -18,6 +18,7 @@ from .infra import (
     env_for,
     oc_target,
     realm_redirects,
+    uptime_addresses,
 )
 from .merge_train import _people_said, _quality_update, external, fix_or_ask, quality_packet, report_to_github, security_review
 from .rollout import acceptance_targets, datasets_staging, instrumentation_staging
@@ -257,6 +258,16 @@ def _realm_redirects(services, state: FeatureState, stage: str) -> list[dict]:
     return [event(f"{stage}_wait", "sign_in", note)] if note else []
 
 
+def _uptime_addresses(services, state: FeatureState, stage: str) -> list[dict]:
+    """Each uptime check's address in this environment (infra.uptime_addresses), as the events to
+    show; never stops the wait."""
+    try:
+        note = uptime_addresses(services, state, stage)
+    except Exception as exc:  # noqa: BLE001 - shown, and the check starts with the next deploy
+        note = f"uptime check addresses not set in {stage}: {type(exc).__name__}: {exc}"
+    return [event(f"{stage}_wait", "uptime", note)] if note else []
+
+
 def _repo_of(state: FeatureState, component: str) -> str:
     """The feature's repo a component name points at, when one does."""
     for repo in (state.get("deployments") or {}):
@@ -300,7 +311,7 @@ def make_env_wait(services, stage: str, ok: str, retry: str):
                    if d.get("env") == env_for(stage, tuple(d.get("pipeline") or PIPELINE))]
         if not targets:
             return Command(goto=ok)
-        signin = _realm_redirects(services, state, stage)
+        signin = _realm_redirects(services, state, stage) + _uptime_addresses(services, state, stage)
         runs = (state.get("change_set") or {}).get("runs") or {}
         roles = {t["repo"]: t.get("role") for t in state.get("tasks") or []}
         perf = state.get("performance") or {}
