@@ -182,8 +182,8 @@ class GitHubInstalls:
 
 
 # deploy/customer-stack.yaml's valxel:stack-version tag: 2 = trusts only the tool's role; 3 = data planes;
-# 4 = the catalog's alarms and the plane's alarm routing.
-STACK_VERSION = 4
+# 4 = the catalog's alarms and the plane's alarm routing; 5 = the platform's heartbeat alarms on planes.
+STACK_VERSION = 5
 
 
 class AwsConnect:
