@@ -1607,6 +1607,10 @@ spec:
             labels:
               valxel.io/evals-of: ${metadata.componentName}
               valxel.io/role: evals
+            annotations:
+              prometheus.io/scrape: 'true'
+              prometheus.io/port: '8090'
+              prometheus.io/path: /metrics
           spec:
             automountServiceAccountToken: false
             runtimeClassName: '${parameters.isolation == "gvisor" ? "gvisor" : oc_omit()}'
@@ -1702,6 +1706,13 @@ spec:
           ports:
           - protocol: TCP
             port: 8090
+        - from:  # the observability plane scrapes its /metrics, as it does the agent's
+          - namespaceSelector:
+              matchLabels:
+                valxel.io/plane: observability
+          ports:
+          - protocol: TCP
+            port: 8090
   - id: evals-egress
     includeWhen: ${environmentConfigs.evals}
     template:
@@ -1745,6 +1756,13 @@ spec:
                 values:
                 - llm-gateway
                 - evals-seeder
+        - to:  # its own traces and logs, to the plane's collector
+          - namespaceSelector:
+              matchLabels:
+                valxel.io/plane: observability
+          ports:
+          - protocol: TCP
+            port: 4318
         - to: '${environmentConfigs.evalsEgressCIDRs.map(c, {"ipBlock": {"cidr": c}})}'
 
 ---

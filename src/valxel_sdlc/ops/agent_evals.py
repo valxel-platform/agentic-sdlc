@@ -311,6 +311,48 @@ class AgentEvalVerdicts:
         return out
 
 
+# --- the heartbeat: a grader the tool has heard from that goes quiet
+
+SILENT_HOURS = 36  # it sends a summary at least daily
+
+
+def touch(cluster, product_id: str, agent: str, env: str, *, at: datetime | None = None) -> dict | None:
+    """The grader spoke. If it had been reported silent, the signal that clears it."""
+    key = f"agent-evals:seen:{product_id}"
+    seen = dict(cluster.get(key) or {})
+    k = f"{agent}|{env}"
+    was = seen.get(k) or {}
+    seen[k] = {"at": (at or datetime.now(UTC)).isoformat()}
+    cluster.put(key, seen)
+    return _silent_signal(product_id, agent, env, "resolved") if was.get("silent") else None
+
+
+def silent(cluster, product_id: str, *, at: datetime | None = None) -> list[dict]:
+    """Graders heard from before that have sent nothing for SILENT_HOURS: one signal each, while
+    they stay quiet (the incident flow joins repeats; outside production, the health record)."""
+    at = at or datetime.now(UTC)
+    key = f"agent-evals:seen:{product_id}"
+    seen = dict(cluster.get(key) or {})
+    out = []
+    for k, v in seen.items():
+        if (at - datetime.fromisoformat(v["at"])).total_seconds() > SILENT_HOURS * 3600:
+            agent, env = k.split("|", 1)
+            out.append(_silent_signal(product_id, agent, env, "firing"))
+            seen[k] = {**v, "silent": True}
+    if out:
+        cluster.put(key, seen)
+    return out
+
+
+def _silent_signal(product_id: str, agent: str, env: str, status: str) -> dict:
+    return {"source": "agent-evals", "status": status, "product_id": product_id, "component": agent, "env": env,
+            "severity": "sev3", "category": "agent-eval", "title": f"{agent}: the eval grader has gone quiet",
+            "detail": f"No summary, verdict or finding from {agent}'s grader in {env} for {SILENT_HOURS} hours: its "
+                      "runs aren't being checked. Look at the grader's pod and its alerts.",
+            "fingerprint": f"agent-evals:{agent}:silent:{env}", "url": "", "at": _now(), "seen": _now(),
+            "labels": {"kind": "silent"}}
+
+
 # --- the monthly review
 
 def review(plan: dict, history: list[dict], *, margin: float = 0.05, min_runs: int = 100) -> dict:

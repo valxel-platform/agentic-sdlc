@@ -147,7 +147,11 @@ def test_the_agent_type_runs_the_grader_apart_from_the_agent():
     assert "-evals" not in str(main["envFrom"]) and '"EVALS_OTLP_ENDPOINT"' in main["env"]
     ingress = res["evals-ingress"]["template"]["spec"]["ingress"]
     assert ingress == [{"from": [{"podSelector": {"matchLabels": "${metadata.podSelectors}"}}],
-                        "ports": [{"protocol": "TCP", "port": 8090}]}]
+                        "ports": [{"protocol": "TCP", "port": 8090}]},
+                       {"from": [{"namespaceSelector": {"matchLabels": {"valxel.io/plane": "observability"}}}],
+                        "ports": [{"protocol": "TCP", "port": 8090}]}]  # the agent's spans; the plane's scrape
+    tpl = res["evals-deployment"]["template"]["spec"]["template"]["metadata"]
+    assert tpl["annotations"]["prometheus.io/port"] == "8090"
     assert '"/sa/" + metadata.componentName + "-evals"' in res["mesh-callers"]["template"]["spec"]["rules"]
     assert res["evals-secret"]["template"]["spec"]["dataFrom"] == [
         {"extract": {"key": "${metadata.projectName}/${metadata.componentName}-evals"}}]
@@ -166,3 +170,33 @@ def test_deploys_tell_the_grader_which_release_and_drive_outside_production(engi
     infra._apply_capacity(engine.services, None, t, "prod", repo="acme/a", role="agent", ref="abc1234")
     assert seen["staging"]["evalsCommit"] == "abc1234" and seen["staging"]["evalsDrive"] is True
     assert seen["production"]["evalsDrive"] is False
+
+
+def test_a_grader_that_goes_quiet_raises_a_signal_and_clears_it_when_it_speaks(client, engine):  # noqa: F811
+    from datetime import UTC, datetime, timedelta
+
+    summary = {"kind": "summary", "agent": AGENT, "environment": "production", "rates": {}}
+    assert client.post("/api/signals/agent-evals", headers=bearer(), json=summary).status_code == 202
+    assert agent_evals.silent(engine.cluster, "CLN") == []
+    later = datetime.now(UTC) + timedelta(hours=37)
+    [iid] = engine.check_agent_graders(at=later)
+    [sig] = engine.services.incident_signals(iid)
+    assert sig["fingerprint"] == f"agent-evals:{AGENT}:silent:production" and sig["status"] == "firing"
+    # Speaking again clears it.
+    assert client.post("/api/signals/agent-evals", headers=bearer(), json=summary).status_code == 202
+    assert [s["status"] for s in engine.services.incident_signals(iid)] == ["firing", "resolved"]
+
+
+def test_agents_get_alert_rules_for_their_grader():
+    from valxel_sdlc.ops import observability as obs
+
+    plan = {"components": {f"acme/{AGENT}": {"template": "agent-service", "version": 2, "availability_pct": 99.5}}}
+    rules = obs.alert_rules("CLN", plan, obs.DEFAULT_CATALOG)["groups"][0]["rules"]
+    names = {r["labels"]["valxel_alert"] for r in rules}
+    assert {"evals-down", "evals-silent", "evals-signals-failing", "evals-backlog", "evals-cant-read-runs"} <= names
+    silent = next(r for r in rules if r["labels"]["valxel_alert"] == "evals-silent")
+    assert f'agent_runs_finished_total{{component="{AGENT}"}}' in silent["expr"]
+    assert f'evals_runs_graded_total{{agent="{AGENT}"}}' in silent["expr"]
+    other = {"components": {"acme/api": {"template": "http-service", "version": 1, "availability_pct": 99.5}}}
+    plain = obs.alert_rules("CLN", other, obs.DEFAULT_CATALOG)["groups"][0]["rules"]
+    assert not any("evals" in r["alert"] for r in plain)

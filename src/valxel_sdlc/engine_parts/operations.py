@@ -506,6 +506,17 @@ class OperationsMixin:
         return tuning_review.run(self.services, self.cluster, self.alert_verdicts, self.errors,  # type: ignore[attr-defined]
                                  product_id=product_id, at=at, force=force, by=by)
 
+    def check_agent_graders(self, at=None) -> list[str]:
+        """Agents' eval graders that have gone quiet raise a signal (ops/agent_evals.py, ADR 0017)."""
+        from ..ops import agent_evals
+
+        touched: list[str] = []
+        for pid in list(self.services.settings.registry):  # type: ignore[attr-defined]
+            sigs = agent_evals.silent(self.cluster, pid, at=at)  # type: ignore[attr-defined]
+            if sigs:
+                touched += self.ingest(sigs)  # type: ignore[attr-defined]
+        return touched
+
     def review_agent_evals(self, at=None) -> list[dict]:
         """The monthly eval review of each product's agents in production (ops/agent_evals.py, ADR 0017)."""
         from ..ops import agent_evals

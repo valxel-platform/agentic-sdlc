@@ -497,7 +497,35 @@ def alert_rules(product_id: str, plan: dict, catalog: dict, capacity: dict | Non
                           "labels": {**labels, "severity": a["severity"], "valxel_alert": a["name"]},
                           "annotations": {"summary": f"{comp}: {a['says']}",
                                           "target": f"{p['availability_pct']:g}% available"}})
+        if "agent" in (t.get("roles") or []):
+            rules += grader_rules(comp, labels)
     return {"groups": [{"name": f"valxel-{product_id.lower()}-slo", "rules": rules}]}
+
+
+# An agent's eval grader (template-agent evals/grader.py, ADR 0017) runs beside it; a grader that
+# stops is silent, so it gets its own rules. (name, PromQL with {a} = the grader's agent label and
+# {sel} = the agent's, for, severity, what it says)
+GRADER_RULES = (
+    ("evals-down", 'absent(evals_up{{{a}}})', "10m", "warning",
+     "the eval grader isn't reporting: production runs aren't being checked"),
+    ("evals-silent", 'sum(increase(agent_runs_finished_total{{{sel}}}[30m])) > 0 and '
+     '(sum(increase(evals_runs_graded_total{{{a}}}[30m])) or vector(0)) == 0', "15m", "warning",
+     "the agent finished runs and the grader graded none: its spans aren't reaching the grader"),
+    ("evals-signals-failing", 'sum(increase(evals_signals_total{{{a}, outcome="failed"}}[15m])) > 0', "15m",
+     "warning", "the grader can't send to the SDLC tool: violations aren't reaching on-call"),
+    ("evals-backlog", 'max(evals_queue_depth{{{a}}}) > 100', "15m", "warning",
+     "more than 100 runs are waiting for the grader"),
+    ("evals-cant-read-runs", 'sum(increase(evals_fetch_errors_total{{{a}}}[15m])) > 5', "15m", "warning",
+     "the grader can't read runs from the agent: check its client and the agent:evals-read scope"),
+)
+
+
+def grader_rules(comp: str, labels: dict) -> list[dict]:
+    a, sel = f'agent="{comp}"', f'component="{comp}"'
+    return [{"alert": f"{comp}-{name}", "expr": expr.format(a=a, sel=sel), "for": wait, "every": "1m",
+             "labels": {**labels, "severity": sev, "valxel_alert": name},
+             "annotations": {"summary": f"{comp}: {says}"}}
+            for name, expr, wait, sev, says in GRADER_RULES]
 
 
 # -- the pull request
