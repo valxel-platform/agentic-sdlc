@@ -64,6 +64,12 @@ class RecoveryState(TypedDict, total=False):
     repos: list[str]  # org/repo
     prefix: str  # stripped from org names to get domain ids ("acme-")
     estate_org: str  # where the estate repo goes, if the recovery finds more than one domain
+    # "" a recovery a person asked for | "refresh" the daily job re-reading repos with new commits,
+    # already approved by an earlier recovery (no repos gate; no domain map gate unless it changed) |
+    # "estate" create the workspace's estate from its registered products (no repos, no Recover job)
+    mode: str
+    previous: dict  # refresh with no estate: the domains the last recovery recorded, to compare with
+    heads: Annotated[dict, last]  # repo -> the commit Recover read, for the refresh job
     estate_repo: Annotated[str, last]  # <estate_org>/estate-governance, when it's to be created
     batch: Annotated[int, last]  # which BATCH of `repos` the current Recover job reads
     job_id: Annotated[str, last]
@@ -101,6 +107,10 @@ def _gate(state: Any, gate: str, **extra) -> dict:
 
 
 def repos_gate(services, state: RecoveryState) -> Command:
+    if state.get("mode") == "estate":
+        return Command(goto="draft", update={"events": [event("repos", "none", "creates the estate only")]})
+    if state.get("mode") == "refresh":  # the same repos an earlier recovery's approvers already approved
+        return Command(goto="start", update={"events": [event("repos", "already_approved", state["created_by"])]})
     orgs = by_org(state["repos"])
     d = _decide(
         interrupt(
@@ -147,11 +157,23 @@ def start(services, state: RecoveryState) -> dict:
             credentials[f"github.com/{org}"] = tokens.scoped(org, names, {"contents": "read"})
     job = services.recover.start(state["workspace"], repos, credentials)
     return {
+        "heads": {**(state.get("heads") or {}), **_heads(services, repos)},
         "job_id": job["job_id"],
         "job": {k: job.get(k) for k in ("stage", "repos", "error")},
         "status": "recovering",
         "events": [event("start", "job_started", job["job_id"], repos=len(repos), batch=state.get("batch") or 0)],
     }
+
+
+def _heads(services, repos: list[str]) -> dict:
+    """Each repo's latest commit as the job starts: what the refresh job compares with later."""
+    out = {}
+    for r in repos:
+        try:
+            out[r] = services.github.head_sha(repo=r) or ""
+        except Exception:  # noqa: BLE001 - unknown: the refresh reads it again next time
+            out[r] = ""
+    return out
 
 
 def wait_job(services, state: RecoveryState) -> Command:
@@ -212,38 +234,76 @@ def retry_gate(services, state: RecoveryState) -> Command:
     )
 
 
-def draft(services, state: RecoveryState) -> dict:
-    d = services.recover.draft(state["workspace"], prefix=state.get("prefix", ""))
+def _registered(services, ws: str) -> dict:
+    """The workspace's registered products as domain map entries: what an estate created on its own holds."""
+    out = {}
+    for pid in estate.domains_in(services.settings, ws):
+        e = services.settings.entry(pid)
+        out[estate.domain_id(pid)] = {"name": getattr(e, "name", "") or pid, "org": e.governance.org, "product": pid}
+    return out
+
+
+def draft(services, state: RecoveryState) -> Command:
+    ws, mode = state["workspace"], state.get("mode", "")
+    if mode == "estate":
+        d: dict = {"domains": _registered(services, ws)}
+    else:
+        d = services.recover.draft(ws, prefix=state.get("prefix", ""))
     domains = dict(d.get("domains") or {})
-    has_estate = estate.estate_of(services.settings, state["workspace"]) is not None
-    estate_repo = ""
-    if not has_estate and len(domains) > 1:
-        estate_repo = f"{state.get('estate_org') or ''}/{estate.DEFAULT_REPO}" if state.get("estate_org") else ""
-    return {
+    has_estate = estate.estate_of(services.settings, ws) is not None
+    estate_repo = state.get("estate_repo") or ""
+    if not has_estate and len(domains) > 1 and state.get("estate_org"):
+        estate_repo = f"{state['estate_org']}/{estate.DEFAULT_REPO}"
+    dl = (
+        delta(services, ws, domains)
+        if has_estate
+        else delta(services, ws, domains, have=state["previous"])
+        if state.get("previous")
+        else {}
+    )
+    update = {
         "domains": domains,
         "catalogs": dict(d.get("catalogs") or {}),
-        "delta": delta(services, state["workspace"], domains) if has_estate else {},
+        "delta": dl,
         "estate_repo": estate_repo,
-        "status": "awaiting_approval",
-        "events": [event("draft", "drafted", f"{len(domains)} domains: {', '.join(sorted(domains))}")],
     }
+    if mode == "refresh" and dl and not (dl["new"] or dl["changed"] or dl["removed"]):
+        # nothing in the map moved: nobody is asked; the new heads count as read
+        return Command(
+            goto=END, update={**update, "status": "unchanged", "events": [event("draft", "unchanged")]}
+        )
+    return Command(
+        goto="domains_gate",
+        update={
+            **update,
+            "status": "awaiting_approval",
+            "events": [event("draft", "drafted", f"{len(domains)} domains: {', '.join(sorted(domains))}")],
+        },
+    )
 
 
 def _repos(d: dict) -> set[str]:
     return {str(r.get("repo") or "") if isinstance(r, dict) else str(r) for r in d.get("repos") or []} - {""}
 
 
-def delta(services, ws: str, domains: dict) -> dict:
-    """What this recovery changes in the estate's map: domains it doesn't have, and repos added to
-    ones it has. Recover drafts the whole workspace, so a later batch's draft repeats the earlier ones."""
-    try:
-        have = {d["id"]: d for d in estate.read_estate(services, ws)["domains"]}
-    except Exception:  # noqa: BLE001 - map unreadable: everything reads as new
-        have = {}
+def delta(services, ws: str, domains: dict, have: dict | None = None) -> dict:
+    """What this recovery changes in the estate's map (or in `have`, the last recovery's domains):
+    domains it doesn't have, and repos added to or gone from ones it has. Recover drafts the whole
+    workspace, so a later batch's draft repeats the earlier ones."""
+    if have is None:
+        try:
+            have = {d["id"]: d for d in estate.read_estate(services, ws)["domains"]}
+        except Exception:  # noqa: BLE001 - map unreadable: everything reads as new
+            have = {}
     new = sorted(did for did in domains if did not in have)
-    added = {did: sorted(_repos(d) - _repos(have[did])) for did, d in domains.items() if did in have}
-    changed = {did: rs for did, rs in added.items() if rs}
-    return {"new": new, "changed": changed, "unchanged": sorted(set(domains) - set(new) - set(changed))}
+    both = [did for did in domains if did in have]
+    changed = {did: rs for did in both if (rs := sorted(_repos(domains[did]) - _repos(have[did])))}
+    # a map entry with no repos (one an inception added) loses nothing: Recover hasn't read it
+    removed = {
+        did: rs for did in both if _repos(domains[did]) and (rs := sorted(_repos(have[did]) - _repos(domains[did])))
+    }
+    moved = set(new) | set(changed) | set(removed)
+    return {"new": new, "changed": changed, "removed": removed, "unchanged": sorted(set(domains) - moved)}
 
 
 def summary(state: Any) -> str:
@@ -252,9 +312,10 @@ def summary(state: Any) -> str:
     if dl:
         lines.append(
             f"Against the estate's map: {len(dl['new'])} new, {len(dl['changed'])} with repos added, "
-            f"{len(dl['unchanged'])} unchanged (not listed)."
+            f"{len(dl.get('removed') or {})} with repos gone, {len(dl['unchanged'])} unchanged (not listed)."
         )
         lines += [f"- {did}: adds {', '.join(rs)}" for did, rs in sorted(dl["changed"].items())]
+        lines += [f"- {did}: no longer has {', '.join(rs)}" for did, rs in sorted((dl.get("removed") or {}).items())]
     shown = set(dl["new"]) if dl else None
     for did, d in sorted((state.get("domains") or {}).items()):
         if shown is not None and did not in shown:
@@ -278,7 +339,7 @@ def domains_gate(services, state: RecoveryState) -> Command:
     )
     where = (
         "the estate repo " + (state.get("estate_repo") or "in the org you name")
-        if not has_estate and len(domains) > 1
+        if not has_estate and (len(domains) > 1 or state.get("estate_repo"))
         else "the workspace's estate repo"
         if has_estate
         else "nowhere yet (one domain, no estate)"
@@ -356,7 +417,7 @@ def record(services, state: RecoveryState) -> dict:
             "record": {"estate_pr": pr["url"]},
             "events": [event("record", "estate_pr", pr["url"])],
         }
-    if len(domains) <= 1:
+    if len(domains) <= 1 and state.get("mode") != "estate":
         return {
             "status": "recorded",
             "record": {"kept": "with the recovery: one domain, no estate"},
@@ -420,15 +481,14 @@ def _failed(exc: Exception) -> dict:
 
 def build_recovery_graph(services, checkpointer=None):
     g = StateGraph(RecoveryState)
-    g.add_node("repos_gate", partial(repos_gate, services), destinations=("start", END))
+    g.add_node("repos_gate", partial(repos_gate, services), destinations=("start", "draft", END))
     g.add_node("start", partial(start, services))
     g.add_node("wait_job", partial(wait_job, services), destinations=("draft", "start", "retry_gate"))
     g.add_node("retry_gate", partial(retry_gate, services), destinations=("start", END))
-    g.add_node("draft", partial(draft, services))
+    g.add_node("draft", partial(draft, services), destinations=("domains_gate", END))
     g.add_node("domains_gate", partial(domains_gate, services), destinations=("record", "domains_gate", END))
     g.add_node("record", partial(record, services))
     g.add_edge(START, "repos_gate")
     g.add_edge("start", "wait_job")
-    g.add_edge("draft", "domains_gate")
     g.add_edge("record", END)
     return g.compile(checkpointer=checkpointer, name="valxel_recovery")

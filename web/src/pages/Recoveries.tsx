@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { api, type Me, type Recovery, type RecoverySummary } from "../api";
+import { api, type DomainToSetUp, type Me, type Recovery, type RecoverySummary } from "../api";
+import { threadPath } from "../vocab";
 import { useLive } from "../live";
 
 // Recoveries: Recover reading a workspace's existing systems (ADR 0016). A workspace admin starts
@@ -106,6 +107,103 @@ function Start({ me }: { me: Me }) {
   );
 }
 
+/** Domains their owners raised above L0 with no product yet: an inception sets each up, from what Recover
+ * found; the agents design it and the product gate approves before anything is created. */
+function ToSetUp({ me }: { me: Me }) {
+  const admin = Object.entries(me.roles ?? {})
+    .filter(([, role]) => role === "admin" || role === "owner")
+    .map(([ws]) => ws);
+  const [rows, setRows] = useState<{ ws: string; d: DomainToSetUp }[]>([]);
+  const [open, setOpen] = useState("");
+  const [vision, setVision] = useState("");
+  const [err, setErr] = useState("");
+  const nav = useNavigate();
+  const key = admin.join(",");
+  useEffect(() => {
+    Promise.all(
+      key
+        .split(",")
+        .filter(Boolean)
+        .map((ws) =>
+          api
+            .domainsToSetUp(ws)
+            .then((ds) => ds.map((d) => ({ ws, d })))
+            .catch(() => []),
+        ),
+    ).then((all) => setRows(all.flat()));
+  }, [key]);
+  if (rows.length === 0) return null;
+  const start = (ws: string, d: DomainToSetUp) => {
+    api
+      .createInception({
+        name: d.name || d.id,
+        org: d.org,
+        vision: vision.trim(),
+        goals: [],
+        users: [],
+        constraints: [],
+        budget_usd: 0,
+        product_id: "",
+        workspace: ws,
+        domain: d.id,
+      })
+      .then((r) => nav(threadPath(r.feature_id)))
+      .catch((x: Error) => setErr(x.message));
+  };
+  return (
+    <section className="panel" aria-labelledby="h-setup">
+      <h2 id="h-setup" className="section-title">
+        Domains to set up
+      </h2>
+      <p className="small muted">
+        Raised above L0 and not in the tool yet. Setting one up starts an inception from what Recover found in
+        its code: agents write its brief and design, and the product gate approves before anything is created.
+      </p>
+      {err && (
+        <p className="error-note" role="alert">
+          {err}
+        </p>
+      )}
+      <ul className="plain-list">
+        {rows.map(({ ws, d }) => (
+          <li key={`${ws}/${d.id}`}>
+            <strong>{d.name || d.id}</strong>{" "}
+            <span className="small muted">
+              {ws} · {d.level} · {d.org}
+            </span>{" "}
+            {open === `${ws}/${d.id}` ? (
+              <span>
+                <label>
+                  What it's for, in a sentence or two
+                  <textarea
+                    rows={2}
+                    value={vision}
+                    onChange={(e) => setVision(e.target.value)}
+                    placeholder={d.purpose || "Who uses it and what changes for them"}
+                  />
+                </label>
+                <button className="btn" disabled={vision.trim().length < 20} onClick={() => start(ws, d)}>
+                  Start its inception
+                </button>
+              </span>
+            ) : (
+              <button
+                className="btn secondary"
+                onClick={() => {
+                  setOpen(`${ws}/${d.id}`);
+                  setVision(d.purpose || "");
+                }}
+              >
+                Set up
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 function List({ me }: { me: Me }) {
   const [rows, setRows] = useState<RecoverySummary[] | null>(null);
   const [err, setErr] = useState("");
@@ -145,6 +243,7 @@ function List({ me }: { me: Me }) {
           ))}
         </ul>
       )}
+      <ToSetUp me={me} />
       <Start me={me} />
     </>
   );

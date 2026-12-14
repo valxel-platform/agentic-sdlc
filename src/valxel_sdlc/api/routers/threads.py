@@ -127,6 +127,19 @@ def build(ctx: SimpleNamespace) -> APIRouter:
             raise HTTPException(404, f"Unknown workspace {workspace}")
         return eng().recovered_repos(workspace)
 
+    @api.get("/recoveries/to-set-up")
+    def domains_to_set_up(workspace: str, user: User = Depends(current_user)) -> list[dict]:
+        """A workspace's domains raised above L0 with no product yet: each is set up by an inception."""
+        from ...estate import to_set_up
+
+        if not role_in(user, workspace):
+            raise HTTPException(404, f"Unknown workspace {workspace}")
+        try:
+            return [{k: d.get(k) for k in ("id", "name", "org", "level", "purpose", "repos")}
+                    for d in to_set_up(eng().services, workspace)]
+        except Exception as exc:  # the estate can't be read now
+            raise HTTPException(502, f"The estate can't be read: {exc}") from exc
+
     @api.get("/recoveries/{recovery_id}")
     def recovery(recovery_id: str, user: User = Depends(current_user)) -> dict:
         try:
@@ -305,6 +318,19 @@ def build(ctx: SimpleNamespace) -> APIRouter:
         elif not can_decide(user, {"approvers": starters}):
             raise HTTPException(403, f"Only {', '.join(starters) or 'the inception starters'} can start a product inception")
         existing = bool(body.product_id) and body.product_id in settings.registry
+        setup_text = ""
+        if body.domain:  # set up a recovered domain: its map entry and what Recover found go to the agents
+            from ...agents import untrusted
+            from ...estate import EstateError, setup_context
+
+            if existing or not body.workspace:
+                raise HTTPException(422, "A domain is set up as a new product in its workspace")
+            try:
+                entry, text = setup_context(eng().services, body.workspace, body.domain)
+            except EstateError as exc:
+                raise HTTPException(422, str(exc)) from exc
+            body.org = body.org or entry.get("org", "")
+            setup_text = "What Recover found in the domain's code:\n" + untrusted.wrap("recover", text)
         if existing:
             member_of(user, body.product_id)
             org = settings.entry(body.product_id).governance.org
@@ -315,7 +341,8 @@ def build(ctx: SimpleNamespace) -> APIRouter:
         v = Vision(name=body.name, org=org, vision=body.vision, goals=body.goals, users=body.users,
                    constraints=body.constraints, budget_usd=body.budget_usd, product_id=body.product_id,
                    existing=existing, research_depth=body.research, workspace="" if existing else body.workspace,
-                   estate_org=body.estate_org, architects=list(body.architects))
+                   estate_org=body.estate_org, architects=list(body.architects), domain=body.domain,
+                   attachments_text=setup_text)
         from ...estate import EstateError
 
         try:

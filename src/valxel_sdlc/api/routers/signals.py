@@ -230,22 +230,6 @@ def build(ctx: SimpleNamespace) -> APIRouter:
                                                 for s in et.from_glitchtip(payload, product_id)])
         return await alarm_changes(sigs)
 
-    @api.post("/signals/cloudwatch", status_code=202)
-    async def cloudwatch_alarm(request: Request) -> dict:
-        """CloudWatch alarm state changes from each data plane's AlarmRouting (an EventBridge API
-        destination sending Authorization: Bearer VALXEL_SIGNALS_TOKEN). Production alarms open and
-        resolve incidents; every alarm's state is kept for G6. The connection's token is the data
-        plane account's (`valxel signals-token account <id>`): it sends that account's events only."""
-        from ...ops.signals import from_cloudwatch
-
-        scope = sender(request, "account")
-        try:
-            event = json.loads(await request.body() or b"{}")
-        except ValueError as exc:
-            raise HTTPException(400, "Body is not JSON") from exc
-        scope = for_account(scope, event)
-        return await alarm_changes(await within(scope, from_cloudwatch(event)))
-
     @api.post("/signals/inspector", status_code=202)
     async def inspector_finding(request: Request) -> dict:
         """Amazon Inspector findings on running images (ECR enhanced scanning, continuous), from an
@@ -304,18 +288,6 @@ def build(ctx: SimpleNamespace) -> APIRouter:
             raise HTTPException(400, "Body is not JSON") from exc
         return got if isinstance(got, dict) else {}
 
-    @api.post("/signals/cloud-monitoring", status_code=202)
-    async def cloud_monitoring(request: Request) -> dict:
-        """Google Cloud Monitoring incidents from Valxel's alert policies, through a webhook channel
-        to https://<host>/api/signals/cloud-monitoring?token=<the project's signals token>
-        (`valxel signals-token project <id>`). Production incidents open and resolve Valxel's."""
-        from ...ops.signals import from_cloud_monitoring
-
-        scope = url_sender(request, "project")
-        payload = await body_json(request)
-        scope = for_project(scope, str((payload.get("incident") or {}).get("scoping_project_id") or ""))
-        return await alarm_changes(await within(scope, from_cloud_monitoring(payload)))
-
     @api.post("/signals/scc", status_code=202)
     async def scc_finding(request: Request) -> dict:
         """Security Command Center findings, from a notification config's Pub/Sub topic with a push
@@ -350,19 +322,6 @@ def build(ctx: SimpleNamespace) -> APIRouter:
         if checked is None:
             raise HTTPException(401, "Bad token for this subscription")
         return checked
-
-    @api.post("/signals/azure-monitor", status_code=202)
-    async def azure_monitor(request: Request) -> dict:
-        """Azure Monitor alerts from Valxel's alert rules (common alert schema), through an action
-        group's webhook to https://<host>/api/signals/azure-monitor?token=<the subscription's signals
-        token> (`valxel signals-token subscription <id>`). Production alerts open and resolve Valxel's."""
-        from ...ops.signals import from_azure_monitor
-
-        scope = url_sender(request, "subscription")
-        sigs = from_azure_monitor(await body_json(request))
-        if sigs:
-            scope = for_subscription(scope, sigs[0]["labels"]["subscription"])
-        return await alarm_changes(await within(scope, sigs))
 
     @api.post("/signals/defender", status_code=202)
     async def defender_finding(request: Request) -> dict:

@@ -35,8 +35,10 @@ What you can try:
 - **Inventory and costs.** The tagging API reads whatever is tagged `valxel:product` in moto, such
   as what Crossplane made. Cost Explorer answers with no data unless you script its rows (moto's
   `/moto-api/static/ce/cost-and-usage-results`; tests/test_aws_emulated.py shows how).
-- **Signals.** Moto doesn't deliver CloudWatch, Inspector or budget events. Post a recorded payload
-  to `/api/signals/cloudwatch` (or `inspector`, `aws-budgets`) with the signals token instead.
+- **Signals.** Moto doesn't deliver CloudWatch, Inspector or budget events. Put a recorded
+  CloudWatch event in the plane's `vx-sdlc-alarms` queue (the tool reads it within 30 seconds), or
+  post an Inspector or budget payload to `/api/signals/inspector` or `aws-budgets` with the signals
+  token.
 
 `valxel dev aws off`, then `valxel dev up`, goes back to no AWS.
 

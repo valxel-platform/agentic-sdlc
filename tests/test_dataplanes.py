@@ -412,3 +412,17 @@ def test_a_product_whose_data_class_cant_be_read_gets_hsm_keys():
         def snapshot(self, _pid):
             raise LookupError("no such product")
     assert dataplanes._data_class(Broken(), "CLN") == "phi"
+
+
+
+def test_an_azure_planes_alarm_hub_is_read_by_the_workspaces_agents_identity():
+    """T-199: the plane's alarms wait in an event hub that the workspace's valxel-agents identity
+    alone may read; the build names it from the connection, and passes no token."""
+    runner = FakeRunner()
+    pid = "0f0e0d0c-0000-4000-8000-0000000000aa"
+    svc = _services([_conn("azure", SUB_NP, agents_principal_id=pid), _conn("azure", SUB_P, agents_principal_id=pid)])
+    dataplanes.build(svc, product_id="CLN", cloud=AZURE, approver="maria", runner=runner, s=SETTINGS,
+                     infra_repo="acme/infra")
+    job = runner.started["plane-apply-cln-prod"]
+    assert job["vars"]["alarm_reader_principal_id"] == pid
+    assert not any("signals" in k for k in job["secrets"])

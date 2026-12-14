@@ -174,7 +174,7 @@ CAPS = [
         [
             "ops.incident",
             "ops.signals",
-            "ops.signal_tokens",
+            "ops.alarm_queues",
             "ops.alarms",
             "ops.catch_up",
             "ops.error_tracking",
@@ -362,6 +362,7 @@ CAPS = [
             "tenancy",
             "billing",
             "secret_ring",
+            "ops.signal_tokens",
             "secret_scrub",
             "signing",
             "audit_events",

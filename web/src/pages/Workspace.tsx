@@ -217,7 +217,12 @@ export function WorkspacePage({ me, onChanged }: { me: Me; onChanged: () => void
       </div>
       <div role="tabpanel">
         {tab === "people" && <People w={w} me={me} admin={admin} run={run} />}
-        {tab === "groups" && <Groups w={w} admin={admin} run={run} />}
+        {tab === "groups" && (
+          <>
+            <Groups w={w} admin={admin} run={run} />
+            {admin && <EstateForm ws={w.id} />}
+          </>
+        )}
         {tab === "gates" && <Gates w={w} admin={admin} run={run} />}
         {tab === "connections" && (
           <>
@@ -463,6 +468,45 @@ function People({ w, me, admin, run }: { w: WorkspaceView; me: Me; admin: boolea
         </section>
       )}
     </>
+  );
+}
+
+/** An admin asks for the workspace's estate; its Architecture group approves before it's created (ADR 0016). */
+function EstateForm({ ws }: { ws: string }) {
+  const [org, setOrg] = useState("");
+  const [err, setErr] = useState("");
+  const nav = useNavigate();
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault();
+    api
+      .startRecovery({ workspace: ws, repos: [], prefix: "", estate_org: org.trim() })
+      .then((r) => nav(`/recoveries/${r.recovery_id}`))
+      .catch((x: Error) => setErr(x.message));
+  };
+  return (
+    <section className="panel form-panel" aria-labelledby="h-estate">
+      <h2 id="h-estate" className="section-title">
+        Estate
+      </h2>
+      <p className="small muted">
+        A workspace with more than one domain keeps its domain map and programs in an estate repo. The
+        Architecture group approves before it's created, with the workspace's products as its first domains.
+      </p>
+      <form onSubmit={submit}>
+        <label>
+          GitHub org for the estate repo
+          <input value={org} onChange={(e) => setOrg(e.target.value)} placeholder="acme-estate" required />
+        </label>
+        {err && (
+          <p className="error-note" role="alert">
+            {err}
+          </p>
+        )}
+        <button className="btn" type="submit">
+          Ask to create the estate
+        </button>
+      </form>
+    </section>
   );
 }
 
