@@ -290,7 +290,7 @@ products:
   read. In the tool's cluster Estate Mapper is the chart's `estateMapper` section: stateless (its store is
   Postgres, workspaces kept apart by row-level security), no pods until a mapping starts, one more
   per mapping started up to `estateMapper.maxPods`, and none again after `estateMapper.idleMinutes` with
-  nothing reading code; the tool may change only its pod count. A job whose Estate Mapper pod stopped is
+  nothing reading code; the tool may change only its pod count. Its traces go where the tool's do (`tool.otelEndpoint`, or the chart's collector), as children of the tool's span, structure only. A job whose Estate Mapper pod stopped is
   started again once by itself; a job that fails otherwise, or stops making progress for 30 minutes,
   waits at the mapping's `retry` gate. Either way Estate Mapper's cache keeps what it had already mapped,
   and recordings of one workspace's estate take turns. Until a workspace's estate

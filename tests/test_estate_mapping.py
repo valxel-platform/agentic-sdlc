@@ -460,6 +460,26 @@ def test_the_client_names_the_workspace_and_uses_the_tools_key():
         EstateMapperClient("http://evil.example", "k")
 
 
+def test_a_job_started_inside_a_trace_carries_it_to_the_estate_mapper(monkeypatch):
+    import httpx
+
+    from valxel_sdlc import telemetry
+
+    seen = []
+    c = EstateMapperClient(
+        "https://estate-mapper.example",
+        "k" * 32,
+        transport=httpx.MockTransport(lambda r: seen.append(r) or httpx.Response(202, json={"job_id": "j1"})),
+    )
+    tp = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+    monkeypatch.setattr(telemetry, "current_traceparent", lambda: tp)
+    c.start("wrkspc-a", ["acme/x"], {})
+    monkeypatch.setattr(telemetry, "current_traceparent", lambda: "")
+    c.start("wrkspc-a", ["acme/x"], {})
+    assert seen[0].headers["traceparent"] == tp and "traceparent" not in seen[1].headers
+    assert seen[0].headers["Authorization"] == "Bearer " + "k" * 32  # a header passed in can't replace the key
+
+
 def test_the_estate_mapper_is_the_stub_in_stub_mode_and_needs_its_key_when_configured(monkeypatch):
     assert isinstance(estate_mapper_client({}, stub=True), StubEstateMapper)
     assert estate_mapper_client({}) is None

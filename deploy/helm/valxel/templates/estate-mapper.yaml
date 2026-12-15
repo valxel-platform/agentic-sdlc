@@ -1,3 +1,9 @@
+{{- /* Where Estate Mapper sends traces: where the tool does (settings.yaml VALXEL_OTEL_ENDPOINT). */ -}}
+{{- define "valxel.estateMapperOtlp" -}}
+{{- if .Values.tool.otelEndpoint }}{{ .Values.tool.otelEndpoint }}
+{{- else if .Values.agentTelemetry.enabled }}{{ printf "http://%s-otel-collector.%s.svc.cluster.local:4318" (include "valxel.name" .) .Release.Namespace }}
+{{- end }}
+{{- end -}}
 {{- if .Values.estateMapper.enabled }}
 {{- $name := "estate-mapper" -}}
 {{- $inst := .Release.Name -}}
@@ -54,6 +60,13 @@ spec:
               value: {{ .Values.estateMapper.workers | quote }}
             - name: HOME
               value: /data
+            {{- with include "valxel.estateMapperOtlp" . }}
+            # Its traces join the tool's (telemetry.py there): to the same collector, structure only.
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: {{ . | quote }}
+            - name: OTEL_SERVICE_NAME
+              value: estate-mapper
+            {{- end }}
           readinessProbe:
             httpGet: {path: /healthz, port: http}
             periodSeconds: 5
@@ -153,4 +166,17 @@ spec:
       ports:
         - {port: 443, protocol: TCP}
         - {port: 5432, protocol: TCP}
+    {{- if include "valxel.estateMapperOtlp" . }}
+    # The traces collector: the chart's own, or the platform's (agent-observability).
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: {{ $inst }}
+              app: {{ printf "%s-otel-collector" (include "valxel.name" .) }}
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: agent-observability}
+      ports:
+        - {port: 4318, protocol: TCP}
+        - {port: 15008, protocol: TCP}
+    {{- end }}
 {{- end }}
