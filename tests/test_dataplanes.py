@@ -426,3 +426,14 @@ def test_an_azure_planes_alarm_hub_is_read_by_the_workspaces_agents_identity():
     job = runner.started["plane-apply-cln-prod"]
     assert job["vars"]["alarm_reader_principal_id"] == pid
     assert not any("signals" in k for k in job["secrets"])
+
+
+def test_a_planes_heartbeat_alarms_go_to_the_tools_operator(monkeypatch):
+    """The plane's platform components' heartbeats alarm to the tool's operator (heartbeats.tf)."""
+    monkeypatch.setenv("VALXEL_OPERATOR_EMAIL", "ops@example.com, oncall@example.com")
+    runner = FakeRunner()
+    svc = _services([_conn("azure", SUB_NP), _conn("azure", SUB_P)])
+    dataplanes.build(svc, product_id="CLN", cloud=AZURE, approver="maria", runner=runner, s=SETTINGS,
+                     infra_repo="acme/infra")
+    vars_ = runner.started["plane-apply-cln-prod"]["vars"]
+    assert vars_["operator_emails"] == ["ops@example.com", "oncall@example.com"]

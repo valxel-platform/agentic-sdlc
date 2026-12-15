@@ -435,6 +435,8 @@ def _start(services, runner: Runner, job: str, *, plane: str, kind: str, account
     provider = cloud["provider"]
     vars_ = plane_vars(product_id, kind, cloud, s, zones=zones, workspace=str(rec.get("workspace", "")),
                        data_class=_data_class(services, product_id))
+    # Who hears when one of the plane's platform components stops (heartbeats.tf): the tool's operator.
+    vars_["operator_emails"] = [a.strip() for a in os.environ.get("VALXEL_OPERATOR_EMAIL", "").split(",") if a.strip()]
     if provider == "azure":
         # The workspace's valxel-agents identity reads the plane's alarm event hub (alarms.tf).
         vars_["alarm_reader_principal_id"] = str((rec.get("reach") or {}).get("agents_principal_id") or "")

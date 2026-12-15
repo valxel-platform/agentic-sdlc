@@ -475,7 +475,13 @@ Run as many replicas as you like behind one load balancer, all on the same Postg
   through the SMTP settings). Keep them in the tool's secret (`sdlc/env` on a platform-foundation
   tools cluster). None set: the log lines are all there is. These are the tool's own problems,
   apart from products' on-call (`VALXEL_PAGERDUTY_ROUTING_KEYS`). When the tool itself is down
-  and can't say so, platform-foundation's watchdog says it on the same channels.
+  and can't say so, the cloud says it: platform-foundation's heartbeats (docs/heartbeats.md there)
+  write a log line a minute for each platform component that answers its health check (the tool,
+  Grafana, the collectors, Langfuse, the observer), and a cloud alarm per component emails the
+  stack's `operator_emails` when its line stops for 10 minutes (a PagerDuty service's email
+  integration address pages). The tool passes `VALXEL_OPERATOR_EMAIL` to every product plane it
+  builds for the same alarms there; connect stacks from before version 5 lack the AWS permissions
+  for them, and the tool asks for the update.
 - **The gates rule stays in place.** Daily, `check_gates_rules` reads each lane repo's
   default-branch rules and checks they still require `valxel/gates`, pinned to the platform's GitHub
   App. A repo that drifted becomes a sev2 security signal for its product (resolved once the rule is

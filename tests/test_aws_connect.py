@@ -193,6 +193,9 @@ def test_every_role_trusts_only_valxel_with_the_external_id_and_acts_only_on_tag
         "AlarmRouting": "rule/vx-*",
         "UptimeChecks": "route53:CreateHealthCheck",               # Route 53 has no tag conditions
         "LogMetricFilters": "log-group:/aws/containerinsights/",  # metric filters take no tags
+        # The platform's heartbeats on the plane (platform-foundation docs/heartbeats.md): by name.
+        "PlatformHeartbeatLogs": "log-group:/valxel/*", "PlatformHeartbeatAlarms": "alarm:valxel-*-heartbeat-*",
+        "PlatformHeartbeatAlarmsRead": "cloudwatch:DescribeAlarms", "OperatorTopic": "valxel-*-operator",
     }
     for k in ("DeployRoleLite", "DeployRoleFull", "CrossplaneRole"):
         stmts = [s for p in roles[k]["Policies"] for s in p["PolicyDocument"]["Statement"]]

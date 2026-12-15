@@ -76,7 +76,7 @@ Resources:
                 Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/valxel/valxel-${WorkspaceId}-*"
       Tags:
         - { Key: "valxel:workspace", Value: !Ref WorkspaceId }
-        - { Key: "valxel:stack-version", Value: "4" }  # connections.py STACK_VERSION
+        - { Key: "valxel:stack-version", Value: "5" }  # connections.py STACK_VERSION
 
   # Lite: the VMs the products run on, created and managed only with the workspace's tag, reached
   # over SSH with a key EC2 Instance Connect accepts for 60 seconds (no key is stored anywhere).
@@ -154,7 +154,7 @@ Resources:
                     "ec2:osuser": valxel
       Tags:
         - { Key: "valxel:workspace", Value: !Ref WorkspaceId }
-        - { Key: "valxel:stack-version", Value: "4" }  # connections.py STACK_VERSION
+        - { Key: "valxel:stack-version", Value: "5" }  # connections.py STACK_VERSION
 
   # Full: EKS clusters with the workspace's tag, and only the roles this stack makes for them.
   DeployRoleFull:
@@ -316,6 +316,32 @@ Resources:
                 Effect: Allow
                 Action: logs:DescribeLogGroups
                 Resource: "*"
+              # The platform's heartbeats on the plane (platform-foundation docs/heartbeats.md): the
+              # container log group OpenChoreo's observability plane ships into (/valxel/<env>/), one
+              # metric filter and one alarm per platform component, and the operator's topic with its
+              # email subscriptions. Alarms valxel-*-heartbeat-* and topics valxel-*-operator only: the
+              # tool's vx- alarm routing never sees them.
+              - Sid: PlatformHeartbeatLogs
+                Effect: Allow
+                Action: [logs:CreateLogGroup, logs:PutRetentionPolicy, logs:AssociateKmsKey, logs:TagResource,
+                         logs:TagLogGroup, logs:ListTagsForResource, logs:DeleteLogGroup, logs:PutMetricFilter,
+                         logs:DeleteMetricFilter, logs:DescribeMetricFilters]
+                Resource: !Sub "arn:${AWS::Partition}:logs:*:${AWS::AccountId}:log-group:/valxel/*"
+              - Sid: PlatformHeartbeatAlarms
+                Effect: Allow
+                Action: [cloudwatch:PutMetricAlarm, cloudwatch:DeleteAlarms, cloudwatch:TagResource,
+                         cloudwatch:UntagResource, cloudwatch:ListTagsForResource]
+                Resource: !Sub "arn:${AWS::Partition}:cloudwatch:*:${AWS::AccountId}:alarm:valxel-*-heartbeat-*"
+              - Sid: PlatformHeartbeatAlarmsRead  # DescribeAlarms has no resource-level scoping
+                Effect: Allow
+                Action: cloudwatch:DescribeAlarms
+                Resource: "*"
+              - Sid: OperatorTopic
+                Effect: Allow
+                Action: [sns:CreateTopic, sns:DeleteTopic, sns:GetTopicAttributes, sns:SetTopicAttributes,
+                         sns:TagResource, sns:UntagResource, sns:ListTagsForResource, sns:Subscribe, sns:Unsubscribe,
+                         sns:GetSubscriptionAttributes]
+                Resource: !Sub "arn:${AWS::Partition}:sns:*:${AWS::AccountId}:valxel-*-operator"
               # Route 53 has no tag conditions: hosted zones by name only. The plane's zone is the
               # subdomain the workspace chose (<plane>.<its domain>); the role never touches records.
               - Sid: PlaneZones
@@ -346,7 +372,7 @@ Resources:
                 Condition: { StringEquals: { "aws:ResourceTag/valxel:workspace": !Ref WorkspaceId } }
       Tags:
         - { Key: "valxel:workspace", Value: !Ref WorkspaceId }
-        - { Key: "valxel:stack-version", Value: "4" }  # connections.py STACK_VERSION
+        - { Key: "valxel:stack-version", Value: "5" }  # connections.py STACK_VERSION
 
   ClusterRole:
     Type: AWS::IAM::Role
