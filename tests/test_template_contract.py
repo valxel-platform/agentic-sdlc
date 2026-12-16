@@ -53,6 +53,20 @@ def test_a_capability_can_live_in_a_platform_library_the_template_depends_on():
     assert "audit" not in {g["capability"] for g in tc.check(gh, repo, "job")}
 
 
+def test_a_templates_example_list_names_files_that_exist():
+    gh = StubGitHub()
+    repo = "valxel-platform/template-service"
+    assert tc.examples_check(gh, repo) == []  # no list: nothing to strip
+    gh.files[(repo, "main", ".valxel/examples.yaml")] = "remove: [a.java]\nreplace: {b.yaml: .valxel/start/b.yaml}\n"
+    gh.files[(repo, "main", "a.java")] = gh.files[(repo, "main", "b.yaml")] = "x"
+    [gap] = tc.examples_check(gh, repo)
+    assert gap["problem"].endswith(".valxel/start/b.yaml, which doesn't exist")
+    gh.files[(repo, "main", ".valxel/start/b.yaml")] = "x"
+    assert tc.examples_check(gh, repo) == []
+    gh.files[(repo, "main", ".valxel/examples.yaml")] = "- a.java\n"
+    assert "isn't a mapping" in tc.examples_check(gh, repo)[0]["problem"]
+
+
 def test_a_gap_fails_the_repo_check_though_no_apply_can_fix_it():
     from valxel_sdlc.repo_standards import Drift, Report
 
