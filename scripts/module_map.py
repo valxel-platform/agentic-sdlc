@@ -277,6 +277,7 @@ CAPS = [
             "constitution",
             "config",
             "registry_reload",
+            "eval_install",
             "knowledge",
             "knowledge.*",
             "design_record",

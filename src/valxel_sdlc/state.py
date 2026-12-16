@@ -73,6 +73,9 @@ class FeatureState(TypedDict, total=False):
     governance: dict  # commit pins of the platform and product governance repos, set at intake
     constitution_version: str
     simulate_faults: dict[str, int]  # stub mode: phase -> number of defective attempts
+    # An eval install only (eval_install.py): start at this phase from a case's saved documents
+    # {"phase", "artifacts": {kind: {"phase", "content"}}, "gates": [...]} (ADR 0018).
+    eval_seed: dict
     related_features: list[dict]  # similar features and capabilities found when it was created
     not_duplicate_reason: str  # why the creator says it isn't a duplicate, when it looked like one
     initiative_id: str  # the approved initiative this feature delivers ('' = unplanned work)

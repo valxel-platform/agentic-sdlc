@@ -493,9 +493,12 @@ class FeatureEngine(WatchingMixin, RoadmapMixin, OperationsMixin, CostsMixin, Re
                simulate_faults: dict[str, int] | None = None, budget_usd: float | None = None,
                background: bool = False, not_duplicate_reason: str = "", initiative_id: str = "",
                track: str = "standard", hotfix: dict | None = None, pilot: bool = False,
-               profile: str = "", attachments: tuple[str, list[dict]] | None = None, ui: bool | None = None) -> str:
+               profile: str = "", attachments: tuple[str, list[dict]] | None = None, ui: bool | None = None,
+               eval_seed: dict | None = None) -> str:
         from . import profiles
         from .duplicates import DuplicateIntent
+
+        seeded = _seed(eval_seed)  # an eval install's seeded case only (ADR 0018); the seed node checks again
 
         # Read and validate the product's governance from its own org, and pin the commits.
         snap = self.services.snapshot(product_id)
@@ -531,6 +534,7 @@ class FeatureEngine(WatchingMixin, RoadmapMixin, OperationsMixin, CostsMixin, Re
                **self._ui(product_id, title, description, ui),
                # A share of new features runs on the candidate config, when one is set (VALXEL_CANARY_*).
                "config_variant": self.services.canary_variant(feature_id, snap.product.data_class, track)}
+        inp |= seeded
         if budget_usd:
             inp["token_budget_usd"] = float(budget_usd)
         if attachments and attachments[1]:  # (intake conversation, files): moved under the feature first
@@ -942,6 +946,16 @@ class FeatureEngine(WatchingMixin, RoadmapMixin, OperationsMixin, CostsMixin, Re
                 d = {"decision": "resolved", "feedback": "resolved by a human"}
             self.decide(feature_id, p["interrupt_id"], {"approver": approver, "active_minutes": 5, **d})
         return self.view(feature_id)
+
+
+def _seed(eval_seed: dict | None) -> dict:
+    """{'eval_seed': ...} for a seeded case in an eval install, {} for any other feature; refused elsewhere."""
+    from . import eval_install
+
+    why = eval_install.why_not() if eval_seed else ""
+    if why:
+        raise PermissionError(f"A feature can't be seeded here: {why}")
+    return {"eval_seed": dict(eval_seed)} if eval_seed else {}
 
 
 def _safe_banner(cluster, product_id: str) -> dict | None:

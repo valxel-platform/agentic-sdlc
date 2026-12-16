@@ -325,6 +325,57 @@ def create_app(engine: FeatureEngine | None = None, auth: AuthConfig | None = No
             return Response(status_code=404)
         return JSONResponse(feed.page(store, after, limit))
 
+    def _eval_driver(request: Request):
+        """The driver's routes exist only in an eval install (eval_install.py) and answer only the
+        grader's bearer: elsewhere, and to anyone else, there is nothing here."""
+        from fastapi.responses import Response
+
+        from .. import eval_install as isolation
+        from ..grader import feed
+
+        k = feed.key()
+        if not k or not isolation.allowed() or state["engine"] is None:
+            return Response(status_code=404)
+        if not feed.allowed(request.headers.get("authorization", ""), k):
+            return Response(status_code=401)
+        return None
+
+    @app.post("/internal/evals/features", include_in_schema=False)
+    async def eval_seed_feature(request: Request):
+        """A feature from an eval case, seeded at its phase (ADR 0018, T-203), by the driver."""
+        from fastapi.responses import JSONResponse
+
+        from .. import eval_install as isolation
+
+        refused = _eval_driver(request)
+        if refused is not None:
+            return refused
+        body = await request.json()
+        fid = state["engine"].create(product_id=str(body["product_id"]), title=str(body.get("title") or "eval case"),
+                                     description=str(body.get("description") or ""), created_by=isolation.DRIVER,
+                                     not_duplicate_reason="an eval case", background=True,
+                                     eval_seed=body.get("seed") or None)
+        return JSONResponse({"feature_id": fid}, status_code=201)
+
+    @app.post("/internal/evals/features/{feature_id}/drive", include_in_schema=False)
+    async def eval_drive_feature(feature_id: str, request: Request):
+        """Decide what's waiting as the case says people did, as the test approver (eval install only)."""
+        from fastapi.responses import JSONResponse
+
+        from .. import eval_install as isolation
+
+        refused = _eval_driver(request)
+        if refused is not None:
+            return refused
+        body = await request.json()
+        try:
+            view = state["engine"].auto_drive(feature_id, approver=isolation.TEST_APPROVER,
+                                              decisions=body.get("decisions") or {},
+                                              max_steps=int(body.get("max_steps") or 5))
+        except KeyError:  # created in the background: its first state isn't saved yet
+            return JSONResponse({"status": "starting", "pending": [{"type": "starting"}]})
+        return JSONResponse({"status": view.get("status"), "pending": state["engine"].pending(feature_id)})
+
     @app.get("/metrics", include_in_schema=False)
     def prometheus_metrics(request: Request):
         """Prometheus text for this replica (valxel_sdlc.metrics), with VALXEL_METRICS_TOKEN as a
