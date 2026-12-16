@@ -1,0 +1,43 @@
+{
+  "id": "/subscriptions/1b2c3d4e-0000-4000-8000-00000000aa03/resourceGroups/rg-farm/providers/Microsoft.Security/locations/eastus/alerts/2518_abc",
+  "name": "2518_abc",
+  "type": "Microsoft.Security/Locations/alerts",
+  "properties": {
+    "status": "Active",
+    "timeGeneratedUtc": "2026-12-16T09:00:00Z",
+    "alertType": "K8S_ReverseShell",
+    "systemAlertId": "2518_abc",
+    "alertDisplayName": "Possible reverse shell detected",
+    "severity": "High",
+    "description": "A process in a container opened a shell to an outside address.",
+    "alertUri": "https://portal.azure.com/#blade/Microsoft_Azure_Security/AlertBlade/alertId/2518_abc",
+    "resourceIdentifiers": [
+      {
+        "type": "AzureResource",
+        "azureResourceId": "/subscriptions/1b2c3d4e-0000-4000-8000-00000000aa03/resourceGroups/rg-farm/providers/Microsoft.ContainerService/managedClusters/farm-prod"
+      }
+    ],
+    "entities": [
+      {
+        "$id": "1",
+        "Type": "K8s-cluster",
+        "Name": "farm-prod"
+      },
+      {
+        "$id": "2",
+        "Type": "K8s-namespace",
+        "Name": "dp-farm-field-prod"
+      },
+      {
+        "$id": "3",
+        "Type": "K8s-pod",
+        "Name": "farm-field-worker-7d9c8b6f5d-x2k9q"
+      },
+      {
+        "$id": "4",
+        "Type": "K8s-deployment",
+        "Name": "farm-field-worker"
+      }
+    ]
+  }
+}

@@ -139,6 +139,9 @@ def test_plane_vars_follow_the_stacks_variables():
     assert np_["project"] == "acme-cln-nonprod" and np_["name"] == "cln-nonprod" and np_["zone_count"] == 1
     assert np_["nodes"]["spot"] and np_["domain"] == "cln-nonprod.planes.example.com"
     assert np_["cluster_vars"] == {"db_logins_image": SETTINGS["db_logins_image"]}
+    # Security Command Center's findings go to the plane's alarm topic only when the product says so.
+    assert np_["security_findings"] is False
+    assert dataplanes.plane_vars("CLN", "production", {**GCP, "security_findings": True}, SETTINGS)["security_findings"]
     p = dataplanes.plane_vars("CLN", "production", AZURE, SETTINGS, zones=3)
     assert p["location"] == "eastus2" and p["zones"] == ["1", "2", "3"] and not p["nodes"]["spot"]
     with pytest.raises(ValueError):

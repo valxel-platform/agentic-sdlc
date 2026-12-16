@@ -522,6 +522,26 @@ def test_subscription_tokens():
         derive("s" * 40, "subscription", "farm-prod")
 
 
+
+def test_defender_alerts_open_incidents_for_the_workload():
+    """Defender for Containers alerts: the AKS Deployment among the entities is the component
+    (tracker S-15)."""
+    src = Source("defender", sig.from_defender)
+    assert conformance.signal_source(src, firing=fixture("defender-alert.json"),
+                                     resolved=fixture("defender-alert-resolved.json"),
+                                     unrelated={"properties": {"additionalData": {}}}) == []
+    [s] = sig.from_defender(fixture("defender-alert.json"))
+    assert s["component"] == "farm-field-worker" and s["severity"] == "sev2" and s["category"] == "security"
+    assert s["labels"]["subscription"] == SUB.replace("aa01", "aa03") and s["labels"]["cluster"] == "farm-prod"
+    assert s["url"].startswith("https://portal.azure.com/")
+    alert = fixture("defender-alert.json")
+    alert["properties"]["severity"] = "Medium"
+    assert sig.from_defender(alert) == []
+    # With only the Pod named, its Deployment is worked out from the Pod's name.
+    alert = fixture("defender-alert.json")
+    alert["properties"]["entities"] = [e for e in alert["properties"]["entities"] if e["Type"] != "K8s-deployment"]
+    assert sig.from_defender(alert)[0]["component"] == "farm-field-worker"
+
 @pytest.fixture
 def signals_client(engine, monkeypatch):
     monkeypatch.setenv("VALXEL_SIGNALS_TOKEN", "s" * 40)
@@ -535,6 +555,10 @@ def test_a_subscriptions_token_sends_that_subscriptions_findings_only(signals_cl
     other = token_for("subscription", SUB, "s" * 40)
     assert signals_client.post(f"/api/signals/defender?token={other}",
                                json=fixture("defender-vulnerability.json")).status_code == 401
+    # Alerts take the same route and the same subscription's token.
+    alert = fixture("defender-alert.json")
+    assert signals_client.post(f"/api/signals/defender?token={prod}", json=alert).status_code == 202
+    assert signals_client.post(f"/api/signals/defender?token={other}", json=alert).status_code == 401
 
 
 def test_azure_budgets_take_the_platform_token(signals_client):

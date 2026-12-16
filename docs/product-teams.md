@@ -2120,7 +2120,10 @@ access, backups and tags (labels on Google Cloud) built in. People approve; agen
 A product names its cloud in `runtime.cloud` in its `product.yaml` (ADR 0010): `provider: aws`,
 a region allowed for its data class and one account per environment. It must be the cloud the
 installation runs on (`VALXEL_CLOUD`). The older `runtime.aws` (region and accounts) still reads as
-`provider: aws`. The pipeline never deletes a resource; changing a key or a
+`provider: aws`. On Google Cloud, `security_findings: true` sends Security Command Center's high and
+critical findings in the product's projects to the tool, through each plane's alarm topic; set it once
+Security Command Center is on in those projects (the plane's apply fails without it). On AWS the
+plane's alarm routing always takes Inspector's and GuardDuty's findings, when those are on. The pipeline never deletes a resource; changing a key or a
 queue's ordering replaces stored data, so the design check refuses it and a person does it.
 
 ## Store apps (VX-18)

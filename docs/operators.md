@@ -762,8 +762,8 @@ tries once.
 
 What it opens or resolves carries the label `caught_up`. A source it can't read is skipped and
 logged ("catch-up: … unreadable"), never taken as nothing firing. Not caught up yet: budget
-alerts (the tool's own hourly cost review still sees overspend) and image vulnerability findings
-(Inspector, Security Command Center, Defender).
+alerts (the tool's own hourly cost review still sees overspend), and image vulnerability and threat
+findings (Inspector, GuardDuty, Security Command Center, Defender).
 
 **In production, each session runs in a sandbox of its own** (`valxel_sdlc/session_runner.py`,
 `VALXEL_SESSION_EXECUTOR=kubernetes`; strict mode requires it in live mode). The tool claims a fresh
@@ -849,6 +849,25 @@ critical ones sev1; an EKS workload or ECS task names its component, and an arch
 its signal. Findings on an access key, a bucket or the account name no component: they are kept as
 unmatched signals, with the reason, for someone to map. One sender alone never lets the tool act
 by itself (`min_sources`), so a GuardDuty finding pages on-call rather than starting a rollback.
+
+Google Cloud and Azure send their threats through the routes they already use. Security Command
+Center's notification config takes threat findings (Container, Event and VM Threat Detection) beside
+vulnerabilities: widen its filter to `findingClass="THREAT" OR findingClass="VULNERABILITY"`. A GKE
+Pod's Deployment is the component. Defender for Cloud's workflow automation takes security alerts
+(Defender for Containers, Servers) beside the image findings: add the alert trigger with high
+severity. The AKS Deployment among the alert's entities is the component. Severities and the
+unmatched rule are as for GuardDuty; Defender has no critical, so its alerts open sev2 incidents.
+
+**On a full-mode plane none of this is set up by hand.** The plane's stacks route the findings into
+its alarm queue, which the tool already reads with its own identity (`ops/alarm_queues.py`), so no
+signals token is kept anywhere and a finding raised while the tool is down waits for it: on AWS the
+AlarmRouting composition's EventBridge rules for Inspector and GuardDuty findings (platform-resources),
+on Google Cloud a Security Command Center notification config publishing to the alarms topic, on
+Azure Defender's continuous export to the alarms event hub as a trusted service (platform-foundation
+`gcp-data-plane`, `azure-data-plane`). Findings read from a queue open incidents like the push
+routes' and never go on the alarm board the release gate reads. Turning the detectors on (GuardDuty
+Runtime Monitoring, Inspector, SCC Premium, Defender for Containers) costs money, so it is a
+separate switch, off by default. The push routes above stay for lite mode and for wiring by hand.
 
 ## Models: more than one vendor
 

@@ -268,6 +268,35 @@ def test_project_tokens():
         derive("s" * 40, "project", "Not_A_Project")
 
 
+
+def test_scc_threats_open_incidents_for_the_workload():
+    """Container Threat Detection on GKE: the Pod's Deployment is the component (tracker S-15)."""
+    class Source:
+        def __init__(self, kind, parse):
+            self.kind, self.parse = kind, parse
+
+    src = Source("scc", sig.from_scc)
+    assert conformance.signal_source(src, firing=fixture("scc-threat.json"),
+                                     resolved=fixture("scc-threat-inactive.json"),
+                                     unrelated={"message": {"data": ""}}) == []
+    [s] = sig.from_scc(fixture("scc-threat.json"))
+    assert s["component"] == "farm-field-worker" and s["severity"] == "sev2" and s["category"] == "security"
+    assert s["labels"]["project"] == "farm-prod" and s["labels"]["namespace"] == "dp-farm-field-prod"
+    assert s["title"] == "farm-field-worker: Execution: Added Binary Executed"
+    import base64
+
+    def with_finding(**changes):
+        push = fixture("scc-threat.json")
+        data = json.loads(base64.b64decode(push["message"]["data"]))
+        data["finding"].update(changes)
+        push["message"]["data"] = base64.b64encode(json.dumps(data).encode()).decode()
+        return push
+
+    assert sig.from_scc(with_finding(severity="CRITICAL"))[0]["severity"] == "sev1"
+    assert sig.from_scc(with_finding(severity="MEDIUM")) == []
+    # Event Threat Detection on a project names no Pod: kept, for someone to map.
+    assert sig.from_scc(with_finding(kubernetes={}))[0]["component"] == ""
+
 @pytest.fixture
 def signals_client(engine, monkeypatch):
     monkeypatch.setenv("VALXEL_SIGNALS_TOKEN", "s" * 40)
@@ -279,6 +308,9 @@ def test_a_projects_token_sends_that_projects_findings_only(signals_client):
     assert signals_client.post(f"/api/signals/scc?token={good}", json=fixture("scc-finding.json")).status_code == 202
     other = token_for("project", "farm-staging", "s" * 40)
     assert signals_client.post(f"/api/signals/scc?token={other}", json=fixture("scc-finding.json")).status_code == 401
+    # Threats take the same route and the same project's token.
+    assert signals_client.post(f"/api/signals/scc?token={good}", json=fixture("scc-threat.json")).status_code == 202
+    assert signals_client.post(f"/api/signals/scc?token={other}", json=fixture("scc-threat.json")).status_code == 401
 
 
 def test_budgets_take_the_platform_token(signals_client):
