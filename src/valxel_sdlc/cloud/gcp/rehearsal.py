@@ -91,3 +91,11 @@ class GcsReports:
 
     def put(self, key: str, data: bytes, content_type: str = "application/json") -> None:
         self.client.bucket(self.bucket).blob(key).upload_from_string(data, content_type=content_type)
+
+    def get(self, key: str) -> bytes | None:
+        from google.api_core.exceptions import NotFound  # the 'gcp' extra
+
+        try:
+            return self.client.bucket(self.bucket).blob(key).download_as_bytes()
+        except NotFound:
+            return None

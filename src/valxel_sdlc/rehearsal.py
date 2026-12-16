@@ -83,6 +83,11 @@ def key(current: str, candidate: str) -> str:
     return hashlib.sha256(f"{canon(current)}\n--\n{canon(candidate)}".encode()).hexdigest()[:32]
 
 
+def release_id(text: str) -> str:
+    """One release's name, from its images: where its eval scores are kept (scores/<id>.json)."""
+    return hashlib.sha256("\n".join(f"{k}={v}" for k, v in sorted(images(text).items())).encode()).hexdigest()[:32]
+
+
 # ---------------------------------------------------------------- steps
 
 
@@ -272,6 +277,50 @@ def eval_run(label: str) -> int:
     return 0
 
 
+def grade_step(source: str) -> int:
+    """The evals, black box (ADR 0018, grader/release.py): the driver sends the cases through the
+    candidate install (REHEARSAL_TOOL_URL, an eval install), the candidate's critic takes the critic
+    suite, and the tiers compare it with the running release's stored scores."""
+    from valxel_sdlc import evals
+    from valxel_sdlc.config import load_settings
+    from valxel_sdlc.grader import feed, production
+    from valxel_sdlc.grader import release as black_box
+
+    started = time.time()
+    s = json.loads((WORK / "evals.json").read_text())
+    if not (WORK / "eval-cases.jsonl").exists():
+        eval_cases(source)
+    cases = [c.as_dict() for c in evals.load_jsonl(WORK / "eval-cases.jsonl")
+             if source == "corpus" or evals.locked(c.id)]  # products' cases: the locked share only
+    current = (FILES / "current.yaml").read_text() if (FILES / "current.yaml").exists() else ""
+    candidate = (FILES / "candidate.yaml").read_text() if (FILES / "candidate.yaml").exists() else ""
+    bucket = os.environ.get("REHEARSAL_BUCKET", "")
+    if bucket:
+        from valxel_sdlc.cloud import report_store
+
+        store = report_store(bucket)
+    else:
+        store = production.DirStore(WORK)
+    services = None
+    if os.environ.get("REHEARSAL_EVAL_GATEWAY_URL") and os.environ.get("REHEARSAL_EVAL_GATEWAY_KEY"):
+        # The critic suite calls the candidate's critic: through the eval gateway only, as the replays did.
+        os.environ["VALXEL_LLM_GATEWAY_URL"] = os.environ["REHEARSAL_EVAL_GATEWAY_URL"]
+        os.environ["VALXEL_LLM_GATEWAY_API_KEY"] = os.environ["REHEARSAL_EVAL_GATEWAY_KEY"]
+        services = evals.services_for(load_settings(database_url=""))
+    try:
+        v = black_box.run(os.environ["REHEARSAL_TOOL_URL"], cases, feed.key(), store,
+                          current_key=release_id(current) if current else "", candidate_key=release_id(candidate),
+                          bar=s.get("bar") or {}, services=services, trials=int(s.get("trials") or 3))
+        if services is None:
+            v["markdown"] += "\nThe critic suite didn't run: no eval gateway (REHEARSAL_EVAL_GATEWAY_URL and _KEY).\n"
+    except Exception as exc:  # noqa: BLE001 - reported as the evals' error, not a crash of the rehearsal
+        record("evals-graded", False, started, error=str(exc)[:500])
+        return 1
+    (WORK / "eval-graded.json").write_text(json.dumps(v, default=str))
+    record("evals-graded", True, started, cases=v["cases"], state=v["state"])
+    return 0
+
+
 def _sidecar(path: str) -> tuple[int, dict]:
     try:
         with urllib.request.urlopen(f"http://127.0.0.1:{PORT}{path}", timeout=10) as r:
@@ -454,6 +503,11 @@ def report() -> dict:
 def evals_report(steps: list[dict]) -> dict:
     """The evals' verdict (valxel_sdlc.release_evals), apart from whether the release works."""
     ran = {s["step"]: s for s in steps if s["step"].startswith("evals-")}
+    graded = WORK / "eval-graded.json"
+    if "evals-graded" in ran:  # black box (ADR 0018)
+        if not ran["evals-graded"]["ok"]:
+            return {"state": "error", "reason": ran["evals-graded"].get("error", "")}
+        return {"source": "black box", **json.loads(graded.read_text())}
     cand = ran.get("evals-candidate")
     if cand is None:
         return {"state": "not_run"}
@@ -599,12 +653,12 @@ def main(argv: list[str]) -> int:
         return 0
     # Steps with an argument; eval-cases and eval-run are the eval steps' own processes.
     with_arg = {"sql": sql, "smoke": smoke, "fingerprint": fingerprint_step,
-                "evals": lambda label: evals_step(label, *rest[1:2]),
+                "evals": lambda label: evals_step(label, *rest[1:2]), "grade": grade_step,
                 "eval-cases": eval_cases, "eval-run": eval_run}
     if cmd in with_arg and rest:
         return with_arg[cmd](rest[0])
     print("valxel rehearse serve | install | sql LABEL | copy | smoke LABEL | fingerprint LABEL | "
-          "evals LABEL [production|corpus] | done | publish-evals", file=sys.stderr)
+          "evals LABEL [production|corpus] | grade [production|corpus] | done | publish-evals", file=sys.stderr)
     return 2
 
 

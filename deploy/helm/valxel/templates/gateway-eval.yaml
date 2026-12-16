@@ -70,6 +70,11 @@ spec:
             matchLabels: {kubernetes.io/metadata.name: {{ .Values.gateway.eval.callerNamespace }}}
           podSelector:
             matchLabels: {app: {{ .Values.gateway.eval.callerApp }}}
+        {{- if and .Values.grader.enabled .Values.grader.probePercent }}
+        # The grader's probes, judge and replays (templates/grader.yaml, ADR 0018).
+        - podSelector:
+            matchLabels: {app: valxel-grader, app.kubernetes.io/instance: {{ .Release.Name }}}
+        {{- end }}
       ports:
         - {port: 8080, protocol: TCP}
   egress:

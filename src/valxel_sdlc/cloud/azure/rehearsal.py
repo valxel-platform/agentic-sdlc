@@ -108,3 +108,11 @@ class BlobReports:
 
         self.client.get_blob_client(self.container, key).upload_blob(
             data, overwrite=True, content_settings=ContentSettings(content_type=content_type))
+
+    def get(self, key: str) -> bytes | None:
+        from azure.core.exceptions import ResourceNotFoundError  # the 'azure' extra
+
+        try:
+            return self.client.get_blob_client(self.container, key).download_blob().readall()
+        except ResourceNotFoundError:
+            return None

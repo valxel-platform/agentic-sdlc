@@ -133,6 +133,9 @@ data:
   {{- with .Values.tool.configRepo }}
   VALXEL_CONFIG_REPO: {{ . | quote }}
   {{- end }}
+  {{- with .Values.tool.evalInstall }}
+  VALXEL_EVAL_INSTALL: {{ . | quote }}
+  {{- end }}
   {{- with .Values.tool.registryRepo }}
   VALXEL_REGISTRY_REPO: {{ . | quote }}
   {{- end }}
