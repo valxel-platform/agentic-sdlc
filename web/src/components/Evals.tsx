@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { api } from "../api";
-import type { EvalCase, EvalChoice, EvalCoverageRow, EvalRec } from "../api";
+import type { EvalCase, EvalChoice, EvalCoverageRow, EvalRec, ToolCaseProposal } from "../api";
 
 const CHOICE: Record<string, [string, string]> = {
   new: ["New", "run"],
@@ -383,6 +383,110 @@ export function EvalCaseInbox({ productId }: { productId: string }) {
           {error}
         </p>
       )}
+    </section>
+  );
+}
+
+const WHY: Record<string, string> = {
+  critic_false_pass: "the critic passed it; people sent it back",
+  critic_false_fail: "the critic escalated it; people approved it",
+  invented_location: "the critic pointed at something the document doesn't have",
+};
+
+/** The tool's own case inbox (ADR 0018): cases of the tool's agents its grader flagged. Accept keeps the
+ * case as labelled, relabel says what people should have decided, reject keeps it out of the evals. */
+export function ToolCaseInbox() {
+  const [cases, setCases] = useState<ToolCaseProposal[] | null>(null);
+  const [reasons, setReasons] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const load = useCallback(() => {
+    Promise.resolve()
+      .then(() => api.toolCaseProposals())
+      .then((c) => setCases(c ?? null))
+      .catch(() => setCases(null));
+  }, []);
+  useEffect(load, [load]);
+  if (!cases || cases.length === 0) return null;
+
+  async function curate(c: ToolCaseProposal, decision: "accept" | "relabel" | "reject") {
+    const reason = (reasons[c.id] || "").trim();
+    if (decision !== "accept" && !reason) {
+      setError("Say why.");
+      return;
+    }
+    const people = c.label?.decision === "approve" ? "revise" : "approve";
+    setBusy(c.id);
+    setError("");
+    try {
+      await api.curateToolCase(c.id, decision, reason, decision === "relabel" ? people : "");
+      load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy("");
+    }
+  }
+
+  return (
+    <section className="eval-inbox panel" aria-labelledby="tool-case-inbox" style={{ marginBottom: 20 }}>
+      <h2 id="tool-case-inbox" className="section-title">
+        The tool's eval cases to check
+      </h2>
+      <p className="small muted">
+        Cases the grader flagged in the tool's own agents' work. Accept keeps a case as people labelled it;
+        relabel flips what they decided; reject keeps it out of the evals.
+      </p>
+      {error && (
+        <p className="error-note" role="alert">
+          {error}
+        </p>
+      )}
+      <ul className="plain-list">
+        {cases.map((c) => (
+          <li key={c.id}>
+            <strong>
+              {c.product_id} {c.phase}
+            </strong>{" "}
+            {c.feature_id}: {c.why.map((w) => WHY[w] || w).join("; ")}{" "}
+            <span className="small muted">(people: {c.label?.decision || "no decision"})</span>
+            <div className="row">
+              <label className="small">
+                Reason
+                <input
+                  value={reasons[c.id] || ""}
+                  onChange={(e) => setReasons({ ...reasons, [c.id]: e.target.value })}
+                  aria-label={`Reason for ${c.feature_id} ${c.phase}`}
+                />
+              </label>
+              <button
+                type="button"
+                className="btn"
+                disabled={busy === c.id}
+                onClick={() => curate(c, "accept")}
+              >
+                Accept
+              </button>
+              <button
+                type="button"
+                className="btn secondary"
+                disabled={busy === c.id}
+                onClick={() => curate(c, "relabel")}
+              >
+                Relabel
+              </button>
+              <button
+                type="button"
+                className="btn secondary"
+                disabled={busy === c.id}
+                onClick={() => curate(c, "reject")}
+              >
+                Reject
+              </button>
+            </div>
+          </li>
+        ))}
+      </ul>
     </section>
   );
 }

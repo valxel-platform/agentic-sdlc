@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
+import { ToolCaseInbox } from "../components/Evals";
 import { api, type HealthMeasure, type Me, type SafeModeStatus, type ToolHealth } from "../api";
 import { useLive } from "../live";
 import { money, threadPath } from "../vocab";
@@ -339,6 +340,7 @@ export function HealthPage({ me }: { me: Me }) {
       )}
       {h && (
         <>
+          {owner && <ToolCaseInbox />}
           {Object.entries(safe).map(([pid, s]) => (
             <SafeModePanel key={pid} productId={pid} s={s} owner={owner} onChanged={load} />
           ))}

@@ -2286,6 +2286,18 @@ export const api = {
       `/products/${encodeURIComponent(productId)}/eval-cases/${encodeURIComponent(caseId)}`,
       { decision, reason },
     ),
+  toolCaseProposals: () => request<ToolCaseProposal[]>("GET", "/evals/proposals"),
+  curateToolCase: (
+    caseId: string,
+    decision: "accept" | "relabel" | "reject",
+    reason = "",
+    labelDecision = "",
+  ) =>
+    request<unknown>("POST", `/evals/proposals/${encodeURIComponent(caseId)}`, {
+      decision,
+      reason,
+      label_decision: labelDecision,
+    }),
   observabilityStatus: (productId: string) =>
     request<ObservabilityStatus>("GET", `/products/${encodeURIComponent(productId)}/observability`),
   reviewObservability: (productId: string) =>
@@ -2407,6 +2419,19 @@ export interface EvalChoice {
 }
 
 /** A production failure an agent's eval grader sent, waiting for a person (ops/agent_evals.py). */
+/** A case of the tool's own the grader flagged (ADR 0018): waiting for one of the tool's owners. */
+export interface ToolCaseProposal {
+  id: string;
+  product_id: string;
+  feature_id: string;
+  phase: string;
+  status: string;
+  label: { decision?: string } | null;
+  why: string[];
+  flagged_at: string;
+  output: string;
+}
+
 export interface EvalCase {
   id: string;
   agent: string;
