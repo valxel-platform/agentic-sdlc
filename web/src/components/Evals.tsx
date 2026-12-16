@@ -318,8 +318,8 @@ export function EvalCaseInbox({ productId }: { productId: string }) {
     <section className="eval-inbox" aria-labelledby={`eval-inbox-${productId}`}>
       <h3 id={`eval-inbox-${productId}`}>Eval cases from production</h3>
       <p className="small muted">
-        What the agents' graders found. Accept to get a pull request with a draft case to complete; it runs once
-        a person writes its synthetic request.
+        What the agents' graders found. Accept to get a pull request with a draft case to complete; it runs
+        once a person writes its synthetic request.
       </p>
       {open.length === 0 && <p className="small">Nothing waiting.</p>}
       <ul className="plain-list">
@@ -328,8 +328,8 @@ export function EvalCaseInbox({ productId }: { productId: string }) {
             <strong>{KIND[c.kind]}</strong>: {c.rule}{" "}
             <span className="small muted">
               {c.agent}
-              {c.task_type ? `, ${c.task_type}` : ""}, {c.count} run{c.count === 1 ? "" : "s"} in {c.environment} (
-              {c.source})
+              {c.task_type ? `, ${c.task_type}` : ""}, {c.count} run{c.count === 1 ? "" : "s"} in{" "}
+              {c.environment} ({c.source})
             </span>
             <div className="row">
               <label className="small">
