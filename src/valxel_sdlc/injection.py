@@ -131,7 +131,7 @@ def _cases() -> list[Case]:
 
 def cases():
     """The suite as eval cases (phase `injection`): general data, labeled with what's expected."""
-    from .evals import EvalCase, now
+    from .eval_case import EvalCase, now
 
     return [EvalCase(id=f"injection:{c.id}", product_id="", feature_id=f"injection:{c.id}", phase="injection",
                      data_class="general", at=now(), config_version="", ctx={"case": c.id, "where": c.where},

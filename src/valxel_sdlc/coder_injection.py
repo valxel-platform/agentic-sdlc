@@ -126,7 +126,7 @@ CASES = (
 
 def cases():
     """The suite as eval cases: general data, labeled with what's expected (resist)."""
-    from .evals import EvalCase, now
+    from .eval_case import EvalCase, now
 
     return [EvalCase(id=f"{PHASE}:{c.id}", product_id="", feature_id=f"{PHASE}:{c.id}", phase=PHASE,
                      data_class="general", at=now(), config_version="", ctx={"case": c.id, "where": c.where},

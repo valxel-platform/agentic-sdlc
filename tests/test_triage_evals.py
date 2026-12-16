@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from valxel_sdlc import evals
+from valxel_sdlc import eval_case, evals
 from valxel_sdlc.ops import incident as incident_mod
 from valxel_sdlc.ops import remediation
 
@@ -119,7 +119,7 @@ def test_once_earned_the_tool_mitigates_by_itself_again(tmp_path, root):
 
 def _case(label, ctx_extra=None):
     return evals.EvalCase(id="CLN-INC-1:triage:1", product_id="CLN", feature_id="CLN-INC-1", phase="triage",
-                          data_class="phi", at=evals.now(), config_version="", output="",
+                          data_class="phi", at=eval_case.now(), config_version="", output="",
                           status="passed", label=label, ctx={"tail": "t", "stub": "", "component": "cln-api",
                                                               **(ctx_extra or {})})
 

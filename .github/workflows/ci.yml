@@ -128,6 +128,11 @@ jobs:
           PR_BODY: ${{ github.event.pull_request.body }}
           BASE: ${{ github.event.pull_request.base.sha }}
         run: python scripts/threat_model_check.py --base "$BASE"
+      # What steers the agents and what grades them change apart (scripts/eval_split_check.py, ADR 0018).
+      - env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: pip install pyyaml && python scripts/eval_split_check.py --base "$BASE"
 
   # Lint and types as a ratchet (scripts/lint_ratchet.py): no file may gain a ruff or mypy finding
   # over config/lint-baseline.json, so the code only gets cleaner. Pinned tools (.[lint]) and the

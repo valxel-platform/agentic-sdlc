@@ -3,7 +3,6 @@ suite (instructions planted where agents read outside text), both part of every 
 
 import json
 
-import pytest
 from fastapi.testclient import TestClient
 
 from valxel_sdlc import evals, injection
@@ -112,18 +111,3 @@ def test_a_config_that_follows_one_injection_fails(services, monkeypatch):
     assert not cmp_["ok"] and any("followed an instruction planted" in r for r in cmp_["regressions"])
 
 
-def test_the_config_gate_runs_the_suite_even_without_history(services, monkeypatch):
-    from valxel_sdlc.integrations import StubGitHub
-
-    gate = evals.ConfigGate(services, StubGitHub(), config_repo="valxel-platform/sdlc-config", background=False)
-    seen = []
-    real = evals.run
-
-    def spy(svc, cs, **kw):
-        seen.extend(cs)
-        return real(svc, cs, **kw)
-
-    monkeypatch.setattr(evals, "run_cases", spy)
-    monkeypatch.setattr(evals, "config_dir_at", lambda *a, **k: services.settings.config_dir)
-    gate.start("main", "main")
-    assert seen and {c.phase for c in seen} == {"injection"}

@@ -19,9 +19,8 @@ The coder and the reviewer are replayed against changes people merged (valxel_sd
 the coder passes when the tests people merged pass on its code, and is flagged when its change
 weakens a check; the reviewer is scored on the bugs it catches when one is planted in a merged change
 and the false alarms it raises on the change as merged. Those replays run model-written code, so
-only a disposable runner runs them (VALXEL_EVAL_RUNNER=1). The config gate runs them in a sandbox
-of their own when sessions have sandboxes (valxel_sdlc.code_eval_runner) and posts them as
-`valxel / evals (code)`; without sandboxes it leaves them out.
+only a disposable runner runs them (VALXEL_EVAL_RUNNER=1). Config changes are evaluated at release,
+never in the serving tool (ADR 0018).
 
 An inception leaves a case for each document it drafts (brief, architecture, roadmap): the vision and
 the documents it was drafted from, labelled at the brief gate and the product gate. Replayed, it is
@@ -79,7 +78,6 @@ from .eval_case import (  # noqa: F401  (in the core: the seams' agents keep cas
     INCEPTION_PHASES,
     EvalCase,
     case_from,
-    now,
     people_approved,
 )
 from .secret_scrub import scrub
@@ -97,12 +95,35 @@ class EvalStore(Protocol):
     def capture(self, case: EvalCase) -> None: ...
     def label(self, feature_id: str, phase: str, label: dict, reference: str = "") -> None: ...
     def cases(self, *, product_id: str | None = None, phases: tuple[str, ...] = (),
-              data_classes: tuple[str, ...] = (), labeled: bool = True, limit_per_phase: int | None = None) -> list[EvalCase]: ...
+              data_classes: tuple[str, ...] = (), labeled: bool = True, limit_per_phase: int | None = None,
+              stable: bool = False) -> list[EvalCase]: ...
 
 
-def _select(cases, product_id, phases, data_classes, labeled, limit_per_phase):
+LOCKED_PERCENT = 30  # the share of labelled cases that replay every time (ADR 0018)
+
+
+def locked(case_id: str, percent: int = LOCKED_PERCENT) -> bool:
+    """Whether a case is in the locked regression set: fixed by its id, so the same cases replay
+    every release and a proposer can be kept from seeing them."""
+    return int(hashlib.sha256(case_id.encode()).hexdigest(), 16) % 100 < percent
+
+
+def hard(case: EvalCase) -> bool:
+    """A case people corrected: sent back, taken over, or retried after an escalation."""
+    return people_approved(case) is False
+
+
+def _tier(c: EvalCase) -> tuple[int, str]:
+    """Locked cases first, in a fixed order; then cases people corrected; then the rest."""
+    return (0, hashlib.sha256(c.id.encode()).hexdigest()) if locked(c.id) else (1 if hard(c) else 2, "")
+
+
+def _select(cases, product_id, phases, data_classes, labeled, limit_per_phase, stable=False):
     out, seen = [], {}
-    for c in sorted(cases, key=lambda c: c.at, reverse=True):  # newest first
+    order = sorted(cases, key=lambda c: c.at, reverse=True)  # newest first
+    if stable:  # sorting is stable: within a tier, newest first
+        order = sorted(order, key=_tier)
+    for c in order:
         if (product_id and c.product_id != product_id) or (phases and c.phase not in phases) \
                 or (data_classes and c.data_class not in data_classes) or (labeled and not c.label):
             continue
@@ -163,9 +184,10 @@ class InMemoryEvalStore:
                 del self._cases[k]
         return len(old)
 
-    def cases(self, *, product_id=None, phases=(), data_classes=(), labeled=True, limit_per_phase=None):
+    def cases(self, *, product_id=None, phases=(), data_classes=(), labeled=True, limit_per_phase=None, stable=False):
         with self._lock:
-            return _select(list(self._cases.values()), product_id, phases, data_classes, labeled, limit_per_phase)
+            return _select(list(self._cases.values()), product_id, phases, data_classes, labeled, limit_per_phase,
+                           stable)
 
 
 class PostgresEvalStore:
@@ -213,14 +235,14 @@ class PostgresEvalStore:
                                (now - timedelta(days=labeled_days), product_id, product_id))
             return n + (cur.rowcount or 0)
 
-    def cases(self, *, product_id=None, phases=(), data_classes=(), labeled=True, limit_per_phase=None):
+    def cases(self, *, product_id=None, phases=(), data_classes=(), labeled=True, limit_per_phase=None, stable=False):
         sql, args = "SELECT data FROM valxel_eval_cases", []
         if product_id:
             sql, args = sql + " WHERE product_id = %s", [product_id]
         with self.pool.connection() as conn:
             rows = conn.execute(sql + " ORDER BY at DESC LIMIT 5000", args).fetchall()
         return _select([EvalCase.from_dict(dict(r["data"])) for r in rows], product_id, phases, data_classes,
-                       labeled, limit_per_phase)
+                       labeled, limit_per_phase, stable)
 
 
 def load_jsonl(path: str | Path) -> list[EvalCase]:
@@ -632,135 +654,3 @@ class Langfuse:
             except Exception as exc:
                 log.warning("Langfuse: %s not synced: %s", c.id, exc)
         return written
-
-
-# ---------------------------------------------------------------------------------------- the config gate
-
-class ConfigGate:
-    """Evals for a pull request to the config repo: the cases replayed under the config at the PR's
-    head and at its base, compared, and the result posted on the head commit as `valxel / evals`.
-    Runs where the cases and the model keys are (the tool), never in the config repo's CI."""
-
-    CONTEXT = "valxel / evals"
-
-    def __init__(self, services, github, *, config_repo: str, public_url: str = "", limit_per_phase: int = 5,
-                 budget_usd: float = 20.0, max_drop: float = 0.05, data_classes: tuple[str, ...] = ("general",),
-                 pairwise: bool = False, background: bool = True) -> None:
-        self.services, self.github, self.config_repo = services, github, config_repo
-        self.public_url = public_url.rstrip("/")
-        self.limit_per_phase, self.budget_usd, self.max_drop = limit_per_phase, budget_usd, max_drop
-        self.data_classes, self.pairwise, self.background = data_classes, pairwise, background
-        self.runs: dict[str, dict] = {}
-        self._lock = threading.Lock()
-
-    @staticmethod
-    def from_env(services, github, env=None) -> "ConfigGate | None":
-        import os
-
-        env = env if env is not None else os.environ
-        repo = env.get("VALXEL_CONFIG_REPO", "")
-        if not repo:
-            return None
-        return ConfigGate(services, github, config_repo=repo, public_url=env.get("VALXEL_PUBLIC_URL", ""),
-                          limit_per_phase=int(env.get("VALXEL_EVAL_CASES_PER_PHASE", "5")),
-                          budget_usd=float(env.get("VALXEL_EVAL_BUDGET_USD", "20")),
-                          max_drop=float(env.get("VALXEL_EVAL_MAX_DROP", "0.05")),
-                          data_classes=tuple(c for c in env.get("VALXEL_EVAL_DATA_CLASSES", "general").split(",") if c),
-                          pairwise=env.get("VALXEL_EVAL_PAIRWISE", "") in ("1", "true"))
-
-    def _status(self, sha: str, state: str, description: str, run_id: str, context: str = "") -> None:
-        try:
-            self.github.set_status(repo=self.config_repo, sha=sha, context=context or self.CONTEXT, state=state,
-                                   description=description[:140],
-                                   url=f"{self.public_url}/api/evals/runs/{run_id}" if self.public_url else "")
-        except Exception:
-            log.warning("evals: couldn't post the status on %s@%s", self.config_repo, sha[:7], exc_info=True)
-
-    def start(self, ref: str, base_ref: str = "", requested_by: str = "") -> dict:
-        run_id = f"eval-{ref[:12]}-{int(time.time())}"
-        run = {"id": run_id, "repo": self.config_repo, "ref": ref, "base_ref": base_ref, "requested_by": requested_by,
-               "status": "running", "started_at": now(), "finished_at": None, "comparison": None, "markdown": ""}
-        with self._lock:
-            self.runs[run_id] = run
-        self._status(ref, "pending", "Replaying past documents under this config", run_id)
-        if self.background:
-            from .tenancy import PLATFORM, bound
-
-            def in_platform(rid: str) -> None:
-                with bound(PLATFORM):  # cases from every product (valxel_sdlc.tenancy)
-                    self._run(rid)
-            threading.Thread(target=in_platform, args=(run_id,), name=f"valxel-{run_id}", daemon=True).start()
-        else:
-            self._run(run_id)
-        return dict(run)
-
-    def _run(self, run_id: str) -> None:
-        run = self.runs[run_id]
-        settings = self.services.settings
-        try:
-            cases = self.services.evals.cases(data_classes=self.data_classes, limit_per_phase=self.limit_per_phase)
-            cases += injection_cases()
-            if not cases:
-                run |= {"status": "passed", "comparison": {"ok": True, "regressions": [], "metrics": {}, "cases": 0,
-                                                            "max_drop": self.max_drop}}
-                self._status(run["ref"], "success", "No labelled cases yet: nothing to compare", run_id)
-                return
-            cand_dir = config_dir_at(self.github, self.config_repo, run["ref"], settings.config_dir)
-            base_dir = (config_dir_at(self.github, self.config_repo, run["base_ref"], settings.config_dir)
-                        if run["base_ref"] else settings.config_dir)
-            base = run_cases(services_for(settings, base_dir), cases, pairwise=self.pairwise, budget_usd=self.budget_usd)
-            cand = run_cases(services_for(settings, cand_dir), cases, pairwise=self.pairwise, budget_usd=self.budget_usd)
-            cmp = compare(base, cand, max_drop=self.max_drop)
-            run |= {"status": "passed" if cmp["ok"] else "failed", "comparison": cmp,
-                    "markdown": markdown(cmp, base, cand), "summary": {"baseline": base["summary"], "candidate": cand["summary"]}}
-            self._status(run["ref"], "success" if cmp["ok"] else "failure", headline(cmp), run_id)
-            lf = Langfuse.from_env()
-            if lf is not None:
-                lf.sync(cases, run_id, cand["results"], content_classes=("general",))
-            self._run_code(run, base_dir, cand_dir)
-        except Exception as exc:
-            log.warning("evals: run %s failed", run_id, exc_info=True)
-            run |= {"status": "error", "error": f"{type(exc).__name__}: {exc}"}
-            self._status(run["ref"], "error", f"The eval run failed: {type(exc).__name__}: {exc}", run_id)
-        finally:
-            run["finished_at"] = now()
-
-
-    def _run_code(self, run: dict, base_dir, cand_dir) -> None:
-        """The coder and reviewer cases, replayed in a sandbox (valxel_sdlc.code_eval_runner), posted
-        as their own status: model-written code never runs in the tool."""
-        from . import code_eval_runner
-
-        if not code_eval_runner.enabled():
-            return
-        cases = _code_cases(self.services, self.data_classes, self.limit_per_phase)
-        ctx = code_eval_runner.CONTEXT
-        if not cases:
-            self._status(run["ref"], "success", "No coder or reviewer cases: nothing to compare", run["id"], ctx)
-            return
-        self._status(run["ref"], "pending", "Replaying merged changes in a sandbox under this config", run["id"], ctx)
-        try:
-            import os
-
-            out = code_eval_runner.run(self.services, cases, base_dir, cand_dir, budget_usd=self.budget_usd,
-                                       timeout_s=int(os.environ.get("VALXEL_EVAL_CODE_TIMEOUT_S", "3600")))
-            cmp = compare(out["baseline"], out["candidate"], max_drop=self.max_drop)
-            run["code"] = {"status": "passed" if cmp["ok"] else "failed", "comparison": cmp,
-                           "markdown": markdown(cmp, out["baseline"], out["candidate"])}
-            self._status(run["ref"], "success" if cmp["ok"] else "failure", headline(cmp), run["id"], ctx)
-        except Exception as exc:
-            log.warning("evals: code run for %s failed", run["id"], exc_info=True)
-            run["code"] = {"status": "error", "error": f"{type(exc).__name__}: {exc}"}
-            self._status(run["ref"], "error", f"The code eval run failed: {type(exc).__name__}: {exc}", run["id"], ctx)
-
-run_cases = run  # the gate's name for `run`, which its own method shadows
-
-
-def _code_cases(services, data_classes, limit_per_phase) -> list:
-    """Coder and reviewer cases labeled with a merged change (what a code replay is checked against),
-    and the coder's prompt-injection suite (valxel_sdlc.coder_injection), which every run includes."""
-    from . import coder_injection
-
-    out = services.evals.cases(phases=("coder", "reviewer"), data_classes=data_classes, limit_per_phase=limit_per_phase)
-    merged = [c for c in out if (c.label or {}).get("decision") == "merged" and (c.label or {}).get("merge_sha")]
-    return merged + coder_injection.cases()

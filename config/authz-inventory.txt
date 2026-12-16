@@ -2,7 +2,6 @@
 # 403), to move into authz/rules.py. This list may only shrink (tests/test_authz.py).
 auth.callback
 auth.oidc_callback
-evals.start_eval_run
 features.agent_steps
 features.decision_brief
 features.mockup

@@ -159,9 +159,8 @@ on production and write and approve code.
   that steers the models changed". Below the bar, the check fails unless the person merging writes
   `Eval waiver: <reason>` in the PR's description. The config repo (`VALXEL_CONFIG_REPO`, e.g.
   `valxel-platform/sdlc-config`) publishes its config as a signed image, pinned like the tool's
-  (`configImage`), so its changes reach production only as a release. An owner can still start a
-  what-if run in the tool (`POST /api/evals/runs`, `VALXEL_EVAL_APPROVERS`); `GET
-  /api/evals/runs/{id}` has the comparison.
+  (`configImage`), so its changes reach production only as a release. Nothing evaluates in the serving
+  tool: the grader runs beside it (ADR 0018).
 - **From the command line:** `valxel eval export --product FARM --out cases.jsonl` and
   `valxel eval run --config path/to/candidate/config [--baseline-config ...] [--pairwise]` (cases
   from the database, `DATABASE_URL`, or `--cases FILE`; exits 1 on a regression).

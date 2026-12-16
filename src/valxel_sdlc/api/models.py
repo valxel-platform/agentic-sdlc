@@ -366,6 +366,3 @@ class SafeModeIn(BaseModel):
     phases: list[str] = Field(default_factory=list, description="Phases to replay (default: the ones that tripped)")
 
 
-class EvalRunIn(BaseModel):
-    ref: str = Field(..., description="The config repo commit to evaluate")
-    base_ref: str = Field("", description="The commit to compare with (default: the config in use)")
