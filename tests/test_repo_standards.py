@@ -746,3 +746,36 @@ def test_the_standards_require_signed_commits_with_squash_only_merges():
     # would bring the pull request's own unsigned commits onto the branch.
     merge = d.get("merge") or {}
     assert merge.get("squash", True) and not merge.get("merge_commit") and not merge.get("rebase")
+
+
+def test_a_roles_managed_files_add_platform_code_in_the_components_own_package(svc):
+    ts = {t.repo: t for t in rs.targets(svc)}
+    managed = ts["valxel-platform/template-agent"].plan["managed_files"]
+    assert managed["src/agent/flags.py"] == "python/flags.py" and managed["src/agent/errors.py"] == "python/errors.py"
+    assert managed[".github/workflows/security.yml"] == "security.yml"  # the defaults stay
+    assert "src/job/flags.py" in ts["valxel-platform/template-transform"].plan["managed_files"]
+    assert not [p for p in ts["valxel-platform/template-service"].plan["managed_files"] if p.startswith("src/")]
+    for name in ("python/flags.py", "python/errors.py"):
+        text = rs.standard_file(name)
+        assert text.startswith("# Managed by the Valxel SDLC") and "from .settings import Settings" in text
+        assert "from agent" not in text and '"agent.' not in text  # no template's package: one file for all
+
+
+def test_a_product_uses_one_version_of_the_platform_library():
+    gh = StubGitHub()
+
+    def pinned(repo: str, product: str, ref: str | None) -> rs.Target:
+        if ref:
+            gh.files[(repo, "main", "pyproject.toml")] = (
+                f'dependencies = ["valxel[kafka] @ git+https://github.com/valxel-platform/valxel-py@{ref}"]\n')
+        return rs.Target(repo, "lane", product, {})
+
+    ts = [pinned("a/agent", "cln", "v0.1.0"), pinned("a/job", "cln", "v0.2.0"), pinned("a/web", "cln", None),
+          pinned("b/agent", "pay", "v0.3.0"), rs.Target("a/gov", "governance", "cln", {})]
+    drift = rs.library_drift(gh, ts)
+    assert [d.have for d in drift[0]] == ["v0.1.0 here, v0.2.0 elsewhere"] and drift[0][0].fix == "manual"
+    assert [d.have for d in drift[1]] == ["v0.2.0 here, v0.1.0 elsewhere"]
+    assert drift[2] == drift[3] == drift[4] == []  # no pin, another product, not code
+    assert not rs.Report("a/agent", "lane", drift=drift[0]).ok
+    gh.files[("a/job", "main", "pyproject.toml")] = gh.files[("a/agent", "main", "pyproject.toml")]
+    assert rs.library_drift(gh, ts) == [[], [], [], [], []]

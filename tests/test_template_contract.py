@@ -41,6 +41,18 @@ def test_a_template_declares_where_each_capability_lives_and_the_check_reads_it(
     assert drift and all(d.area == "capabilities" and d.fix == "manual" for d in drift)
 
 
+def test_a_capability_can_live_in_a_platform_library_the_template_depends_on():
+    gh = StubGitHub()
+    repo, lib = "valxel-platform/template-job", "valxel-platform/valxel-py"
+    gh.files[(repo, "main", ".valxel/capabilities.yaml")] = f"audit: {lib}:src/valxel/audit.py\n"
+    gh.files[(lib, "main", "src/valxel/audit.py")] = 'TYPE = "valxel.audit.v1"\n'
+    gaps = {g["capability"]: g["problem"] for g in tc.check(gh, repo, "job")}
+    assert "doesn't depend on valxel-platform/valxel-py" in gaps["audit"]  # declared, but not a dependency
+    gh.files[(repo, "main", "pyproject.toml")] = (
+        'dependencies = ["valxel @ git+https://github.com/valxel-platform/valxel-py@v0.1.0"]\n')
+    assert "audit" not in {g["capability"] for g in tc.check(gh, repo, "job")}
+
+
 def test_a_gap_fails_the_repo_check_though_no_apply_can_fix_it():
     from valxel_sdlc.repo_standards import Drift, Report
 
@@ -115,10 +127,10 @@ def test_the_audit_sink_and_its_producers_name_the_same_type():
 def test_every_producer_keeps_the_sinks_schema_byte_for_byte():
     c = tc.contract()
     s = c["audit_event"]["schema"]
-    sink, agent = s["repo"], "valxel-platform/template-agent"
+    sink, agent = s["repo"], "valxel-platform/valxel-py"
     assert agent in c["audit_event"]["repos"] and "valxel-platform/template-service" in c["audit_event"]["repos"]
     gh = StubGitHub()
-    gh.files[(agent, "main", "src/agent/audit.py")] = 'EVENT_TYPE = "valxel.audit.v1"\n'
+    gh.files[(agent, "main", "src/valxel/audit.py")] = 'EVENT_TYPE = "valxel.audit.v1"\n'
     canonical = '{"x-version": "1.0.0"}\n'
     gh.files[(sink, "main", s["path"])] = canonical
     assert tc.audit_event_check(gh, agent)[0]["problem"] == f"{s['copy']} doesn't exist"

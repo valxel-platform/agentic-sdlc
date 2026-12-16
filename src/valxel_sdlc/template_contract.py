@@ -111,13 +111,29 @@ def check(gh, repo: str, role: str, c: dict | None = None) -> list[dict]:
             out.append({"capability": name, "area": cap["area"], "problem": problem, "says": cap["says"]})
             continue
         if path not in texts:
-            texts[path] = gh.get_file(repo=repo, path=str(path), ref="")
-        if texts[path] is None:
-            out.append({"capability": name, "area": cap["area"], "problem": f"{path} doesn't exist", "says": cap["says"]})
-        elif not re.search(cap["marker"], texts[path]):
+            texts[path] = _declared_text(gh, repo, str(path))
+        text = texts[path]
+        if text is None:
+            why = (f"{path} doesn't exist" if ":" not in str(path)
+                   else f"{path}: the template doesn't depend on {str(path).partition(':')[0]}, or the file doesn't exist")
+            out.append({"capability": name, "area": cap["area"], "problem": why, "says": cap["says"]})
+        elif not re.search(cap["marker"], text):
             out.append({"capability": name, "area": cap["area"], "says": cap["says"],
                         "problem": f"{path} doesn't contain /{cap['marker']}/"})
     return out
+
+
+def _declared_text(gh, repo: str, path: str) -> str | None:
+    """The file a capability is declared in: the template's own, or `<owner>/<repo>:<path>` in a
+    platform library the template depends on (its pyproject.toml or package.json names the
+    library's repo; otherwise it counts as missing)."""
+    if ":" not in path:
+        return gh.get_file(repo=repo, path=path, ref="")
+    library, _, inside = path.partition(":")
+    manifests = [gh.get_file(repo=repo, path=m, ref="") for m in ("pyproject.toml", "package.json")]
+    if not any(f"github.com/{library}" in (m or "") for m in manifests):
+        return None
+    return gh.get_file(repo=library, path=inside, ref="")
 
 
 def audit_event_check(gh, repo: str, c: dict | None = None) -> list[dict]:

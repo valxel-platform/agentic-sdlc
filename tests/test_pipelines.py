@@ -244,7 +244,7 @@ def test_the_template_contract_and_repos_know_the_role():
     assert repos["roles"]["transform"]["openchoreo"]["component_type"] == "cronjob/scheduled-task"
     assert "transform" in contract["groups"]["deployed"]
     assert contract["capabilities"]["data-classes"]["roles"] == ["transform"]
-    assert contract["audit_event"]["repos"]["valxel-platform/template-transform"] == "src/job/audit.py"
+    assert "valxel-platform/template-transform" not in contract["audit_event"]["repos"]  # valxel-py sends its records
 
 
 def test_lowering_a_data_class_or_dropping_a_control_total_is_weakening():

@@ -5,7 +5,9 @@
 # in the file that implements it. A template lists where each capability lives in
 # .valxel/capabilities.yaml (`<capability>: <path>`); `valxel repos check` reads that file from
 # every template in platform_repos and reports a capability its role needs that is missing,
-# points at a file that isn't there, or whose file lacks the marker. A new template starts from
+# points at a file that isn't there, or whose file lacks the marker. A capability the platform
+# library provides is declared as `<owner>/<repo>:<path>` (valxel-platform/valxel-py:src/valxel/audit.py),
+# and counts only if the template's pyproject.toml or package.json depends on that repo. A new template starts from
 # this list.
 #
 # The tool's own rules come from the same list: the coder is told to put changes behind the
@@ -155,17 +157,8 @@ audit_event:
     valxel-shared-services/ss-audit-sink: src/audit_sink/records.py
     valxel-shared-services/ss-llm-gateway: src/llm_gateway/audit.py
     valxel-platform/agentic-sdlc: src/valxel_sdlc/audit_events.py   # the tool's own audit trail (T-113)
-    valxel-platform/template-agent: src/agent/audit.py
+    valxel-platform/valxel-py: src/valxel/audit.py   # every Python template's (the platform library)
     valxel-platform/template-bff: src/main/java/com/valxel/bff/SignInAudit.java
-    valxel-platform/template-channel: src/channel/audit.py
-    valxel-platform/template-code-sandbox: src/sandbox/audit.py
-    valxel-platform/template-document-intake: src/intake/audit.py
-    valxel-platform/template-integration: src/integration/audit.py
-    valxel-platform/template-job: src/job/audit.py
-    valxel-platform/template-knowledge: src/knowledge/audit.py
-    valxel-platform/template-mcp-server: src/mcp_server/audit.py
-    valxel-platform/template-reporting: src/reporting/audit.py
-    valxel-platform/template-transform: src/job/audit.py
     valxel-platform/template-service: src/main/java/com/valxel/service/audit/Auditor.java
 
 # Files another repo keeps a copy of, byte for byte, because a rule there is generated from it.
