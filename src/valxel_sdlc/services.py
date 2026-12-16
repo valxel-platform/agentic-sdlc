@@ -129,7 +129,7 @@ class Services:
         g = self.settings.entry(product_id).governance
         if not g.canary_ref or not g.canary_percent or track == "hotfix":
             return ""
-        h = int(hashlib.sha1(f"governance:{feature_id}".encode(), usedforsecurity=False).hexdigest(), 16)
+        h = int(hashlib.sha256(f"governance:{feature_id}".encode()).hexdigest(), 16)
         return "canary" if h % 100 < g.canary_percent else ""
 
     def runtime_for(self, role: str, variant: str = "") -> AgentRuntime:
