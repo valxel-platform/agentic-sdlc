@@ -309,6 +309,8 @@ export interface PendingItem {
   eval_coverage?: EvalCoverageRow[] | null;
   /** An incident's postmortem: the SLO alerts that fired, and components none fired for (ADR 0013). */
   alert_review?: AlertReview | null;
+  /** An incident's postmortem: what broke, the tool's guess and the choices (ops/incident.PRODUCT_CAUSES). */
+  product_cause?: { guess: string; choices: string[] } | null;
   /** G6: each changed component's approved plan, and whether staging saw traffic for it. */
   observability_evidence?: ObservabilityEvidence | null;
   // The product gate: the capacity plan's cost per production stage, and the product's own fixed costs.
@@ -1127,6 +1129,8 @@ export interface IncidentRow {
   opened_at: string;
   firing: number;
   links: Record<string, string>;
+  /** Closed incidents: what broke, as on-call tagged it at the postmortem. */
+  product_cause?: { cause: string; by: string; kept_guess: boolean } | null;
 }
 
 export interface PilotFeature {

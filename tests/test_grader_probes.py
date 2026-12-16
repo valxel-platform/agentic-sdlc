@@ -164,3 +164,12 @@ def test_triage_failures_are_proposed_counted_and_never_probed():
     production.probe_case(state, _triage(1, FLAG, FIXED_BY_FLAG), object(), {}, 100.0,
                           probe=lambda *a: calls.update(n=calls["n"] + 1), judge=lambda *a: calls.update(n=1))
     assert calls["n"] == 0  # no critic in triage to probe
+
+
+def test_triage_is_reported_per_kind_of_failure():
+    state: dict = {}
+    production.take(state, _triage(1, FLAG, {**FIXED_BY_FLAG, "kind": "feature_flag"}))
+    production.take(state, _triage(2, ROLL, {**FIXED_BY_FLAG, "kind": "feature_flag"}))
+    production.take(state, _triage(3, WAIT, {**RECOVERED, "kind": "dependency"}))
+    assert production.report(state)["metrics"]["SHOP/triage"]["by_kind"] == {
+        "dependency": {"cases": 1, "right_first_rate": 1.0}, "feature_flag": {"cases": 2, "right_first_rate": 0.5}}

@@ -90,7 +90,9 @@ def take(state: dict, case: dict) -> None:
 
         right = triage_score(case.get("output") or "", case.get("label") or {},
                              (case.get("ctx") or {}).get("component", ""))[0]
-        mine = {"labelled": right is not None, "right_first": right is True, **{f: True for f in found}}
+        kind = (case.get("label") or {}).get("kind", "")  # what broke, tagged at the postmortem
+        mine = {"labelled": right is not None, "right_first": right is True, **{f: True for f in found},
+                **({f"kind:{kind}": right is not None, f"kind:{kind}:right": right is True} if kind else {})}
     else:
         labelled = people_approved_of(case)
         mine = {"labelled": labelled is not None, "first_time": labelled is True, **{f: True for f in found}}
@@ -209,7 +211,10 @@ def report(state: dict) -> dict:
         if key.split("@")[0].endswith("/triage"):  # right first time against what fixed the incident
             out[key] = {"cases": n, "labelled": labelled,
                         "right_first_rate": round(c.get("right_first", 0) / labelled, 4) if labelled else None,
-                        **{f: c.get(f, 0) for f in TRIAGE_FAILURES}}
+                        **{f: c.get(f, 0) for f in TRIAGE_FAILURES},
+                        # right first time per kind of failure: a kind triage handles badly shows here
+                        "by_kind": {k[5:]: {"cases": v, "right_first_rate": round(c.get(f"{k}:right", 0) / v, 4)}
+                                    for k, v in sorted(c.items()) if k.startswith("kind:") and k.count(":") == 1 and v}}
             continue
         out[key] = {"cases": n, "labelled": labelled,
                     "first_time_rate": round(c.get("first_time", 0) / labelled, 4) if labelled else None,

@@ -162,3 +162,15 @@ export function ago(iso?: string | null): string {
   if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
   return `${Math.floor(s / 86400)} d ago`;
 }
+
+/** What broke, for the postmortem's tag (ops/incident.PRODUCT_CAUSES). */
+export const PRODUCT_CAUSES: Record<string, string> = {
+  deploy: "a deploy",
+  feature_flag: "a feature behind a flag",
+  dependency: "a dependency",
+  capacity: "capacity",
+  config: "configuration",
+  data: "data",
+  cost: "cost",
+  unknown: "not known",
+};

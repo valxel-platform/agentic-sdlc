@@ -72,6 +72,15 @@ RUBRICS: dict[str, tuple[Item, ...]] = {
         Item("measured", "Compares each success metric from the brief with a measured value"),
         Item("followups", "Lists follow-ups for metrics that missed their target", must=False),
     ),
+    # An incident's postmortem (ops/incident.py), written by the ops agent once it's quiet.
+    "postmortem": (
+        Item("blameless", "Blameless: says what happened and what let it happen, without blaming a person"),
+        Item("cause", "The cause is supported by the timeline, the triage or the evidence it quotes; or the "
+                      "postmortem says the cause is unknown"),
+        Item("followups", "Each follow-up addresses the cause or how it was detected, not only the symptom, and "
+                          "names the component or team that owns it"),
+        Item("impact", "Says who or what was affected and for how long", must=False),
+    ),
 }
 
 

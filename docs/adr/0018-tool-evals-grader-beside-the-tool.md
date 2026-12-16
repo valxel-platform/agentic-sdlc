@@ -175,7 +175,15 @@ fixed it: `wrong_first_action`, `needless_action` (it recovered without any), `m
 inbox, guessing `context` for a missed action with neither the root-cause analysis nor the requests'
 traces, and leaving the rest to the person. Synthetic incidents in `evals/cases/triage.jsonl` cover
 triage in staging and in weekly drift; `ops/incident.py` is a trigger, since it writes triage's prompt.
-The postmortem is written by the same ops agent and is not graded yet.
+The postmortem, written by the same ops agent, follows the document pattern: checks against the
+incident's record (sections; no feature the record doesn't name; no undo it doesn't show), one rewrite
+against them, then a critic with a postmortem checklist (blameless, cause supported or unknown,
+follow-ups that address the cause). It leaves an eval case labelled by on-call's decision, which the
+grader grades like any document's, and replays from its inputs. At the close gate on-call also tags
+what broke (ops/incident.PRODUCT_CAUSES: the product's cause, not the tool's), starting from the tool's
+guess from the record; the triage case's label carries it, so the grader reports triage right first
+time per kind of failure, and the synthetic incidents are tagged the same way so their coverage can be
+compared with what happens.
 
 ## Consequences
 

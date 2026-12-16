@@ -1720,6 +1720,16 @@ pick). A latency budget is one of the bucket boundaries every component template
 worker's its outcomes and dead letters, and every row the product events its goals count. A
 platform whose metrics are named otherwise sets `queries` on its dashboard templates.
 
+**The postmortem.** The ops agent drafts it once the incident is quiet, with four sections:
+Timeline, Cause, What we did, Follow-ups. It's checked like a design: first against the incident's
+record (no feature the incident didn't name, no rollback or flag off the record doesn't show), once
+rewritten if that fails, then by a critic for being blameless, a cause the evidence supports (or
+"unknown"), and follow-ups that address the cause. On-call sees the result above the draft at the
+close gate. On-call also says what broke: a deploy, a feature behind a flag, a dependency, capacity,
+configuration, data, cost, or not known. The tool preselects its guess from what fixed it. The tag
+heads the postmortem file (`Kind: ...`, marked when it's the tool's guess left unchanged), and the
+incidents page counts closed incidents by it, so a product's recurring kind of failure shows.
+
 **Tuning from production.** The targets are a starting point. When on-call closes an incident,
 the postmortem asks about the alerts: was each SLO alert that fired useful or noise, and should an
 alert have caught it on a component that raised none? Once a month (sooner after a noise or missed

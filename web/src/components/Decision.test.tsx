@@ -2842,11 +2842,30 @@ describe("postmortem alert verdicts", () => {
     );
   });
 
+  it("asks what broke, starting from the tool's guess, and sends a change only", async () => {
+    const user = userEvent.setup();
+    renderPanel({
+      ...postmortem(),
+      product_cause: { guess: "deploy", choices: ["deploy", "dependency", "unknown"] },
+    });
+    const what = await screen.findByLabelText(/What broke/);
+    expect(what).toHaveValue("deploy");
+    expect(screen.getByRole("option", { name: "a deploy (the tool's guess)" })).toBeInTheDocument();
+    await user.selectOptions(what, "dependency");
+    await user.click(screen.getByRole("button", { name: /^(Approve|Close)/ }));
+    expect(apiMock.decide).toHaveBeenCalledWith(
+      "CLN-INC-1",
+      "int-1",
+      expect.objectContaining({ product_cause: "dependency" }),
+    );
+  });
+
   it("sends no verdicts when none were given", async () => {
     const user = userEvent.setup();
     renderPanel(postmortem());
     await screen.findByRole("region", { name: "The alerts" });
     await user.click(screen.getByRole("button", { name: /^(Approve|Close)/ }));
     expect(apiMock.decide.mock.calls[0][2]).not.toHaveProperty("alert_verdicts");
+    expect(apiMock.decide.mock.calls[0][2]).not.toHaveProperty("product_cause");
   });
 });

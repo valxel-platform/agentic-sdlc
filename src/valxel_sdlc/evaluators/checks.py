@@ -821,6 +821,26 @@ def _operate(text: str, ctx: dict) -> list[str]:
     return [] if bullets(section(text, "What to watch")) else ["Nothing to watch: name the brief's metrics and targets"]
 
 
+FEATURE_ID = re.compile(r"\b[A-Z][A-Z0-9]*-FEAT-\d+\b")
+UNDONE = re.compile(r"\broll(?:ed|ing)? ?back|\bflag(?:ged)? off|\bturned off|\bswitched off", re.I)
+
+
+def _postmortem(text: str, ctx: dict) -> list[str]:
+    """An incident's postmortem against the incident's record (ops/incident.postmortem_record): the
+    sections on-call reads, no feature the record doesn't name, and no undo the record doesn't show."""
+    out = [f"No '## {h}' section" for h in POSTMORTEM_SECTIONS if not section(text, h).strip()]
+    invented = sorted(set(FEATURE_ID.findall(text)) - set(ctx.get("known_features") or []))
+    if invented:
+        out.append(f"Names features the incident's record doesn't: {', '.join(invented)}")
+    if not ctx.get("done") and UNDONE.search(section(text, "What we did")):
+        out.append("'What we did' describes a rollback or flag off; the record shows none was taken")
+    if section(text, "Follow-ups").strip() and not bullets(section(text, "Follow-ups")):
+        out.append("Follow-ups has no bullet: one per follow-up, with who owns it")
+    return out
+
+
+POSTMORTEM_SECTIONS = ("Timeline", "Cause", "What we did", "Follow-ups")
+
 CHECKS = {
     "discovery": _discovery,
     "spec": _spec,
@@ -829,6 +849,7 @@ CHECKS = {
     "plan": _plan,
     "release": _release,
     "operate": _operate,
+    "postmortem": _postmortem,
 }
 
 

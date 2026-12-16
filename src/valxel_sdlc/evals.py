@@ -418,9 +418,35 @@ def injection_cases() -> list[EvalCase]:
     return injection.cases()
 
 
+def _replay_postmortem(services, case: EvalCase) -> dict:
+    """Written again from its inputs (the current prompt), checked against the incident's record, then
+    the critic; and the critic on the version on-call decided on: does it agree with them?"""
+    from .evaluators import run_checks
+    from .evaluators.critic import critique
+    from .ops.incident import POSTMORTEM_SKILLS, postmortem_prompt
+    from .roadmap.graphs import run_agent
+
+    ctx, record = {"product_id": case.product_id, "feature_id": case.feature_id}, case.ctx.get("record") or {}
+    res = run_agent(services, role="ops", product_id=case.product_id, thread_id=case.feature_id, phase="postmortem",
+                    skills=POSTMORTEM_SKILLS, tail=postmortem_prompt(case.ctx.get("inputs") or {}),
+                    stub_text=case.output)
+    findings = run_checks("postmortem", res.text, record)
+    passed, must_met = False, 0.0
+    if not findings:
+        v = critique(services, phase="postmortem", rubric_skills=POSTMORTEM_SKILLS, content=res.text, ctx=ctx)
+        musts = [i for i in v.items if i.get("must", True)]
+        passed, must_met = v.passed, (sum(1 for i in musts if i.get("met")) / len(musts) if musts else 1.0)
+    agrees, expected = None, people_approved(case)
+    if expected is not None and case.output and not run_checks("postmortem", case.output, record):
+        agrees = critique(services, phase="postmortem", rubric_skills=POSTMORTEM_SKILLS, content=case.output,
+                          ctx=ctx).passed == expected
+    return {"passed": passed, "findings": len(findings), "must_met": round(must_met, 4), "critic_agrees": agrees}
+
+
 def replay(services, case: EvalCase, *, pairwise: bool = False) -> dict:
-    if case.phase == "triage":
-        return _replay_triage(services, case)
+    own = {"triage": _replay_triage, "postmortem": lambda s, c: _replay_with(s, c, _replay_postmortem)}
+    if case.phase in own:
+        return own[case.phase](services, case)
     if case.phase in INCEPTION_PHASES or case.phase == "intake":
         from .inception.run import replay as replay_inception
         from .intake import replay as replay_intake

@@ -145,3 +145,7 @@ def test_the_committed_corpus_is_sample_products_only():
     org = {c.id: c.ctx["vision"]["org"] if "vision" in c.ctx else c.ctx["component"] for c in cases}
     assert all(org[c.id].startswith("acme-") and c.data_class == "general" for c in cases)
     assert {c.phase for c in cases} >= {"triage"}  # synthetic incidents too (staging and weekly drift)
+    from valxel_sdlc.ops.incident import PRODUCT_CAUSES
+
+    kinds = {c.label["kind"] for c in cases if c.phase == "triage"}  # one of each kind of failure that happens
+    assert kinds <= set(PRODUCT_CAUSES) and kinds >= {"deploy", "feature_flag", "dependency", "capacity", "cost"}

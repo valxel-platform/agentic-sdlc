@@ -28,5 +28,7 @@ reference triage (`ctx.stub`, what stub mode answers). Replayed, the prompt is b
 the current code (`ops.incident.triage_prompt`), so a change to triage's instructions is tested too;
 a triage passes when its first flag off or rollback is one that fixed it, or it proposes none when none
 did. Keep one for each kind of failure that happens: a bad feature behind a flag, a release with no
-flag, a dependency outage, capacity, cost, and a blip that recovers on its own.
+flag, a dependency outage, capacity, cost, and a blip that recovers on its own; `label.kind` says
+which (ops/incident.PRODUCT_CAUSES). When on-call's tags show a kind that happens often and has one
+case or none here, add one.
 
