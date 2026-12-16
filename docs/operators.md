@@ -762,8 +762,8 @@ tries once.
 
 What it opens or resolves carries the label `caught_up`. A source it can't read is skipped and
 logged ("catch-up: … unreadable"), never taken as nothing firing. Not caught up yet: budget
-alerts (the tool's own hourly cost review still sees overspend) and image vulnerability findings
-(Inspector, Security Command Center, Defender).
+alerts (the tool's own hourly cost review still sees overspend), and image vulnerability and threat
+findings (Inspector, GuardDuty, Security Command Center, Defender).
 
 **In production, each session runs in a sandbox of its own** (`valxel_sdlc/session_runner.py`,
 `VALXEL_SESSION_EXECUTOR=kubernetes`; strict mode requires it in live mode). The tool claims a fresh
@@ -849,6 +849,14 @@ critical ones sev1; an EKS workload or ECS task names its component, and an arch
 its signal. Findings on an access key, a bucket or the account name no component: they are kept as
 unmatched signals, with the reason, for someone to map. One sender alone never lets the tool act
 by itself (`min_sources`), so a GuardDuty finding pages on-call rather than starting a rollback.
+
+Google Cloud and Azure send their threats through the routes they already use. Security Command
+Center's notification config takes threat findings (Container, Event and VM Threat Detection) beside
+vulnerabilities: widen its filter to `findingClass="THREAT" OR findingClass="VULNERABILITY"`. A GKE
+Pod's Deployment is the component. Defender for Cloud's workflow automation takes security alerts
+(Defender for Containers, Servers) beside the image findings: add the alert trigger with high
+severity. The AKS Deployment among the alert's entities is the component. Severities and the
+unmatched rule are as for GuardDuty; Defender has no critical, so its alerts open sev2 incidents.
 
 ## Models: more than one vendor
 

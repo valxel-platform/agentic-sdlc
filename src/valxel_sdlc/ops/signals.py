@@ -383,14 +383,18 @@ def from_gcp_budget(push: dict, products, at: str = "") -> list[dict]:
 
 def from_scc(push: dict) -> list[dict]:
     """A Security Command Center finding, from its Pub/Sub notification config: high and critical
-    vulnerabilities (Artifact Analysis) in images that run. The image's repository name is the
-    component's, as with Inspector; an inactive finding resolves its signal."""
+    vulnerabilities (Artifact Analysis) in images that run, and high and critical threats (Event,
+    Container and VM Threat Detection; see _scc_threat). For a vulnerability the image's repository
+    name is the component's, as with Inspector; an inactive finding resolves its signal."""
     data, _ = _pubsub_data(push)
     f = data.get("finding") or {}
     res = data.get("resource") or {}
     sev = str(f.get("severity") or "").upper()
-    if str(f.get("findingClass") or "").upper() != "VULNERABILITY" or sev not in ("CRITICAL", "HIGH"):
+    kind = str(f.get("findingClass") or "").upper()
+    if sev not in ("CRITICAL", "HIGH") or kind not in ("VULNERABILITY", "THREAT"):
         return []
+    if kind == "THREAT":
+        return [_scc_threat(f, res, sev)]
     image = str(f.get("resourceName") or res.get("name") or "")
     # .../dockerImages/<component>@sha256:... or .../<repo>/<component>@sha256:...
     path = image.split("@", 1)[0].rstrip("/")
@@ -410,6 +414,49 @@ def from_scc(push: dict) -> list[dict]:
         "url": str(f.get("externalUri") or ""), "at": str(f.get("eventTime") or now()),
         "labels": {"vulnerability": cve, "image": image, "project": project},
     }]
+
+
+
+# A Deployment's Pods are <name>-<ReplicaSet hash>-<suffix>, both from Kubernetes' safe alphabet.
+_POD_HASHES = re.compile(r"-[bcdfghjklmnpqrstvwxz2456789]{6,10}-[bcdfghjklmnpqrstvwxz2456789]{5}$")
+
+
+def _workload_of(pod: str) -> str:
+    """The Deployment a Pod's name comes from; any other name as it is."""
+    return _POD_HASHES.sub("", pod or "")
+
+
+def _threat(source: str, sev: str, component: str, what: str, detail: str, fingerprint: str, url: str,
+            at: str, resolved: bool, labels: dict) -> dict:
+    """A threat a cloud's runtime detection found (GuardDuty's twin on Google Cloud and Azure):
+    critical is sev1, high sev2. A threat on an account, a project or an identity names no
+    component and is kept as unmatched until someone maps it. One finding alone pages on-call;
+    it never starts a rollback by itself (min_sources)."""
+    return {
+        "source": source, "category": "security", "status": "resolved" if resolved else "firing",
+        "product_id": "", "component": component, "env": "production",
+        "severity": "sev1" if sev == "CRITICAL" else "sev2",
+        "title": f"{component or labels.get('cluster') or 'cloud'}: {what}",
+        "detail": detail[:4000], "fingerprint": fingerprint, "url": url, "at": at or now(), "labels": labels,
+    }
+
+
+def _scc_threat(f: dict, res: dict, sev: str) -> dict:
+    """A Security Command Center threat finding: Container Threat Detection names the GKE Pods it
+    saw (kubernetes.pods[].name and .ns), Event and VM Threat Detection name a project or a VM."""
+    pods = (f.get("kubernetes") or {}).get("pods") or [{}]
+    pod = pods[0] if isinstance(pods[0], dict) else {}
+    containers = pod.get("containers") or [{}]
+    component = _workload_of(str(pod.get("name") or "")) or str((containers[0] or {}).get("name") or "")
+    project = str(res.get("projectDisplayName") or res.get("project_display_name") or "")
+    return _threat(
+        "scc", sev, component, str(f.get("category") or "threat"),
+        str(f.get("description") or ""), f"scc:{f.get('name') or f.get('category')}",
+        str(f.get("externalUri") or ""), str(f.get("eventTime") or ""),
+        str(f.get("state") or "").upper() == "INACTIVE",
+        {"finding_type": str(f.get("category") or ""),
+         "cluster": str(res.get("name") or res.get("displayName") or ""),
+         "namespace": str(pod.get("ns") or ""), "project": project})
 
 
 def _subscription_of(resource_id: str) -> str:
@@ -497,9 +544,12 @@ def from_defender(payload: dict) -> list[dict]:
     """A Defender for Cloud container image vulnerability (a sub-assessment of the registry or
     running-images recommendation), as workflow automation posts it: high and critical findings in
     images that run. The image's repository name is the component's, as with Inspector and Security
-    Command Center; a healthy (fixed) finding resolves its signal."""
+    Command Center; a healthy (fixed) finding resolves its signal. A security alert (Defender for
+    Containers, Servers) goes to _defender_alert."""
     props = payload.get("properties")
     item: dict = props if isinstance(props, dict) else payload
+    if item.get("alertType") or item.get("alertDisplayName"):
+        return _defender_alert(payload, item)
     extra = item.get("additionalData") or {}
     if "Vulnerability" not in str(extra.get("assessedResourceType") or ""):
         return []
@@ -529,6 +579,33 @@ def from_defender(payload: dict) -> list[dict]:
         "url": "", "at": str(item.get("timeGenerated") or now()),
         "labels": {"vulnerability": cve, "image": image, "subscription": subscription},
     }]
+
+
+
+def _defender_alert(payload: dict, item: dict) -> list[dict]:
+    """A Defender for Cloud security alert: high severity only (Defender has no critical). Defender
+    for Containers names the AKS workload among the alert's entities (K8s-deployment, else
+    K8s-pod); a resolved or dismissed alert resolves its signal."""
+    if str(item.get("severity") or "").upper() != "HIGH":
+        return []
+    ents = [{str(k).lower(): v for k, v in e.items()}
+            for e in item.get("entities") or [] if isinstance(e, dict)]
+
+    def named(kind: str) -> str:
+        return next((str(e.get("name") or "") for e in ents if str(e.get("type") or "").lower() == kind), "")
+
+    component = named("k8s-deployment") or _workload_of(named("k8s-pod"))
+    ids = [str(r.get("azureResourceId") or "")
+           for r in item.get("resourceIdentifiers") or [] if isinstance(r, dict)]
+    subscription = _subscription_of(next((i for i in ids if i), "") or str(payload.get("id") or ""))
+    return [_threat(
+        "defender", "HIGH", component, str(item.get("alertDisplayName") or item.get("alertType") or "alert"),
+        str(item.get("description") or ""),
+        f"defender-alert:{subscription}:{item.get('systemAlertId') or payload.get('name') or item.get('alertType')}",
+        str(item.get("alertUri") or ""), str(item.get("timeGeneratedUtc") or item.get("startTimeUtc") or ""),
+        str(item.get("status") or "").lower() in ("resolved", "dismissed"),
+        {"finding_type": str(item.get("alertType") or ""), "cluster": named("k8s-cluster"),
+         "namespace": named("k8s-namespace"), "subscription": subscription})]
 
 
 def resolve_product(services, signal: dict) -> tuple[str, str]:
