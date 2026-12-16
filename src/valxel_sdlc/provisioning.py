@@ -63,7 +63,7 @@ def give_identity(gh, repo: str, template: str, component: str, branch: str, fea
 # perf) have something to exercise. A repo made from it starts without it: each file listed under
 # `remove` goes, and each under `replace` gets its starting version (`<path>: <source in the
 # template>`), so the first feature's coder writes the product's code instead of deleting ours.
-EXAMPLES_FILE = ".valxel/examples.yaml"
+from .template_contract import EXAMPLES_FILE  # noqa: E402  (the core's; the contract checks the same list)
 
 
 def drop_examples(gh, repo: str, branch: str, feature_id: str) -> str:

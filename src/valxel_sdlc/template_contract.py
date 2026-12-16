@@ -123,6 +123,9 @@ def check(gh, repo: str, role: str, c: dict | None = None) -> list[dict]:
     return out
 
 
+EXAMPLES_FILE = ".valxel/examples.yaml"  # what a new repo starts without (provisioning.drop_examples)
+
+
 def examples_check(gh, repo: str) -> list[dict]:
     """A template's example list (.valxel/examples.yaml) must name files that exist: a new repo
     is made by removing or replacing them, and a stale entry fails that step."""
