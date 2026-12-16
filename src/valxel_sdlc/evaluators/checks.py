@@ -247,6 +247,7 @@ def _architecture(text: str, ctx: dict) -> list[str]:
     out += _emitters(text, repos, ctx)
     out += _acceptance(repos, ctx)
     out += _endpoints(text, repos, ctx)
+    out += call_cycles(text)
     from ..jobs import design_findings as schedule_findings
 
     out += schedule_findings(text, repos + [r for r in new if r["name"] not in {x["name"] for x in repos}])
@@ -302,6 +303,36 @@ RUNTIME_ROLES = ("provider", "event-worker", "consumer", "agent", "mcp-server", 
 
 
 EXPOSED_ROLES = RUNTIME_ROLES + ("bff", "mobile")
+
+
+def call_cycles(text: str) -> list[str]:
+    """Synchronous calls (the Endpoints section's `calls`) never go round in a circle: a cycle couples
+    the components into one deployment and can deadlock under load (the dependency graph, ADR 0018)."""
+    from ..agents.parse import parse_endpoints
+
+    graph: dict[str, list[str]] = {}
+    for e in parse_endpoints(text):
+        graph.setdefault(e["repo"].split("/", 1)[-1], []).extend(c.split("/", 1)[-1] for c in e["calls"])
+    out, seen, done = [], set(), set()
+
+    def visit(node: str, path: list[str]) -> None:
+        if node in path:
+            loop = [*path[path.index(node):], node]
+            key = frozenset(loop)
+            if key not in seen:
+                seen.add(key)
+                out.append(f"Synchronous calls go round in a cycle: {' -> '.join(loop)}: break it with an "
+                           "event or by turning one call around")
+            return
+        if node in done:
+            return
+        for nxt in graph.get(node, []):
+            visit(nxt, [*path, node])
+        done.add(node)
+
+    for start in sorted(graph):
+        visit(start, [])
+    return out
 
 
 def _endpoints(text: str, repos: list[dict], ctx: dict) -> list[str]:

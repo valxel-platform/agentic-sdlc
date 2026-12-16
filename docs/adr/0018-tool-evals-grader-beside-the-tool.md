@@ -127,10 +127,12 @@ classes and workspaces, platform limits) moves to a registry repo of each deploy
 registration pull request goes there; a person merges it and the product is live without a release.
 A self-hosted install points at its own registry repo and uses the public config as is.
 
-**The code gate and the critic's verdict.** `checks.py` gains a dependency-cycle check and policy rules
-as code, reading a machine-readable appendix to the design (the Markdown people approve stays). A
-critic "not met" names the section or id and the rule, with a severity; the tool checks the location
-exists.
+**The code gate and the critic's verdict.** `checks.py` reads the design's structured sections (the
+Endpoints, Events, Data and Affected repos lines it already parses for the constitution's rules) and
+gains a dependency-cycle check: synchronous calls never go round in a circle. A new policy rule is a
+check there. A critic "not met" gives its location (a heading or id, or `missing: <what>`) and a
+severity; one that points at a heading or id the document doesn't have is an invented reason, and
+doesn't block. It's recorded for the grader, which counts it against the critic.
 
 ## Alternatives
 

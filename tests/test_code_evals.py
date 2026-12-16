@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from valxel_sdlc import code_evals, evals
+from valxel_sdlc import code_evals, eval_case, evals
 from valxel_sdlc.code_evals import plant
 
 
@@ -127,7 +127,7 @@ def _case(phase, sha, tail="Review the change below"):
     build = {"feature_id": "FARM-FEAT-1", "product_id": "FARM", "title": "Harvest log", "parent_texts": {},
              "tasks": [task], "simulate_faults": {}}
     return evals.EvalCase(id=f"FARM-FEAT-1:T1:{phase}", product_id="FARM", feature_id="FARM-FEAT-1:T1", phase=phase,
-                          data_class="general", at=evals.now(), config_version="", output="", status="passed",
+                          data_class="general", at=eval_case.now(), config_version="", output="", status="passed",
                           ctx={"build": build, "task": task, **({"tail": tail} if phase == "reviewer" else {})},
                           label={"decision": "merged", "repo": "acme-farm/farm-api", "merge_sha": sha, "pr": 7,
                                  "tests": ["tests/test_calc.py"]})

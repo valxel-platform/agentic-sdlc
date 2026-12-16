@@ -27,6 +27,10 @@ class ChecklistItem(BaseModel):
     # A short quote copied from the document that shows the item is met (empty when it isn't).
     evidence: str = ""
     note: str = ""
+    # When it isn't met: where, as a heading or id in the document (AC-2, '## Endpoints'), or
+    # 'missing: <what>' when nothing in it covers the item. The tool checks a heading or id is there.
+    location: str = ""
+    severity: Literal["high", "medium", "low"] = "medium"
 
 
 class CriticReply(BaseModel):
