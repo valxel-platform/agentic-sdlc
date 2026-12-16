@@ -295,11 +295,12 @@ def build(ctx: SimpleNamespace) -> APIRouter:
 
     @api.post("/signals/inspector", status_code=202)
     async def inspector_finding(request: Request) -> dict:
-        """Amazon Inspector findings on running images (ECR enhanced scanning, continuous), from an
-        EventBridge rule on 'Inspector2 Finding' through an API destination sending Authorization:
-        Bearer <the account's signals token>. High and critical vulnerabilities open incidents for the
-        component."""
-        from ...ops.signals import from_inspector
+        """An account's security findings from EventBridge, through an API destination sending
+        Authorization: Bearer <the account's signals token>: Amazon Inspector on running images
+        (rule on 'Inspector2 Finding'; high and critical vulnerabilities) and Amazon GuardDuty
+        threats (rule on 'GuardDuty Finding'; high and critical). Each opens an incident for the
+        component it names."""
+        from ...ops.signals import from_guardduty, from_inspector
 
         scope = sender(request, "account")
         try:
@@ -307,7 +308,7 @@ def build(ctx: SimpleNamespace) -> APIRouter:
         except ValueError as exc:
             raise HTTPException(400, "Body is not JSON") from exc
         scope = for_account(scope, event)
-        return await ingest(await within(scope, from_inspector(event)))
+        return await ingest(await within(scope, from_inspector(event) + from_guardduty(event)))
 
     def url_sender(request: Request, *kinds: str):
         """Google Cloud's and Azure's senders (a Cloud Monitoring webhook channel, a Pub/Sub push

@@ -488,7 +488,8 @@ def test_the_platform_policy_registers_semgrep_sonarqube_and_gitleaks(settings):
     assert cq["required"] and cq["min_coverage"] == 80
     assert q.suites["sonarqube"]["source"] == "sonarqube" and not q.suites["sonarqube"]["required"]
     assert q.sources["sonarqube"].endswith(":SonarQube")
-    assert q.suites["secrets-history"]["match"]["checks"] == ["gitleaks*"]
+    assert q.suites["secrets-history"]["match"]["checks"] == ["gitleaks*"] and q.suites["secrets-history"]["required"]
+    assert q.suites["iac"]["required"] and q.suites["iac"]["match"]["categories"] == ["iac"]  # S-04, S-05
     assert q.upkeep["fix_within_days"]["critical"] == 7 and q.upkeep["floors"]["phi"]["fix_within_days"]["high"] == 14
 
 

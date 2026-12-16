@@ -1140,7 +1140,7 @@ with each feature. A template missing one makes every repo of its role ship with
 
 | Area | Capabilities |
 | --- | --- |
-| Security | `security-scans` (Semgrep, gitleaks, SonarQube), `dependency-review`, `dependency-updates` (Dependabot with a week's cooldown), `security-policy`, `image-scan` (SBOM, Grype), `supply-chain-pins` |
+| Security | `security-scans` (Semgrep, gitleaks, Trivy IaC, SonarQube), `dependency-review`, `dependency-updates` (Dependabot with a week's cooldown), `security-policy`, `image-scan` (SBOM, Grype), `supply-chain-pins` |
 | Observability | `tracing` (OpenTelemetry), `error-reports` (Sentry or GlitchTip), `json-logs`, `post-deploy` (the stage's suite after each deploy) |
 | Audit trail | `audit` (`valxel.audit.v1` events, ids only) |
 | Business metrics | `product-events` (`valxel.events`, for goal metrics), `flags` (OpenFeature), `flag-cohorts`, `dataset-counts` |
@@ -1171,7 +1171,7 @@ valxel repos check --repo acme-clinic/cln-governance --json
 ```
 
 **Managed files.** Every repo carries the platform's `.github/workflows/security.yml` (Semgrep,
-gitleaks and, optionally, SonarQube) and `.github/scripts/report.py` (how CI posts test results
+gitleaks, Trivy's infrastructure-code scan and, optionally, SonarQube) and `.github/scripts/report.py` (how CI posts test results
 and coverage of new code), and governance repos `.github/workflows/secrets.yml` (gitleaks only).
 The copies live in `src/valxel_sdlc/standard_files/`; a repo whose copy differs, or a template
 that lacks it, gets a pull request from `apply`.
@@ -1479,8 +1479,8 @@ SAMM and NIST SSDF practices:
 | Pull request | Code scanning (SAST) | CodeQL, plus Semgrep from the managed `security.yml` (SARIF) | GitHub code scanning | Required, blocks high and above |
 | Pull request | Dependency review (SCA) | GitHub dependency review, Dependabot | Dependency diff of the PR | Required, blocks high (general may relax to critical) |
 | Pull request | Secret scanning | GitHub secret scanning with push protection | Secret-scanning alerts | Required, any exposed secret blocks |
-| Pull request | Infrastructure as code | Trivy or Checkov (SARIF) | GitHub code scanning | Optional, blocks high |
-| Pull request | Secrets in the history | gitleaks, from the managed `security.yml` (our own secret formats too) | Check runs `gitleaks*` | Optional until every repo carries it; any finding blocks |
+| Pull request | Infrastructure as code | Trivy misconfiguration scan from the managed `security.yml`, or Checkov (SARIF, category `iac`) | GitHub code scanning | Required, blocks high |
+| Pull request | Secrets in the history | gitleaks, from the managed `security.yml` (our own secret formats too) | Check runs `gitleaks*` | Required; any finding blocks |
 | Pull request | Lint | The template's lint job | Check runs `lint*` | Optional; required where a product says so |
 | Pull request | Coverage of new code | diff-cover on the unit job's coverage report, posted by the managed `report.py` | Status `code-quality / new code` | Required, 80% of the changed lines; the status names the untested ones for the coder |
 | Pull request | SonarQube | SonarQube's quality gate on new code, from `security.yml` | SonarQube's API (`quality/sonar.py`) | Optional; a failed gate blocks once a product requires it, and its issues go to the coder |

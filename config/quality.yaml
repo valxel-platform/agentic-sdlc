@@ -156,20 +156,23 @@ suites:
     required: true
     block_on: low               # any exposed secret blocks
   # gitleaks over the whole history (security.yml): our own secret formats, which push protection
-  # and secret scanning don't know. Required once every repo carries the managed security.yml.
+  # and secret scanning don't know. Every lane repo carries the managed security.yml (repos.yaml
+  # managed_files; the standards reconcile restores a trimmed copy), so the check is always there.
   secrets-history:
     kind: security
     stage: pr
     source: github-checks
     match: { checks: ["gitleaks*"] }
-    required: false
+    required: true
     block_on: low               # a red job is a finding at this severity
+  # Misconfigurations in infrastructure code: the managed security.yml's iac job (Trivy), or
+  # Checkov where a repo runs it too.
   iac:
     kind: security
     stage: pr
     source: github-code-scanning
     match: { tools: ["Trivy", "Checkov"], categories: ["iac"] }
-    required: false
+    required: true
     block_on: high
   container:
     kind: security

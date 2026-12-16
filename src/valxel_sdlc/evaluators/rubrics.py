@@ -50,6 +50,9 @@ RUBRICS: dict[str, tuple[Item, ...]] = {
         Item("failure", "Describes what happens when a new dependency is slow or down"),
         Item("threats", "Each threat says how it is prevented and how it is detected, and each Authorization line "
                         "says which records a caller may touch, not only who may call"),
+        Item("stride", "Every way in the design adds or changes (endpoint, consumed topic, webhook, upload, outbound "
+                       "call) has its spoofing, tampering, disclosure and privilege threats addressed in Threats, or "
+                       "says why one can't apply"),
         Item("data", "The Data section says what happens to data written by the new version if the release is "
                      "rolled back, and a destructive change is split into expand and contract", must=False),
         Item("blast", "Says what else breaks if a new or changed component fails, and how that is contained",

@@ -3,10 +3,12 @@
 # agentic-sdlc (src/valxel_sdlc/standard_files/security.yml), not here.
 #
 # Semgrep (SAST, uploaded to code scanning beside CodeQL), gitleaks (secrets in the history, which
-# push protection doesn't see for our own secret formats) and, once the org has SonarQube Cloud
-# (vars.SONAR_ORGANIZATION), SonarQube's quality gate on new code. The tool reads all three: the
-# sast suite reads code scanning, the secrets suite reads secret scanning and this job's check, and
-# the code-quality suite reads SonarQube (valxel_sdlc.quality.sonar).
+# push protection doesn't see for our own secret formats), Trivy's misconfiguration scan of
+# infrastructure code (Terraform, Kubernetes, Helm, Dockerfiles, uploaded to code scanning as the
+# `iac` category) and, once the org has SonarQube Cloud (vars.SONAR_ORGANIZATION), SonarQube's
+# quality gate on new code. The tool reads them all: the sast and iac suites read code scanning,
+# the secrets suites read secret scanning and the gitleaks check, and the code-quality suite reads
+# SonarQube (valxel_sdlc.quality.sonar).
 name: security
 
 on:
@@ -63,6 +65,26 @@ jobs:
           docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.30.1 \
             git /repo --redact --no-banner --verbose --exit-code 1 \
             $( [ -f .gitleaks.toml ] && echo --config /repo/.gitleaks.toml )
+
+  iac:
+    name: iac
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write # upload SARIF to code scanning
+    container:
+      image: aquasec/trivy:0.58.1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Misconfigurations in Terraform, Kubernetes manifests, Helm charts and Dockerfiles. Findings
+      # go to code scanning, where the iac suite reads them; the job itself doesn't fail on them. A
+      # repo with no infrastructure code uploads an empty report.
+      - run: trivy config --format sarif --output trivy-iac.sarif --exit-code 0 .
+      - uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+        if: always()
+        with:
+          sarif_file: trivy-iac.sarif
+          category: iac
 
   sonarqube:
     name: sonarqube
