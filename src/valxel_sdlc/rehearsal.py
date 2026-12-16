@@ -282,17 +282,24 @@ def grade_step(source: str) -> int:
     """The evals, black box (ADR 0018, grader/release.py): the candidate runs in this process as a
     throwaway eval install, the driver sends the cases through its API, its critic takes the critic
     suite, and the tiers compare it with the running release's stored scores."""
-    from valxel_sdlc import evals
+    from valxel_sdlc import evals, release_evals
     from valxel_sdlc.config import load_settings
     from valxel_sdlc.grader import driver, feed, production
     from valxel_sdlc.grader import release as black_box
 
     started = time.time()
     s = json.loads((WORK / "evals.json").read_text())
+    if not (os.environ.get("REHEARSAL_EVAL_GATEWAY_URL") and os.environ.get("REHEARSAL_EVAL_GATEWAY_KEY")):
+        record("evals-graded", True, started, skipped="no eval gateway (REHEARSAL_EVAL_GATEWAY_URL and _KEY)")
+        return 0
+    diff = changed() if (FILES / "current.yaml").exists() else ["first release"]
+    if not diff:
+        record("evals-graded", True, started, skipped="nothing that steers the models changed")
+        return 0
+    if source == "production":  # the rehearsal's database copy: its cases, and the candidate runs on it
+        os.environ["DATABASE_URL"] = _env()["DATABASE_URL"]
     if not (WORK / "eval-cases.jsonl").exists():
         eval_cases(source)
-    from valxel_sdlc import release_evals
-
     cases = [c.as_dict() for c in evals.load_jsonl(WORK / "eval-cases.jsonl")
              if source == "corpus" or evals.locked(c.id)]  # products' cases: the locked share only
     if source == "corpus":  # and the sample features, driven through the candidate
@@ -307,9 +314,6 @@ def grade_step(source: str) -> int:
         store = report_store(bucket)
     else:
         store = production.DirStore(WORK)
-    if not (os.environ.get("REHEARSAL_EVAL_GATEWAY_URL") and os.environ.get("REHEARSAL_EVAL_GATEWAY_KEY")):
-        record("evals-graded", True, started, skipped="no eval gateway (REHEARSAL_EVAL_GATEWAY_URL and _KEY)")
-        return 0
     # This job's own throwaway eval install (eval_install.py): the candidate, in this process, with its
     # models only through the eval gateway, nothing delivered, no audit sink, and a key for this run.
     os.environ.update({"VALXEL_LLM_GATEWAY_URL": os.environ["REHEARSAL_EVAL_GATEWAY_URL"],
