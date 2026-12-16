@@ -144,13 +144,14 @@ def install() -> int:
 
 
 def _roots() -> dict[str, list[Path]]:
-    """Where an image's trigger files are; for config, the deployment's before the tool's own."""
+    """Where an image's trigger files are; for config, the pinned config image's, else the pinned
+    sdlc-config checkout, then the tool's own (the files that stayed with the code)."""
     import valxel_sdlc
 
     pkg = Path(valxel_sdlc.__file__).resolve().parent
     root = Path(os.environ.get("VALXEL_ROOT") or pkg.parents[1])
     over = [Path(os.environ["VALXEL_CONFIG_DIR"])] if os.environ.get("VALXEL_CONFIG_DIR") else []
-    return {"config": [*over, root / "config"], "package": [pkg], "root": [root],
+    return {"config": [*over, root / "sdlc-config" / "config", root / "config"], "package": [pkg], "root": [root],
             "plugins": [Path(os.environ.get("VALXEL_SKILLS_DIR") or root / "plugins"), root / "plugins"]}
 
 

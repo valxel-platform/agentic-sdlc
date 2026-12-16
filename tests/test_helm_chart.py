@@ -417,6 +417,21 @@ def test_a_pinned_config_image_is_the_config_every_tool_process_reads():
     assert "VALXEL_CONFIG_DIR" not in {e["name"] for e in dict(_pods(_render()))["valxel-api"]["containers"][0]["env"]}
 
 
+def test_the_registry_is_the_deployments_mounted_so_it_updates_in_place():
+    docs = _render("tool.registryRepo=valxel-platform/sdlc-register", "tool.registryConfigMap=valxel-registry")
+    settings = next(d for d in docs if d["kind"] == "ConfigMap" and d["metadata"]["name"].endswith("-settings"))
+    assert settings["data"]["VALXEL_REGISTRY_REPO"] == "valxel-platform/sdlc-register"
+    assert settings["data"]["VALXEL_REGISTRY_FILE"] == "/etc/valxel/registry/registry.yaml"
+    for name in ("valxel-api", "valxel-worker"):
+        spec = dict(_pods(docs))[name]
+        mount = next(m for m in spec["containers"][0]["volumeMounts"] if m["name"] == "registry")
+        assert mount["mountPath"] == "/etc/valxel/registry" and "subPath" not in mount, name  # updated in place
+        assert {"name": "registry", "configMap": {"name": "valxel-registry"}} in spec["volumes"], name
+    plain = _render()
+    assert "VALXEL_REGISTRY_FILE" not in next(d for d in plain if d["kind"] == "ConfigMap"
+                                              and d["metadata"]["name"].endswith("-settings"))["data"]
+
+
 def test_the_estate_mapper_starts_with_no_pods_and_the_tool_may_change_only_its_pod_count():
     ref = "ghcr.io/valxel-adoption/estate-mapper:main@sha256:" + "c" * 64
     on = ("estateMapper.enabled=true", "estateMapper.image.ref=" + ref, "estateMapper.gatewayKeySha256=" + "d" * 64)

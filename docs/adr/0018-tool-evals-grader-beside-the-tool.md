@@ -111,8 +111,10 @@ Every fix is a change and goes through the offline evals.
 **Everything that steers the models in one place.** The personas (`agents/personas/*.md`) and the
 model-steering config (`models.yaml`, `inception.yaml`, `plugins.yaml`, `knowledge.yaml`,
 `tools.yaml`, `evals.yaml`) move to `sdlc-config` (made public, fair source like the tool) and
-nowhere else: one copy, read from the config image (`configImage`); the tool refuses to start a
-role whose persona is missing. Files checked against the code (`lint-baseline.json`,
+nowhere else. The tool pins `sdlc-config` as a submodule: its tests run against that commit, and its
+image carries those files as the default, as it carries the plugins at their pin; deployments run the
+config image pinned in `releases.yaml` (`configImage`). A config that lacks one of these files, or a
+role's persona, fails at load: there is no quiet stand-in in the tool. Files checked against the code (`lint-baseline.json`,
 `authz-inventory.txt`, `seams.yaml`, `schema-contractions.yaml`) and `egress.yaml`, a security
 control, stay with the tool. A prompt edit is a config release: the same tool image with a new
 config pin, through staging and the rehearsal, evaluated before production. The rules every role

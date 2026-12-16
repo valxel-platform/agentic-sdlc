@@ -58,10 +58,10 @@ def _demo(args: argparse.Namespace) -> int:
 
 
 def _examples_only(settings) -> bool:
-    """True when the settings come from the tool's own config directory (the example products)."""
+    """True when the products are the tool's example registry's, not a deployment's own."""
     from .config import _repo_root
 
-    return Path(settings.config_dir).resolve() == (_repo_root() / "config").resolve()
+    return Path(settings.registry_file or "").resolve() == (_repo_root() / "config" / "registry.yaml").resolve()
 
 
 def _repos(args: argparse.Namespace, github=None) -> int:
@@ -71,8 +71,8 @@ def _repos(args: argparse.Namespace, github=None) -> int:
     if settings.governance_source == "github" and _examples_only(settings):
         # The built-in registry lists fictional products (for tests and local work): checking them on
         # GitHub only reports orgs that don't exist, and the real products go unchecked.
-        raise SystemExit("valxel repos is reading the example registry: set VALXEL_CONFIG_DIR to the "
-                         "deployment's config (valxel-platform/sdlc-config/config)")
+        raise SystemExit("valxel repos is reading the example registry: set VALXEL_REGISTRY_FILE to the "
+                         "deployment's registry (valxel-platform/sdlc-register's registry.yaml)")
     services = build_services(settings)
     gh = github or _admin_github(settings)
     reports = repo_standards.run(services, gh, apply=args.action == "apply", only=args.repo or None)
@@ -100,14 +100,14 @@ def _estate(args: argparse.Namespace, github=None) -> int:
     if not (args.workspace and args.org):
         raise SystemExit("valxel estate create needs --workspace and --org")
     if settings.governance_source == "github" and _examples_only(settings):
-        raise SystemExit("valxel estate is reading the example registry: set VALXEL_CONFIG_DIR to the "
-                         "deployment's config (valxel-platform/sdlc-config/config)")
+        raise SystemExit("valxel estate is reading the example registry: set VALXEL_REGISTRY_FILE to the "
+                         "deployment's registry (valxel-platform/sdlc-register's registry.yaml)")
     services.github = github or _admin_github(settings)  # creating a repo needs the Provisioning App (security S4)
     try:
         res = estate.create(services, args.workspace, args.org, name=args.name or args.workspace,
                             architects=[a.strip() for a in args.architects.split(",") if a.strip()],
                             by=os.environ.get("USER", "operator"),
-                            config_repo=os.environ.get("VALXEL_CONFIG_REPO", ""), repo=args.repo)
+                            registry_repo=os.environ.get("VALXEL_REGISTRY_REPO", ""), repo=args.repo)
     except estate.EstateError as exc:
         raise SystemExit(str(exc)) from exc
     if args.json:

@@ -15,4 +15,4 @@ To add a case from real work: `valxel eval export --product <ID> --phase <PHASE>
 take one line, replace everything that names the customer, their people or their data with the
 sample product's, and open a pull request. Never commit a case you haven't rewritten this way.
 
-A change here is a trigger (config/evals.yaml): the next release replays the corpus.
+A change here is a trigger (sdlc-config/config/evals.yaml): the next release replays the corpus.

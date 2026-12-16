@@ -72,9 +72,9 @@ is a planned migration, with its own evals at the change gate.
 | Cause | Fix | How |
 | --- | --- | --- |
 | **Setup** (a config version went live) | Revert it | Revert the config repo commit. The change gate replays it before it goes live. |
-| **Model** (a new snapshot behind a pinned name, or a fallback took over) | Pin the previous snapshot | Set the role's model in `config/models.yaml` to the dated name that `served_model` showed before. Every model is pinned (T-84), so a silent move here is a provider issue: report it. If a fallback took over, fix what pushed the primary off (rate limits, an outage). |
+| **Model** (a new snapshot behind a pinned name, or a fallback took over) | Pin the previous snapshot | Set the role's model in `sdlc-config/config/models.yaml` to the dated name that `served_model` showed before. Every model is pinned (T-84), so a silent move here is a provider issue: report it. If a fallback took over, fix what pushed the primary off (rate limits, an outage). |
 | **Product** (lessons or knowledge) | Withdraw the lesson, or trim the knowledge | Open a PR in the **product's** governance repo removing the lesson under `lessons/`. The product owns its lessons; run `valxel lessons-check` on the change. For prompt growth, trim the product or feature context the product added. |
-| **None of these**, pinned cases still worse | Use the fallback model and report it | Switch the role to its configured `fallback` in `config/models.yaml` (through the change gate), and report it to the provider with the drift run's cases and dates. Go back once a replay on the primary is clean. |
+| **None of these**, pinned cases still worse | Use the fallback model and report it | Switch the role to its configured `fallback` in `sdlc-config/config/models.yaml` (through the change gate), and report it to the provider with the drift run's cases and dates. Go back once a replay on the primary is clean. |
 
 When the fix is in, record it so checks judge only the work since then:
 `POST /api/safe-mode/{product}/fixed {"note": "Pinned critic to claude-opus-5-5-20261101"}`.

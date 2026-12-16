@@ -107,6 +107,7 @@ class Services:
     # until the API wires Postgres)
     workspaces: object = None
     connections: object = None  # valxel_sdlc.connections: each workspace's tools
+    db_pool: object = None  # the tool's Postgres pool, where it has one (the API and the worker)
 
     def _stack(self, variant: str = ""):
         return self.canary if variant == "canary" and self.canary is not None else self

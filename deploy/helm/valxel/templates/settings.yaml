@@ -133,6 +133,12 @@ data:
   {{- with .Values.tool.configRepo }}
   VALXEL_CONFIG_REPO: {{ . | quote }}
   {{- end }}
+  {{- with .Values.tool.registryRepo }}
+  VALXEL_REGISTRY_REPO: {{ . | quote }}
+  {{- end }}
+  {{- if .Values.tool.registryConfigMap }}
+  VALXEL_REGISTRY_FILE: /etc/valxel/registry/registry.yaml
+  {{- end }}
   {{- with .Values.tool.releaseRepo }}
   VALXEL_RELEASE_REPO: {{ . | quote }}
   {{- end }}

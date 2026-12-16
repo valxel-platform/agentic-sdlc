@@ -118,6 +118,21 @@ class WatchingMixin:
             log.info("Deleted %d session folders and checkouts left behind", gone)
         return gone
 
+    def reload_registry(self) -> bool:
+        """The registry, if it changed: in these settings, and the product-to-workspace map that row-level
+        security reads (tenancy.refresh), so a new product's rows are its workspace's from the start."""
+        from .. import registry_reload, tenancy
+
+        services = getattr(self, "services")  # noqa: B009 - the engine's, as prune_eval_cases reads it
+        settings = services.settings
+        if not registry_reload.reload(settings):
+            return False
+        pool = getattr(services, "db_pool", None)
+        if pool is not None:
+            with tenancy.bound(tenancy.PLATFORM), pool.connection() as conn:
+                tenancy.refresh(conn, settings.registry)
+        return True
+
     def prune_eval_cases(self) -> int:
         """Eval cases keep agents' output (documents, a PR's title and body): kept for their window only."""
         store = getattr(getattr(self, "services", None), "evals", None)
@@ -215,6 +230,7 @@ class WatchingMixin:
 
         return [
             Job("recover_stranded", self.recover_stranded, 60),  # threads a replica dropped (recovery.py)
+            Job("reload_registry", self.reload_registry, 60),  # a merged registration, live (registry_reload.py)
             Job("scale_estate_mapper", self.scale_estate_mapper, 300, stale_hours=1),  # type: ignore[attr-defined]  # (roadmap.py)
             Job("publish_audit", self.services.audit.relay, 0, stale_hours=1),  # the outbox, to the audit sink
             Job("check_tool_metrics", self._metrics_checker().run, 300, stale_hours=1),  # alerts (metrics.py)

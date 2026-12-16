@@ -47,7 +47,7 @@ def test_the_first_initiative_is_the_launch():
 
 
 def test_the_product_gate_sets_the_launch_and_setup_records_it(client, engine, services, monkeypatch):  # noqa: F811
-    monkeypatch.setenv("VALXEL_CONFIG_REPO", "valxel-platform/sdlc-config")
+    monkeypatch.setenv("VALXEL_REGISTRY_REPO", "valxel-platform/sdlc-register")
     sign_in(client, "lead", teams=COUNCIL)
     tid = client.post("/api/inceptions", json=BODY).json()["feature_id"]
     decide(client, engine, tid, "approve")

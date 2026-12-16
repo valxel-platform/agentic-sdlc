@@ -4,6 +4,7 @@ org's governance repo; see valxel_sdlc.governance."""
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 from dataclasses import dataclass, field
@@ -276,6 +277,9 @@ class Settings:
     inception: dict = field(default_factory=dict)
     # Workspaces with an estate (registry.yaml `workspaces`): valxel_sdlc.estate.
     workspaces: dict[str, WorkspaceEntry] = field(default_factory=dict)
+    # Where the registry was read from, and the last version seen: valxel_sdlc.registry_reload re-reads it.
+    registry_file: Path | None = None
+    registry_seen: str = ""
     # The platform's default alert rules; unset, alert-rules.yaml next to the AWS catalog.
     platform_alert_rules_path: str = ""
     # Tiers, headroom and starting throughput for capacity plans; unset, capacity.yaml next to the AWS catalog.
@@ -328,42 +332,38 @@ class Settings:
 DEFAULT_CONTEXT_CAPS = {"L2": 15000, "L3": 8000, "L4": 10000, "L5": 25000, "reserve": 64000}
 
 
+# What steers the agents, besides personas/: only in the config (sdlc-config), never the tool's own.
+STEERING = ("models.yaml", "inception.yaml", "plugins.yaml", "knowledge.yaml", "tools.yaml", "evals.yaml")
+
+
+def default_config_dir() -> Path:
+    """What steers the agents (personas, models, rubrics...): VALXEL_CONFIG_DIR (the pinned config
+    image's files), or the sdlc-config checkout pinned beside the code (ADR 0018). It's the only copy."""
+    return Path(os.environ.get("VALXEL_CONFIG_DIR") or _repo_root() / "sdlc-config" / "config")
+
+
+def registry_path(cfg_dir: Path | str) -> Path:
+    """Which products exist: VALXEL_REGISTRY_FILE (the deployment's registry repo, mounted), or else
+    the tool's example registry."""
+    env = os.environ.get("VALXEL_REGISTRY_FILE", "")
+    return Path(env) if env else config_file(cfg_dir, "registry.yaml")
+
+
 def config_file(cfg_dir: Path | str, name: str) -> Path:
     """A config file from the deployment's directory (VALXEL_CONFIG_DIR), or, when the deployment
     doesn't override it, the tool's own default. A deployment keeps only what it changes (its
     registry, its models), so it never carries a stale copy of the golden path or the contract."""
     path = Path(cfg_dir) / name
-    return path if path.exists() else _repo_root() / "config" / name
+    if path.exists():
+        return path
+    if name in STEERING:  # one copy, in the config (ADR 0018): never a quiet stand-in
+        raise FileNotFoundError(f"{path} is missing: what steers the agents comes only from the config (sdlc-config)")
+    return _repo_root() / "config" / name
 
 
-def load_settings(
-    *,
-    mode: str | None = None,
-    database_url: str | None = None,
-    artifact_dir: str | Path | None = None,
-    config_dir: str | Path | None = None,
-    governance_source: str | None = None,
-    governance_root: str | Path | None = None,
-) -> Settings:
-    from .secret_ring import adopt_settings
-
-    moved = adopt_settings()
-    if moved:
-        logging.getLogger(__name__).warning(
-            "settings kept with the secrets, read from VALXEL_SECRETS_DIR: %s; set them in the environment instead",
-            ", ".join(moved))
-    root = _repo_root()
-    cfg_dir = Path(config_dir or os.environ.get("VALXEL_CONFIG_DIR") or root / "config")
-    art_dir = Path(artifact_dir or os.environ.get("VALXEL_ARTIFACT_DIR") or root / ".artifacts")
-
-    reg = yaml.safe_load((cfg_dir / "registry.yaml").read_text())
-    models_raw = yaml.safe_load(config_file(cfg_dir, "models.yaml").read_text())
-    gov = reg.get("governance", {})
-    gov_root = Path(governance_root or os.environ.get("VALXEL_GOVERNANCE_ROOT") or gov.get("local_root", "examples/governance"))
-    if not gov_root.is_absolute():
-        gov_root = root / gov_root
-
-    plat = reg["platform"]
+def registry_parts(reg: dict) -> dict[str, Any]:
+    """What the tool takes from a registry: its products and shared lanes, workspaces, platform limits
+    and inception settings. The registry can change while the tool runs (valxel_sdlc.registry_reload)."""
     lim = reg.get("limits", {})
     registry = {
         pid: RegistryEntry(
@@ -383,6 +383,54 @@ def load_settings(
         if e:
             ptr = RepoPointer(org=e["org"], repo=e.get("repo", "estate-governance"), ref=e.get("ref", "main"))
         workspaces[ws] = WorkspaceEntry(workspace=ws, estate=ptr)
+    limits = Limits(
+        min_critic_threshold=float(lim.get("min_critic_threshold", 0.75)),
+        max_loops=int(lim.get("max_loops", 5)),
+        max_budget_usd=float(lim.get("max_budget_usd", 500)),
+        max_initiative_budget_usd=float(lim.get("max_initiative_budget_usd", 5000)),
+        required_gates=tuple(lim.get("required_gates", Limits.required_gates)),
+        takeover_after_revisions=int(lim.get("takeover_after_revisions", 2)),
+        max_gate_revisions=int(lim.get("max_gate_revisions", 3)),
+        separation_of_duties_gates=tuple(lim.get("separation_of_duties_gates", Limits.separation_of_duties_gates)),
+        separation_of_duties_data_classes=tuple(
+            lim.get("separation_of_duties_data_classes", Limits.separation_of_duties_data_classes)),
+        separation_of_duties_waiver=bool(lim.get("separation_of_duties_waiver", False)),
+    )
+    return {"registry": registry, "workspaces": workspaces, "limits": limits,
+            "inception": dict(reg.get("inception") or {})}
+
+
+def load_settings(
+    *,
+    mode: str | None = None,
+    database_url: str | None = None,
+    artifact_dir: str | Path | None = None,
+    config_dir: str | Path | None = None,
+    governance_source: str | None = None,
+    governance_root: str | Path | None = None,
+) -> Settings:
+    from .secret_ring import adopt_settings
+
+    moved = adopt_settings()
+    if moved:
+        logging.getLogger(__name__).warning(
+            "settings kept with the secrets, read from VALXEL_SECRETS_DIR: %s; set them in the environment instead",
+            ", ".join(moved))
+    root = _repo_root()
+    cfg_dir = Path(config_dir) if config_dir else default_config_dir()
+    art_dir = Path(artifact_dir or os.environ.get("VALXEL_ARTIFACT_DIR") or root / ".artifacts")
+
+    reg_file = registry_path(cfg_dir)
+    reg_raw = reg_file.read_bytes()
+    reg = yaml.safe_load(reg_raw)
+    models_raw = yaml.safe_load(config_file(cfg_dir, "models.yaml").read_text())
+    gov = reg.get("governance", {})
+    gov_root = Path(governance_root or os.environ.get("VALXEL_GOVERNANCE_ROOT") or gov.get("local_root", "examples/governance"))
+    if not gov_root.is_absolute():
+        gov_root = root / gov_root
+
+    plat = reg["platform"]
+    parts = registry_parts(reg)
     settings = Settings(
         mode=(mode or os.environ.get("VALXEL_MODE") or "stub").lower(),
         database_url=database_url if database_url is not None else (_secret("DATABASE_URL") or None),
@@ -400,20 +448,8 @@ def load_settings(
         platform_remediation_path=plat.get("remediation_path", ""),
         platform_observability_path=plat.get("observability_path", ""),
         platform_evals_path=plat.get("evals_path", ""),
-        limits=Limits(
-            min_critic_threshold=float(lim.get("min_critic_threshold", 0.75)),
-            max_loops=int(lim.get("max_loops", 5)),
-            max_budget_usd=float(lim.get("max_budget_usd", 500)),
-            max_initiative_budget_usd=float(lim.get("max_initiative_budget_usd", 5000)),
-            required_gates=tuple(lim.get("required_gates", Limits.required_gates)),
-            takeover_after_revisions=int(lim.get("takeover_after_revisions", 2)),
-            max_gate_revisions=int(lim.get("max_gate_revisions", 3)),
-            separation_of_duties_gates=tuple(lim.get("separation_of_duties_gates", Limits.separation_of_duties_gates)),
-            separation_of_duties_data_classes=tuple(
-                lim.get("separation_of_duties_data_classes", Limits.separation_of_duties_data_classes)),
-            separation_of_duties_waiver=bool(lim.get("separation_of_duties_waiver", False)),
-        ),
-        registry=registry,
+        limits=parts["limits"],
+        registry=parts["registry"],
         roles={name: RoleConfig(**spec) for name, spec in models_raw["roles"].items()},
         data_classes={n: list(s["allowed_providers"]) for n, s in models_raw["data_classes"].items()},
         providers={n: ProviderConfig(name=n, **(p or {})) for n, p in (models_raw.get("providers") or {}).items()},
@@ -426,8 +462,10 @@ def load_settings(
         repos=_load_repos(config_file(cfg_dir, "repos.yaml")),
         plugins=_load_plugins(config_file(cfg_dir, "plugins.yaml")),
         skills_dir=os.environ.get("VALXEL_SKILLS_DIR", ""),
-        inception=dict(reg.get("inception") or {}),
-        workspaces=workspaces,
+        inception=parts["inception"],
+        workspaces=parts["workspaces"],
+        registry_file=reg_file,
+        registry_seen=hashlib.sha256(reg_raw).hexdigest(),
     )
     from .models import validate
 
@@ -462,7 +500,6 @@ def _load_quality(path: Path):
 def config_version(settings) -> str:
     """A short fingerprint of what shapes agents' work: role models and runtimes, and how the
     critic decides and retries revise. Every ledger row carries it, so results trace to settings."""
-    import hashlib
     import json
 
     roles = {k: [v.runtime, v.model] for k, v in sorted(settings.roles.items())}

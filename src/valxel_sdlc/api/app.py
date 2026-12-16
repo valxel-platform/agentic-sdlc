@@ -76,6 +76,7 @@ def _create_engine_from_env() -> tuple[FeatureEngine, Any]:
         from ..ops.signals import PostgresSignalStore
 
         services = build_services(settings, ledger=PostgresLedger(pool), catalog=PostgresCatalog(pool))
+        services.db_pool = pool
         from ..evals import PostgresEvalStore
 
         services.evals = PostgresEvalStore(pool)
@@ -240,8 +241,10 @@ def create_app(engine: FeatureEngine | None = None, auth: AuthConfig | None = No
         """Each request sees the rows of the signed-in person's workspaces (valxel_sdlc.tenancy).
         A request nobody signed in to (sign-in, health, a webhook that checks its signature) does the
         platform's work, as it always has."""
-        from .. import tenancy
+        from .. import registry_reload, tenancy
 
+        if state["engine"] is not None:  # a merged registration, within a minute (ADR 0018)
+            registry_reload.maybe(state["engine"].services.settings)
         with tenancy.bound(tenancy.PLATFORM):  # who it is: memberships span workspaces
             who = ctx.signed_in(request) if state["engine"] is not None else None
             scope = (tenancy.workspaces_of(state["engine"].services.settings.registry, ctx.lanes_for(who))

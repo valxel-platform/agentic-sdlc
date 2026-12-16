@@ -560,7 +560,7 @@ approved, versioned with the code. The tools around them are views:
 Reading design from a wiki, a tracker or a diagram tool through MCP gives agents text that may be
 stale, unreviewed or out of step with the code; reading it from Git ties every decision to a
 commit G4 can cite. To use another store (Confluence, Backstage TechDocs), add a source class and
-name it in `config/knowledge.yaml`; the pipeline only sees the pack each source returns.
+name it in `sdlc-config/config/knowledge.yaml`; the pipeline only sees the pack each source returns.
 
 **The architecture record**, in each product's governance repo:
 
@@ -848,7 +848,7 @@ The tool only ever holds aggregates. A query is checked when it is defined: one 
 statement timeout, and a result with more than one row or any column but `value` and `n` is
 refused. PHI products follow the CMS cell-size convention: no count from 1 to 10 is shown (zero
 is); other products can switch suppression on with `min_cell`. Credentials are platform secrets, never product.yaml; PostHog isn't approved for PHI or
-payments data (config/tools.yaml). Inception writes every goal with a `manual` metric from its
+payments data (sdlc-config/config/tools.yaml). Inception writes every goal with a `manual` metric from its
 brief's measure, so a new product is measurable from day one.
 
 ```
@@ -1402,7 +1402,7 @@ approver's name, and OpenChoreo's own authorization is the backstop.
 runtime:
   openchoreo_project: farm
   pipeline: [dev, staging, production]   # OpenChoreo environment names, first to last
-  namespace: valxel                      # optional; defaults to config/tools.yaml
+  namespace: valxel                      # optional; defaults to sdlc-config/config/tools.yaml
   components:                            # optional; defaults to the repo name
     acme-farm/farm-mobile: field-app
 ```
@@ -1939,7 +1939,7 @@ environment (`GET /api/inventory/<product>/history`) to show the trend.
 ### Agent context: how full it gets
 
 Every ledger record also carries the agent session it belongs to (Claude Code's session id, Codex's
-thread) and how it started, the model's context window (`context_windows` in `config/models.yaml`),
+thread) and how it started, the model's context window (`context_windows` in `sdlc-config/config/models.yaml`),
 how full the context got (the largest prompt any one call in the session sent, by the vendor's
 count) and an estimate of each prompt layer's size. `valxel usage context [--product P] [--weeks N]`
 and `GET /api/usage/context?product_id=P` group them by week, role and model: average, 90th
@@ -1948,7 +1948,7 @@ These numbers set the caps on prompt layers and the rule for resuming sessions (
 agent context and session management"). A model with no window in config shows as unknown, and
 strict mode warns about it. Codex reports usage per turn, so its fill is an upper bound.
 
-**Caps per prompt layer.** `context_caps` in `config/models.yaml` caps the role's skills (L2,
+**Caps per prompt layer.** `context_caps` in `sdlc-config/config/models.yaml` caps the role's skills (L2,
 15k tokens), the constitutions (L3, 8k), the product context (L4, 10k) and the feature context (L5,
 25k). A layer over its cap is cut at a heading, keeping what comes first, and ends with a note
 naming what was left out: nothing is cut silently, and the cut is the same every time, so the
@@ -2213,7 +2213,7 @@ which Backstage doesn't model (`valxel_sdlc/catalog_info.py`).
 ## Diagrams and work tracking
 
 Each product chooses its tools in `<product>-governance/product.yaml`. The tools org runs the connections
-and holds the credentials (`config/tools.yaml`), and limits which tools may receive content from
+and holds the credentials (`sdlc-config/config/tools.yaml`), and limits which tools may receive content from
 each data class:
 
 ```yaml

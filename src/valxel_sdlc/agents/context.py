@@ -86,7 +86,6 @@ def product_pack(product: ProductConfig, context: str = "", design_knowledge: st
     )
 
 
-PERSONAS = Path(__file__).parent / "personas"
 # Variants of a role (fallbacks, second opinions, pilot shadows) work from the same persona.
 _VARIANT = re.compile(r"_(codex|open|second|shadow)$")
 # Roles whose work runs as an agent session with a turn or time cap.
@@ -106,10 +105,15 @@ def base_role(role: str) -> str:
 
 @lru_cache(maxsize=64)
 def persona(role: str) -> str:
-    """Who the agent is (agents/personas/<role>.md), then the rules every role follows."""
+    """Who the agent is (personas/<role>.md in the config: sdlc-config, ADR 0018), then the rules every
+    role follows, which stay in code so no config change can drop them."""
+    from ..config import default_config_dir
+
     base = base_role(role)
-    path = PERSONAS / f"{base}.md"
-    text = path.read_text(encoding="utf-8").strip() if path.is_file() else f"# Role: {base}"
+    path = default_config_dir() / "personas" / f"{base}.md"
+    if not path.is_file():  # an agent with no instructions of ours doesn't run
+        raise FileNotFoundError(f"No persona for the {base} role: {path} (sdlc-config's config/personas/)")
+    text = path.read_text(encoding="utf-8").strip()
     parts = [text, untrusted.RULE]
     if base in SESSION_ROLES:
         parts.append(SAVE_BEFORE_CAP)

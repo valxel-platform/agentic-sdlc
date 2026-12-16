@@ -53,7 +53,7 @@ def test_only_starters_begin_and_only_the_council_decides(client, engine):
 
 
 def test_two_gates_then_setup_opens_the_pull_requests(client, engine, services, monkeypatch):
-    monkeypatch.setenv("VALXEL_CONFIG_REPO", "valxel-platform/sdlc-config")
+    monkeypatch.setenv("VALXEL_REGISTRY_REPO", "valxel-platform/sdlc-register")
     sign_in(client, "lead", teams=COUNCIL)
     tid = client.post("/api/inceptions", json=BODY).json()["feature_id"]
     decide(client, engine, tid, "revise", feedback="Name agronomists as users too")
@@ -77,7 +77,7 @@ def test_two_gates_then_setup_opens_the_pull_requests(client, engine, services, 
             "architecture/product-architecture.md", "runtime/capacity.yaml"} <= files
     # Its own contracts, starting from the platform's: the product changes them from here on.
     assert {"contracts/events/valxel.events.v1.schema.json", "contracts/events/valxel.flag_cohorts.v1.schema.json"} <= files
-    registry = gh.files[("valxel-platform/sdlc-config", "valxel/register-aw", "config/registry.yaml")]
+    registry = gh.files[("valxel-platform/sdlc-register", "valxel/register-aw", "registry.yaml")]
     assert "AW: { kind: product, org: acme-water, repo: aw-governance" in registry
     assert [st["step"] for st in s["steps"]] == ["governance_repo", "security_repo", "governance_pr", "registry_pr",
                                                  "data_planes", "telemetry_pr",
