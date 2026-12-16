@@ -76,6 +76,38 @@ def test_an_alarm_the_source_doesnt_vouch_for_is_dropped(engine):
     assert len(q.acked) == 3 and engine.services.alarms.firing("FARM") == []
 
 
+
+def test_security_findings_in_a_planes_queue_open_incidents_but_stay_off_the_alarm_board(engine):
+    """S-16: Inspector and GuardDuty findings routed to the plane's queue. They open incidents, as
+    from their push routes, and never go on the alarm board G6 reads."""
+    from test_guardduty_signals import finding
+
+    q = Queues()
+    engine.services.aws_tags = q
+    other = finding(account="999999999999")  # another account's finding in this account's queue
+    unmapped = finding(workload="")  # on the account itself: no component
+    q.held[("333333333333", "us-east-2")] = [json.dumps(finding(workload="farm-field-api")),
+                                             json.dumps(other), json.dumps(unmapped)]
+    assert alarm_queues.run(engine) == {"read": 3, "recorded": 2}
+    assert engine.services.alarms.firing("FARM") == []
+    assert [i for i in engine.services.signals.open_incidents("FARM")]
+    assert len(q.acked) == 3
+
+
+def test_each_clouds_security_findings_are_parsed_from_its_queue():
+    """What the GCP subscription and the Azure event hub hold: SCC's notification data (not a push
+    envelope) and Defender's exported alerts, batched or alone, in either case of field names."""
+    push = json.loads((FIXTURES / "gcp" / "scc-threat.json").read_text())
+    data = json.loads(base64.b64decode(push["message"]["data"]))
+    [s] = [x for parse in alarm_queues.PARSERS["gcp"] for x in parse(data)]
+    assert s["source"] == "scc" and s["labels"]["project"] == "farm-prod"
+    alert = json.loads((FIXTURES / "azure" / "defender-alert.json").read_text())
+    exported = {k[:1].upper() + k[1:]: v for k, v in alert["properties"].items()}  # PascalCase, no wrapper
+    for body in (alert, exported, {"records": [exported]}):
+        [s] = [x for parse in alarm_queues.PARSERS["azure"] for x in parse(body)]
+        assert s["source"] == "defender" and s["component"] == "farm-field-worker"
+        assert s["labels"]["subscription"].endswith("aa03")
+
 def test_what_cant_be_recorded_is_read_again(engine, monkeypatch):
     q = Queues()
     engine.services.aws_tags = q

@@ -858,6 +858,17 @@ Pod's Deployment is the component. Defender for Cloud's workflow automation take
 severity. The AKS Deployment among the alert's entities is the component. Severities and the
 unmatched rule are as for GuardDuty; Defender has no critical, so its alerts open sev2 incidents.
 
+**On a full-mode plane none of this is set up by hand.** The plane's stacks route the findings into
+its alarm queue, which the tool already reads with its own identity (`ops/alarm_queues.py`), so no
+signals token is kept anywhere and a finding raised while the tool is down waits for it: on AWS the
+AlarmRouting composition's EventBridge rules for Inspector and GuardDuty findings (platform-resources),
+on Google Cloud a Security Command Center notification config publishing to the alarms topic, on
+Azure Defender's continuous export to the alarms event hub as a trusted service (platform-foundation
+`gcp-data-plane`, `azure-data-plane`). Findings read from a queue open incidents like the push
+routes' and never go on the alarm board the release gate reads. Turning the detectors on (GuardDuty
+Runtime Monitoring, Inspector, SCC Premium, Defender for Containers) costs money, so it is a
+separate switch, off by default. The push routes above stay for lite mode and for wiring by hand.
+
 ## Models: more than one vendor
 
 Every role in `config/models.yaml` names a runtime and a model, so a stage's contract (its prompt

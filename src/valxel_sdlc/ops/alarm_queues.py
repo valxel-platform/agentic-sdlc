@@ -6,14 +6,18 @@ read-only identity it already has there. No credential of ours is kept in a plan
 raised while the tool is down waits for it:
 
   AWS     an SQS queue per region (*sdlc-alarms, 14 days), filled by the plane's AlarmRouting
-          (platform-resources aws/alarm-routing-composition.yaml); read through VALXEL_AWS_INVENTORY_ROLE
+          (platform-resources aws/alarm-routing-composition.yaml): alarms, Inspector and GuardDuty
+          findings; read through VALXEL_AWS_INVENTORY_ROLE
   GCP     a Pub/Sub subscription (valxel-sdlc-alarms, 7 days) on the topic that is the plane's
-          notification channel; read as the project's valxel-agents account
-  Azure   an event hub (valxel-sdlc-alarms, 7 days) the plane's action group publishes to; read as
-          the subscription's valxel-agents identity, from the last place recorded (a cluster note)
+          notification channel and Security Command Center's notification config; read as the
+          project's valxel-agents account
+  Azure   an event hub (valxel-sdlc-alarms, 7 days) the plane's action group and Defender for
+          Cloud's continuous export publish to; read as the subscription's valxel-agents identity,
+          from the last place recorded (a cluster note)
 
 The source vouches for where an alarm came from: it is kept only if it names that account, project
-or subscription, and a product that runs there. Messages are acknowledged once recorded
+or subscription, and a product that runs there (a security finding naming no product is kept as
+unmatched, as its push route does). Messages are acknowledged once recorded
 (FeatureEngine.alarm_changes): one that can't be recorded is read again next run; one that isn't a
 Valxel alarm is acknowledged and dropped. The watcher runs it every 30 seconds.
 """
@@ -24,12 +28,25 @@ import json
 import logging
 from typing import Any
 
-from .signals import from_azure_monitor, from_cloud_monitoring, from_cloudwatch, resolve_product
+from .signals import (
+    from_azure_monitor,
+    from_cloud_monitoring,
+    from_cloudwatch,
+    from_defender,
+    from_guardduty,
+    from_inspector,
+    from_scc_finding,
+    resolve_product,
+)
 
 log = logging.getLogger(__name__)
 
 NOTE = "alarm-queues"  # Azure's read positions: {subscription: {namespace: {partition: sequence}}}
-PARSERS = {"aws": from_cloudwatch, "gcp": from_cloud_monitoring, "azure": from_azure_monitor}
+# Alarms, and the cloud's security findings routed to the same queue (tracker S-16): each parser
+# takes its own kind of message and gives [] for the others.
+PARSERS = {"aws": (from_cloudwatch, from_inspector, from_guardduty),
+           "gcp": (from_cloud_monitoring, from_scc_finding),
+           "azure": (from_azure_monitor, from_defender)}
 SCOPE = {"aws": "account", "gcp": "project", "azure": "subscription"}
 ROUTE_53 = "us-east-1"  # where uptime checks' alarms are, whatever the plane's region
 
@@ -62,12 +79,17 @@ def _signals(services, provider: str, account: str, products: set[str], body: st
         log.warning("alarm queues: a message in %s %s isn't JSON; dropped", provider, account)
         return []
     keep = []
-    for sig in PARSERS[provider](payload):
+    if not isinstance(payload, dict):
+        return []
+    for sig in (s for parse in PARSERS[provider] for s in parse(payload)):
         where = str((sig.get("labels") or {}).get(SCOPE[provider]) or "")
         if where.lower() != account.lower():
             log.warning("alarm queues: %s %s carried an alarm for %r; dropped", provider, account, where)
             continue
         pid = resolve_product(services, sig)[0]
+        if not pid and sig.get("category") == "security":
+            keep.append(sig)  # a threat on the account itself: kept as unmatched, for someone to map
+            continue
         if pid not in products:
             log.warning("alarm queues: %s %s carried an alarm for %r, which doesn't run there; dropped",
                         provider, account, pid or sig.get("product_id"))
@@ -97,8 +119,13 @@ def run(engine: Any) -> dict:
         if not msgs:
             continue
         sigs = [s for m in msgs for s in _signals(engine.services, provider, account, products, m["body"])]
-        if sigs:
-            engine.alarm_changes(sigs, background=True)  # raises: not acknowledged, read again
+        # Alarms go on the alarm board (what G6 reads) and production ones into incidents; security
+        # findings only open incidents, as from their push routes. Either raises: read again.
+        alarms = [s for s in sigs if s.get("category") != "security"]
+        if alarms:
+            engine.alarm_changes(alarms, background=True)
+        if len(alarms) < len(sigs):
+            engine.ingest([s for s in sigs if s.get("category") == "security"], background=True)
         pos = inv.ack_alarms(**where, acks=[m["ack"] for m in msgs], after=note.get(account))
         if pos:
             note[account] = pos

@@ -386,7 +386,12 @@ def from_scc(push: dict) -> list[dict]:
     vulnerabilities (Artifact Analysis) in images that run, and high and critical threats (Event,
     Container and VM Threat Detection; see _scc_threat). For a vulnerability the image's repository
     name is the component's, as with Inspector; an inactive finding resolves its signal."""
-    data, _ = _pubsub_data(push)
+    return from_scc_finding(_pubsub_data(push)[0])
+
+
+def from_scc_finding(data: dict) -> list[dict]:
+    """A Security Command Center notification's data (finding and resource), as a Pub/Sub push
+    carries it base64-encoded or as the plane's alarm subscription holds it."""
     f = data.get("finding") or {}
     res = data.get("resource") or {}
     sev = str(f.get("severity") or "").upper()
@@ -546,8 +551,12 @@ def from_defender(payload: dict) -> list[dict]:
     images that run. The image's repository name is the component's, as with Inspector and Security
     Command Center; a healthy (fixed) finding resolves its signal. A security alert (Defender for
     Containers, Servers) goes to _defender_alert."""
+    if isinstance(payload.get("records"), list):  # a batch, as continuous export may send
+        return [s for r in payload["records"] if isinstance(r, dict) for s in from_defender(r)]
     props = payload.get("properties")
     item: dict = props if isinstance(props, dict) else payload
+    if item.get("AlertType") or item.get("AlertDisplayName"):  # the export's PascalCase alert
+        item = {k[:1].lower() + k[1:]: v for k, v in item.items()}
     if item.get("alertType") or item.get("alertDisplayName"):
         return _defender_alert(payload, item)
     extra = item.get("additionalData") or {}
