@@ -34,11 +34,16 @@ MAX_PROPOSALS = 500
 # A person curating the case settles it; `prompt`, `context`, `tool` and `model` take a person's reading.
 CAUSE_OF = {"invented_location": "grader", "critic_false_pass": "grader", "critic_false_fail": "grader",
             "probe_miss": "grader", "escalated": "control"}
+# A triage's failures are the triage agent's, not a check's: the cause is left to the person, except a
+# missed action with neither a root-cause analysis nor the requests' traces to go on (`context`).
+TRIAGE_FAILURES = ("wrong_first_action", "needless_action", "missed_action", "unverified_target")
 
 
 def rules(case: dict) -> list[str]:
     """What this case shows, one word each: invented_location, escalated, critic_false_pass,
-    critic_false_fail."""
+    critic_false_fail; for a triage, triage_rules."""
+    if case.get("phase") == "triage":
+        return triage_rules(case)
     out = []
     items = (case.get("critic") or {}).get("items") or []
     if any(i.get("located") == "nowhere" for i in items):
@@ -54,20 +59,48 @@ def rules(case: dict) -> list[str]:
     return out
 
 
+def triage_rules(case: dict) -> list[str]:
+    """A triage against what fixed its incident, once it closed (the label): wrong_first_action (its
+    first flag off or rollback wasn't one that fixed it), needless_action (it proposed one when it
+    recovered without any), missed_action (it proposed none when one fixed it); and unverified_target
+    (it named a target it wasn't shown), from the start. Nothing on an incident that didn't recover:
+    nothing says what the right action was."""
+    from ..evals import triage_score
+    from ..ops.incident import parse_actions
+    from ..ops.remediation import mitigations
+
+    out = ["unverified_target"] if (case.get("ctx") or {}).get("unverified") else []
+    label = case.get("label") or {}
+    passed, wrong = triage_score(case.get("output") or "", label, (case.get("ctx") or {}).get("component", ""))
+    if passed is False:
+        if wrong:
+            out.append("needless_action" if not label.get("mitigations") else "wrong_first_action")
+        elif not mitigations(parse_actions(case.get("output") or "")):
+            out.append("missed_action")
+    return out
+
+
 def take(state: dict, case: dict) -> None:
     """Count one written case into the state. A case is written again when it's labelled: only its
     latest version counts (state['seen'] keeps what each id added)."""
     key = _key(case)
     found = rules(case)
-    labelled = people_approved_of(case)
-    mine = {"labelled": labelled is not None, "first_time": labelled is True, **{f: True for f in found}}
+    if case.get("phase") == "triage":  # what fixed the incident labels it, not a person's approval
+        from ..evals import triage_score
+
+        right = triage_score(case.get("output") or "", case.get("label") or {},
+                             (case.get("ctx") or {}).get("component", ""))[0]
+        mine = {"labelled": right is not None, "right_first": right is True, **{f: True for f in found}}
+    else:
+        labelled = people_approved_of(case)
+        mine = {"labelled": labelled is not None, "first_time": labelled is True, **{f: True for f in found}}
     before = state.setdefault("seen", {}).get(case["id"], {})
     counts = state.setdefault("metrics", {}).setdefault(key, {})
     for name in set(before) | set(mine):
         counts[name] = counts.get(name, 0) - int(bool(before.get(name))) + int(bool(mine.get(name)))
     counts["cases"] = counts.get("cases", 0) + (0 if before else 1)
     state["seen"][case["id"]] = mine
-    if {"invented_location", "critic_false_pass", "critic_false_fail"} & set(found):
+    if {"invented_location", "critic_false_pass", "critic_false_fail", *TRIAGE_FAILURES} & set(found):
         _propose(state, case, [f for f in found if f != "escalated"])
     cur = case.get("curation") or {}
     for p in state.get("proposals") or []:  # a person's ruling, once it comes back through the feed
@@ -87,7 +120,14 @@ def _propose(state: dict, case: dict, why: list[str]) -> None:
     props = state.setdefault("proposals", [])
     if all(p["case_id"] != case["id"] for p in props) and len(props) < MAX_PROPOSALS:
         props.append({"case_id": case["id"], "product_id": case.get("product_id"), "phase": case.get("phase"),
-                      "why": why, "cause": next((CAUSE_OF[w] for w in why if w in CAUSE_OF), "")})
+                      "why": why, "cause": next((CAUSE_OF[w] for w in why if w in CAUSE_OF), "") or _blind(case, why)})
+
+
+def _blind(case: dict, why: list[str]) -> str:
+    """`context` for a triage that missed the action with nothing but alerts and logs to go on."""
+    inc = (case.get("ctx") or {}).get("incident") or {}
+    done = (inc.get("analysis") or {}).get("status") == "completed"
+    return "context" if why == ["missed_action"] and not done and not inc.get("traced") else ""
 
 
 def sample(case_id: str, percent: float) -> bool:
@@ -106,7 +146,8 @@ def probe_case(state: dict, case: dict, services, budget: dict, percent: float, 
 
     probe, judge = probe or probes.probe, judge or probes.judge
     done = state.setdefault("probed", [])
-    if services is None or case["id"] in done or not sample(case["id"], percent) or people_approved_of(case) is None:
+    if (services is None or case["id"] in done or case.get("phase") == "triage"  # no critic there to probe
+            or not sample(case["id"], percent) or people_approved_of(case) is None):
         return
     c, key = EvalCase.from_dict(case), _key(case)
     counts = state.setdefault("probes", {}).setdefault(key, {})
@@ -165,6 +206,11 @@ def report(state: dict) -> dict:
     out = {}
     for key, c in sorted((state.get("metrics") or {}).items()):
         n, labelled = c.get("cases", 0), c.get("labelled", 0)
+        if key.split("@")[0].endswith("/triage"):  # right first time against what fixed the incident
+            out[key] = {"cases": n, "labelled": labelled,
+                        "right_first_rate": round(c.get("right_first", 0) / labelled, 4) if labelled else None,
+                        **{f: c.get(f, 0) for f in TRIAGE_FAILURES}}
+            continue
         out[key] = {"cases": n, "labelled": labelled,
                     "first_time_rate": round(c.get("first_time", 0) / labelled, 4) if labelled else None,
                     "escalation_rate": round(c.get("escalated", 0) / n, 4) if n else None,

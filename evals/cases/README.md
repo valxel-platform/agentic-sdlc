@@ -21,3 +21,12 @@ Feature cases (`features.jsonl`, ADR 0018) aren't replayed: the release job's ow
 install drives them through the candidate's API from intake (phase `discovery`, a `description` in
 `ctx`), or from a later phase with the approved documents before it in `ctx.parent_texts`, three
 trials each, deciding gates as `label` says. Inception cases are still replayed.
+
+Triage cases (`triage.jsonl`) are synthetic incidents: the incident's inputs (`ctx.incident`: signals,
+recent changes, logs, metrics), what fixed it (`label`: `recovered` and the `mitigations` taken), and a
+reference triage (`ctx.stub`, what stub mode answers). Replayed, the prompt is built from the inputs by
+the current code (`ops.incident.triage_prompt`), so a change to triage's instructions is tested too;
+a triage passes when its first flag off or rollback is one that fixed it, or it proposes none when none
+did. Keep one for each kind of failure that happens: a bad feature behind a flag, a release with no
+flag, a dependency outage, capacity, cost, and a blip that recovers on its own.
+

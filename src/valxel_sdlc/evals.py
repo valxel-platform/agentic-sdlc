@@ -384,8 +384,13 @@ def _replay_triage(services, case: EvalCase) -> dict:
 
     started = time.monotonic()
     before = len(services.ledger.records())
+    tail = case.ctx.get("tail", "")
+    if inc := case.ctx.get("incident"):  # asked what the current code asks, from the incident's inputs
+        from .ops.incident import triage_prompt
+
+        tail = triage_prompt({"feedback": "", **inc}, inc.get("traced") or [], inc.get("traced_logs") or [])[0]
     res = run_agent(services, role="ops", product_id=case.product_id, thread_id=case.feature_id, phase="incident",
-                    skills=TRIAGE_SKILLS, tail=case.ctx.get("tail", ""), stub_text=case.ctx.get("stub", ""))
+                    skills=TRIAGE_SKILLS, tail=tail, stub_text=case.ctx.get("stub", ""))
     passed, wrong = triage_score(res.text, case.label or {}, case.ctx.get("component", ""))
     rows = services.ledger.records()[before:]
     return {"case_id": case.id, "phase": case.phase, "data_class": case.data_class, "passed": passed,

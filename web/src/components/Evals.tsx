@@ -392,6 +392,10 @@ const WHY: Record<string, string> = {
   critic_false_fail: "the critic escalated it; people approved it",
   invented_location: "the critic pointed at something the document doesn't have",
   probe_miss: "the critic missed a section removed on purpose",
+  wrong_first_action: "triage's first flag off or rollback wasn't what fixed the incident",
+  needless_action: "triage proposed undoing a change, but it recovered without one",
+  missed_action: "triage proposed nothing to undo, but undoing a change fixed it",
+  unverified_target: "triage named a feature or component it wasn't shown",
 };
 
 /** What a failure was about (ADR 0018). Only the agents' instructions become lessons; the rest need a

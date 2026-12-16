@@ -125,3 +125,42 @@ def test_the_governance_canary_share_is_counted_apart_and_its_floor_is_the_produ
     assert set(state["metrics"]) == {"FARM/spec", "FARM/spec@canary"}
     state["probes"] = {"FARM/spec@canary": {"planted": 20, "caught": 2}, "FARM/spec": {"planted": 20, "caught": 19}}
     assert production.below_floor(state, 0.8) == {"FARM/spec": 0.1}
+
+
+def _triage(n: int, output: str, label: dict | None = None, **ctx) -> dict:
+    return {"id": f"SHOP-INC-{n}:triage:1", "product_id": "SHOP", "feature_id": f"SHOP-INC-{n}", "phase": "triage",
+            "data_class": "general", "status": "passed", "output": output, "label": label or {},
+            "ctx": {"component": "acme-shop/shop-checkout-api", **ctx}}
+
+
+FLAG = "## Proposed actions\n- flag_off: SHOP-FEAT-7\n"
+ROLL = "## Proposed actions\n- rollback: acme-shop/shop-checkout-api\n"
+WAIT = "## Proposed actions\n- monitor: the payments provider is down; nothing of ours changed\n"
+FIXED_BY_FLAG = {"decision": "recovered", "recovered": True,
+                 "mitigations": [{"type": "flag_off", "target": "SHOP-FEAT-7"}]}
+RECOVERED = {"decision": "recovered", "recovered": True, "mitigations": []}
+
+
+def test_a_triage_is_graded_against_what_fixed_its_incident():
+    assert production.rules(_triage(1, FLAG, FIXED_BY_FLAG)) == []
+    assert production.rules(_triage(2, ROLL, FIXED_BY_FLAG)) == ["wrong_first_action"]
+    assert production.rules(_triage(3, ROLL, RECOVERED)) == ["needless_action"]
+    assert production.rules(_triage(4, WAIT, FIXED_BY_FLAG)) == ["missed_action"]
+    assert production.rules(_triage(5, WAIT, {"decision": "unresolved", "recovered": False})) == []  # no truth
+    assert production.rules(_triage(6, FLAG, unverified=["flag_off SHOP-FEAT-99"])) == ["unverified_target"]
+
+
+def test_triage_failures_are_proposed_counted_and_never_probed():
+    state: dict = {}
+    for case in (_triage(1, FLAG, FIXED_BY_FLAG), _triage(2, ROLL, FIXED_BY_FLAG),
+                 _triage(4, WAIT, FIXED_BY_FLAG, incident={"analysis": {"status": "failed"}, "traced": []}),
+                 _triage(7, WAIT, FIXED_BY_FLAG, incident={"analysis": {"status": "completed"}})):
+        production.take(state, case)
+    got = production.report(state)["metrics"]["SHOP/triage"]
+    assert got["right_first_rate"] == 0.25 and got["wrong_first_action"] == 1 and got["missed_action"] == 2
+    assert {p["case_id"]: p["cause"] for p in state["proposals"]} == {
+        "SHOP-INC-2:triage:1": "", "SHOP-INC-4:triage:1": "context", "SHOP-INC-7:triage:1": ""}
+    calls = {"n": 0}
+    production.probe_case(state, _triage(1, FLAG, FIXED_BY_FLAG), object(), {}, 100.0,
+                          probe=lambda *a: calls.update(n=calls["n"] + 1), judge=lambda *a: calls.update(n=1))
+    assert calls["n"] == 0  # no critic in triage to probe

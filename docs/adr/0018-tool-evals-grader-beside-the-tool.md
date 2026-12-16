@@ -158,6 +158,25 @@ doesn't block. It's recorded for the grader, which counts it against the critic.
 - **Automatic prompt optimization (GEPA) now.** Needs the locked and development splits first, or it
   learns noise; revisit once they exist.
 
+
+### Triage (as built)
+
+Triage has no critic in the incident: minutes count, its actions are a short menu checked in code, and
+a second model reading the same logs would share its mistakes. Its second view is OpenChoreo's
+root-cause analysis, then the remediation policy, two independent senders, shadow mode and on-call
+(ops/incident.py). One check joins them: a flag off or rollback whose target triage wasn't shown (not in
+its prompt, nor the incident's or the product's components) is noted for on-call before they decide,
+and recorded on the case (`unverified`); the tool never acts on one alone.
+
+Grading follows the document phases. Each triage case keeps the incident's inputs, so a replay builds
+the prompt with the current code. When the incident closes, the grader checks the triage against what
+fixed it: `wrong_first_action`, `needless_action` (it recovered without any), `missed_action`, and
+`unverified_target`; it reports right-first-time per product, and proposes the failures to the owners'
+inbox, guessing `context` for a missed action with neither the root-cause analysis nor the requests'
+traces, and leaving the rest to the person. Synthetic incidents in `evals/cases/triage.jsonl` cover
+triage in staging and in weekly drift; `ops/incident.py` is a trigger, since it writes triage's prompt.
+The postmortem is written by the same ops agent and is not graded yet.
+
 ## Consequences
 
 - Model spend per model-affecting release is about $150 to $250 for the candidate alone; the release

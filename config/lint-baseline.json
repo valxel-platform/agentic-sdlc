@@ -581,7 +581,7 @@
  "src/valxel_sdlc/ops/error_tracking.py RUF021": 1,
  "src/valxel_sdlc/ops/error_tracking.py S310": 1,
  "src/valxel_sdlc/ops/error_tracking.py UP017": 1,
- "src/valxel_sdlc/ops/incident.py BLE001": 12,
+ "src/valxel_sdlc/ops/incident.py BLE001": 13,
  "src/valxel_sdlc/ops/incident.py C901": 3,
  "src/valxel_sdlc/ops/incident.py E501": 18,
  "src/valxel_sdlc/ops/incident.py PLR0911": 2,
