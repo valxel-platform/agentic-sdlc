@@ -78,3 +78,16 @@ def test_a_seeded_case_runs_from_its_phase_and_the_test_approver_decides_as_peop
     assert g1 and g1[0]["approver"] == isolation.DRIVER  # seeded: discovery never ran
     assert decided and decided[0]["approver"] == isolation.TEST_APPROVER
     assert driver.seed_for({"phase": "discovery"}) is None and driver.seed_for({"phase": "build"}) is None
+
+
+
+def test_a_feature_still_running_is_polled_again_not_decided(engine, monkeypatch):
+    """A drive call that lands while the last decision's run is still going waits, as a person would."""
+    for k, v in {**EVAL, "VALXEL_GRADER_KEY": KEY}.items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.setattr(engine, "is_running", lambda fid: True)
+    monkeypatch.setattr(engine, "auto_drive", lambda *a, **kw: pytest.fail("decided while running"))
+    auth = {"Authorization": "Bearer " + feed.token(bytes.fromhex(KEY))}
+    with _client(engine) as c:
+        got = c.post("/internal/evals/features/FARM-FEAT-1/drive", json={}, headers=auth).json()
+    assert got["status"] == "running" and got["pending"]  # the driver sleeps and asks again

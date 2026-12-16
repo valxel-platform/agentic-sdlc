@@ -459,12 +459,19 @@ def create_app(engine: FeatureEngine | None = None, auth: AuthConfig | None = No
         if refused is not None:
             return refused
         body = await request.json()
+        busy = JSONResponse({"status": "running", "pending": [{"type": "running"}]})  # poll again
+        if state["engine"].is_running(feature_id):
+            return busy
         try:
             view = state["engine"].auto_drive(feature_id, approver=isolation.TEST_APPROVER,
                                               decisions=body.get("decisions") or {},
                                               max_steps=int(body.get("max_steps") or 5))
         except KeyError:  # created in the background: its first state isn't saved yet
             return JSONResponse({"status": "starting", "pending": [{"type": "starting"}]})
+        except RuntimeError:
+            if state["engine"].is_running(feature_id):  # it started between the check and the decision
+                return busy
+            raise
         return JSONResponse({"status": view.get("status"), "pending": state["engine"].pending(feature_id)})
 
     @app.get("/metrics", include_in_schema=False)
