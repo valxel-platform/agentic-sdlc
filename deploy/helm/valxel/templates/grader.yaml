@@ -55,7 +55,23 @@ spec:
             - name: VALXEL_LLM_GATEWAY_API_KEY
               valueFrom:
                 secretKeyRef: {name: {{ .Values.secrets.tool }}, key: VALXEL_GRADER_GATEWAY_KEY}
-            ---
+            {{- end }}
+          securityContext: {{- include "valxel.containerSecurity" . | nindent 12 }}
+          resources: {{- toYaml .Values.grader.resources | nindent 12 }}
+          volumeMounts:
+            - {name: key, mountPath: /var/run/valxel-grader, readOnly: true}
+            # shortcut: state (cursor, cases, scores) in an emptyDir is lost on restart and the grader
+            # catches up from the start; move it to the report bucket (ADR 0018 limits).
+            - {name: state, mountPath: /var/lib/valxel-grader}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: key
+          secret:
+            secretName: {{ .Values.secrets.tool }}
+            items: [{key: VALXEL_GRADER_KEY, path: VALXEL_GRADER_KEY}]
+        - {name: state, emptyDir: {}}
+        - {name: tmp, emptyDir: {}}
+---
 # The grader reaches the tool (its feed and requests) and the eval gateway, and nothing else.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

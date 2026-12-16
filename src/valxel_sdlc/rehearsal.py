@@ -298,7 +298,7 @@ def grade_step(source: str) -> int:
         record("evals-graded", True, started, skipped="nothing that steers the models changed")
         return 0
     if source == "production":  # the rehearsal's database copy: its cases, and the candidate runs on it
-        os.environ["DATABASE_URL"] = _env()["DATABASE_URL"]
+        os.environ.update(DATABASE_URL=_env()["DATABASE_URL"])  # handed to the in-process candidate
     corpus = source in ("corpus", "drift")
     if not (WORK / "eval-cases.jsonl").exists():
         eval_cases("corpus" if corpus else source)
