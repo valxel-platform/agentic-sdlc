@@ -61,7 +61,7 @@ CAPS = [
         " and watches them once"
         " deployed.",
         ["evals", "code_evals", "code_eval_runner", "coder_injection", "injection", "drift", "health", "flows",
-         "what_changed", "rehearsal", "release_evals", "post_deploy"],
+         "what_changed", "rehearsal", "release_evals", "post_deploy", "grader", "grader.*"],
     ),
     (
         "root",
