@@ -23,6 +23,7 @@ Every apply is safe to repeat: it changes only what differs, and rulesets are up
 from __future__ import annotations
 
 import hashlib
+import re
 from dataclasses import dataclass, field
 
 from .integrations.github import GitHubError, repo_settings_body, ruleset_body
@@ -74,7 +75,8 @@ class Report:
     @property
     def ok(self) -> bool:
         # A template missing a capability needs code, not an apply, but still fails the check.
-        return (self.exists and not [d for d in self.drift if d.fix == "apply" or d.area in ("capabilities", "copies")]
+        return (self.exists and not [d for d in self.drift
+                                     if d.fix == "apply" or d.area in ("capabilities", "copies", "libraries")]
                 and not self.errors)
 
     def as_dict(self) -> dict:
@@ -318,8 +320,35 @@ def reconcile(gh, t: Target, *, apply: bool) -> Report:
 
 
 def run(services, gh, *, apply: bool, only: list[str] | None = None) -> list[Report]:
-    reports = [reconcile(gh, t, apply=apply) for t in targets(services, only)]
+    ts = targets(services, only)
+    reports = [reconcile(gh, t, apply=apply) for t in ts]
+    for rep, drift in zip(reports, library_drift(gh, ts), strict=True):
+        rep.drift += drift
     return reports + copy_reports(gh, only)
+
+
+LIBRARY_PIN = re.compile(r"github\.com/valxel-platform/valxel-py(?:\.git)?@([\w.\-]+)")
+
+
+def library_drift(gh, ts: list[Target]) -> list[list[Drift]]:
+    """One version of the platform library per product: a product built from several templates
+    never mixes them (the platform's templates count as one product). Per target, in order."""
+    pins: dict[int, str] = {}
+    for i, t in enumerate(ts):
+        if t.kind in ("lane", "template"):
+            try:
+                m = LIBRARY_PIN.search(gh.get_file(repo=t.repo, path="pyproject.toml", ref="") or "")
+            except GitHubError:
+                m = None  # unreadable now: checked again next time
+            if m:
+                pins[i] = m.group(1)
+    out: list[list[Drift]] = [[] for _ in ts]
+    for i, ref in pins.items():
+        others = sorted({r for j, r in pins.items() if ts[j].product == ts[i].product and r != ref})
+        if others:
+            out[i].append(Drift("libraries", "valxel-py", f"one version across {ts[i].product}",
+                                f"{ref} here, {', '.join(others)} elsewhere", fix="manual"))
+    return out
 
 
 def copy_reports(gh, only: list[str] | None = None) -> list[Report]:

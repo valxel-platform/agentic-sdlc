@@ -112,6 +112,7 @@ defaults:
 #   kind: tool        the tools org's own code
 platform_repos:
   valxel-platform/agentic-sdlc: { kind: tool, product: platform, required_checks: [test, web] }
+  valxel-platform/valxel-py: { kind: tool, product: platform, required_checks: [unit] }   # the platform's Python library
   valxel-platform/sdlc-governance: { kind: governance, product: platform }
   valxel-platform/template-service: { kind: template, role: provider }
   valxel-platform/template-web: { kind: template, role: consumer }
@@ -151,7 +152,10 @@ platform_repos:
 # the quality suites), and how the repo becomes an OpenChoreo component. The templates live in
 # valxel-platform: Java 21 + Spring Boot (service and event worker), React + TypeScript (web), Java
 # library, and Python for agentic work: a LangGraph workflow agent, an MCP server and a knowledge
-# index (retrieval over the product's own records).
+# index (retrieval over the product's own records). A role's `managed_files` are platform code in
+# the component's own package (flags.py, errors.py) that every copy keeps exact, like the
+# workflow files above; the platform's contract- and security-critical Python code is the
+# valxel-py library instead, one version per product (`valxel repos check`).
 roles:
   provider:
     template: valxel-platform/template-service
@@ -170,6 +174,7 @@ roles:
     # (a Deployment with no Endpoint) or use deployment/service.
     openchoreo: { component_type: deployment/worker, workflow: docker, metrics: { path: /actuator/prometheus } }
   mcp-server:
+    managed_files: { src/mcp_server/flags.py: python/flags.py, src/mcp_server/errors.py: python/errors.py }
     template: valxel-platform/template-mcp-server
     required_checks: [unit, CodeQL]
     openchoreo: { component_type: deployment/service, workflow: docker }
@@ -177,6 +182,7 @@ roles:
   # from the product's events in its Postgres (pgvector), searched as MCP tools, filtered by who is
   # asking with row-level security. The ingestion worker runs in the same service.
   knowledge:
+    managed_files: { src/knowledge/flags.py: python/flags.py, src/knowledge/errors.py: python/errors.py }
     template: valxel-platform/template-knowledge
     required_checks: [unit, retrieval, CodeQL]  # retrieval: the golden set's evals on every PR
     openchoreo: { component_type: deployment/service, workflow: docker }
@@ -185,6 +191,7 @@ roles:
   # topics that Kafka Connect writes to the lake and exports. reporting.yaml says which fields, how
   # (keep, tokenize, generalize) and where; people approve it at G4 with the contracts.
   reporting:
+    managed_files: { src/reporting/errors.py: python/errors.py }
     template: valxel-platform/template-reporting
     required_checks: [unit, CodeQL]  # unit runs reporting-admin check and the row-level security tests
     openchoreo: { component_type: deployment/worker, workflow: docker }
@@ -194,6 +201,7 @@ roles:
   # transform reads, its warehouse and its marts with their classes at G4 (valxel_sdlc.pipelines);
   # the tool writes its dbt/models/sources.yml from those datasets. Scheduled like a job.
   transform:
+    managed_files: { src/job/flags.py: python/flags.py, src/job/errors.py: python/errors.py }
     template: valxel-platform/template-transform
     required_checks: [unit, CodeQL]  # unit builds every model on Postgres, the deletion proof and transform-check
     openchoreo: { component_type: cronjob/scheduled-task, workflow: docker }
@@ -202,6 +210,7 @@ roles:
   # time zone, time limit and suspend flag per environment from the repo's job.yaml on every deploy
   # (valxel_sdlc.jobs), and the HLD's Schedules section names each job's schedule for G4.
   job:
+    managed_files: { src/job/flags.py: python/flags.py, src/job/errors.py: python/errors.py }
     template: valxel-platform/template-job
     required_checks: [unit, CodeQL]  # unit checks job.yaml for every environment and tests the lock
     openchoreo: { component_type: cronjob/scheduled-task, workflow: docker }
@@ -211,6 +220,7 @@ roles:
   # branch may allow no more (valxel_sdlc.connectors); on every deploy its webhook paths and hosts
   # become the binding's route and egress, so the platform exposes and allows nothing else.
   connector:
+    managed_files: { src/integration/flags.py: python/flags.py, src/integration/errors.py: python/errors.py }
     template: valxel-platform/template-integration
     required_checks: [unit, CodeQL]  # unit tests signatures, replays, the egress allowlist and both contracts
     openchoreo: { component_type: deployment/connector, workflow: docker }
@@ -218,6 +228,7 @@ roles:
   # provider's signature checked, only linked people reaching the product, STOP honoured, addresses
   # encrypted. Deployed on the connector type: its routes and egress come from channel.yaml.
   channel:
+    managed_files: { src/channel/flags.py: python/flags.py, src/channel/errors.py: python/errors.py }
     template: valxel-platform/template-channel
     required_checks: [unit, CodeQL]  # unit runs every provider's signature, linking, consent and replies
     openchoreo: { component_type: deployment/connector, workflow: docker }
@@ -226,6 +237,7 @@ roles:
   # gateway, a review queue for what it isn't sure of, fields published as a data contract. The
   # HLD's Documents section approves the types at G4; intake.yaml may take no more.
   document-intake:
+    managed_files: { src/intake/flags.py: python/flags.py, src/intake/errors.py: python/errors.py }
     template: valxel-platform/template-document-intake
     required_checks: [unit, CodeQL]  # unit runs uploads end to end: checks, tenants, review, audit
     openchoreo: { component_type: deployment/service, workflow: docker }
@@ -233,10 +245,12 @@ roles:
   # single-use Agent Sandbox per run from the platform's warm pool (SandboxTemplate code-runner:
   # gVisor, no network, no service account token, limits). Project-visible, called by agents only.
   code-sandbox:
+    managed_files: { src/sandbox/flags.py: python/flags.py, src/sandbox/errors.py: python/errors.py }
     template: valxel-platform/template-code-sandbox
     required_checks: [unit, CodeQL]  # unit runs real code under the runner's limits
     openchoreo: { component_type: deployment/code-sandbox, workflow: docker }
   agent:
+    managed_files: { src/agent/flags.py: python/flags.py, src/agent/errors.py: python/errors.py }
     template: valxel-platform/template-agent
     required_checks: [unit, evals, CodeQL]  # evals: recorded agent evaluations on every PR
     # Its own OpenChoreo type (platform/openchoreo/component-types.yaml): no Kubernetes token in the

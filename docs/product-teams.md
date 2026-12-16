@@ -1199,7 +1199,8 @@ but no required checks; templates are marked as templates and require their role
 | --- | --- |
 | A repo whose visibility differs from the standard (public) | Visibility changes are a person's decision |
 | Missing CODEOWNERS, `dependabot.yml`, `SECURITY.md` | Files arrive through pull requests, like any change |
-| A managed workflow that differs (`managed_files` in `config/repos.yaml`) | `apply` opens a pull request with the platform's copy; the tool merges it by itself when it's exactly that copy (below) |
+| A managed file that differs (`managed_files` in `config/repos.yaml`: the workflows, and per role the platform code in the component's package, like a Python component's `flags.py` and `errors.py`) | `apply` opens a pull request with the platform's copy; the tool merges it by itself when it's exactly that copy (below) |
+| Two versions of the platform library (`valxel-py`) across one product's repos | `valxel repos check` reports each repo's pin; a person aligns them, since an upgrade can change behavior |
 | Secret scanning and CodeQL on a private repo without GitHub Advanced Security | They're paid features; the report says which repos need them. Until then CodeQL is not a required check and there's no code-scanning merge rule, so pull requests aren't blocked by a check that never runs |
 
 **The tool keeps repos on the standards itself** (`standards_upkeep.py`), so nobody has to run
