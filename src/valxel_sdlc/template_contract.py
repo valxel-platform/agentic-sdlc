@@ -129,8 +129,6 @@ EXAMPLES_FILE = ".valxel/examples.yaml"  # what a new repo starts without (provi
 def examples_check(gh, repo: str) -> list[dict]:
     """A template's example list (.valxel/examples.yaml) must name files that exist: a new repo
     is made by removing or replacing them, and a stale entry fails that step."""
-    from .provisioning import EXAMPLES_FILE
-
     raw = gh.get_file(repo=repo, path=EXAMPLES_FILE, ref="")
     try:
         spec = yaml.safe_load(raw or "") or {}
