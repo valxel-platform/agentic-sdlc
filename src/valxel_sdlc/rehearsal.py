@@ -45,6 +45,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 from urllib.parse import quote
@@ -278,20 +279,25 @@ def eval_run(label: str) -> int:
 
 
 def grade_step(source: str) -> int:
-    """The evals, black box (ADR 0018, grader/release.py): the driver sends the cases through the
-    candidate install (REHEARSAL_TOOL_URL, an eval install), the candidate's critic takes the critic
+    """The evals, black box (ADR 0018, grader/release.py): the candidate runs in this process as a
+    throwaway eval install, the driver sends the cases through its API, its critic takes the critic
     suite, and the tiers compare it with the running release's stored scores."""
     from valxel_sdlc import evals
     from valxel_sdlc.config import load_settings
-    from valxel_sdlc.grader import feed, production
+    from valxel_sdlc.grader import driver, feed, production
     from valxel_sdlc.grader import release as black_box
 
     started = time.time()
     s = json.loads((WORK / "evals.json").read_text())
     if not (WORK / "eval-cases.jsonl").exists():
         eval_cases(source)
+    from valxel_sdlc import release_evals
+
     cases = [c.as_dict() for c in evals.load_jsonl(WORK / "eval-cases.jsonl")
              if source == "corpus" or evals.locked(c.id)]  # products' cases: the locked share only
+    if source == "corpus":  # and the sample features, driven through the candidate
+        cases += [c.as_dict() for c in release_evals.corpus(_roots()["root"][0], driven=True)
+                  if c.phase in ("discovery", "spec", "design", "architecture", "plan")]
     current = (FILES / "current.yaml").read_text() if (FILES / "current.yaml").exists() else ""
     candidate = (FILES / "candidate.yaml").read_text() if (FILES / "candidate.yaml").exists() else ""
     bucket = os.environ.get("REHEARSAL_BUCKET", "")
@@ -301,24 +307,57 @@ def grade_step(source: str) -> int:
         store = report_store(bucket)
     else:
         store = production.DirStore(WORK)
-    services = None
-    if os.environ.get("REHEARSAL_EVAL_GATEWAY_URL") and os.environ.get("REHEARSAL_EVAL_GATEWAY_KEY"):
-        # The critic suite calls the candidate's critic: through the eval gateway only, as the replays did.
-        os.environ["VALXEL_LLM_GATEWAY_URL"] = os.environ["REHEARSAL_EVAL_GATEWAY_URL"]
-        os.environ["VALXEL_LLM_GATEWAY_API_KEY"] = os.environ["REHEARSAL_EVAL_GATEWAY_KEY"]
-        services = evals.services_for(load_settings(database_url=""))
+    if not (os.environ.get("REHEARSAL_EVAL_GATEWAY_URL") and os.environ.get("REHEARSAL_EVAL_GATEWAY_KEY")):
+        record("evals-graded", True, started, skipped="no eval gateway (REHEARSAL_EVAL_GATEWAY_URL and _KEY)")
+        return 0
+    # This job's own throwaway eval install (eval_install.py): the candidate, in this process, with its
+    # models only through the eval gateway, nothing delivered, no audit sink, and a key for this run.
+    os.environ.update({"VALXEL_LLM_GATEWAY_URL": os.environ["REHEARSAL_EVAL_GATEWAY_URL"],
+                       "VALXEL_LLM_GATEWAY_API_KEY": os.environ["REHEARSAL_EVAL_GATEWAY_KEY"],
+                       "VALXEL_EVAL_INSTALL": "staging" if source == "corpus" else "rehearsal",
+                       "VALXEL_DELIVERY": "stub", "VALXEL_GRADER_KEY": os.urandom(32).hex(),
+                       # Nobody signs in: only the driver's routes are used, and nothing listens on a port.
+                       "VALXEL_AUTH": "dev", "VALXEL_SESSION_SECRET": os.urandom(32).hex()})
+    for name in ("VALXEL_AUDIT_SINK", "VALXEL_AUDIT_KAFKA_BOOTSTRAP", "VALXEL_AUDIT_ANCHOR_BUCKET", "VALXEL_STRICT"):
+        os.environ.pop(name, None)
+    services = evals.services_for(load_settings(database_url=""))
+    from fastapi.testclient import TestClient
+
+    from valxel_sdlc.api.app import create_app
+
     try:
-        v = black_box.run(os.environ["REHEARSAL_TOOL_URL"], cases, feed.key(), store,
-                          current_key=release_id(current) if current else "", candidate_key=release_id(candidate),
-                          bar=s.get("bar") or {}, services=services, trials=int(s.get("trials") or 3))
-        if services is None:
-            v["markdown"] += "\nThe critic suite didn't run: no eval gateway (REHEARSAL_EVAL_GATEWAY_URL and _KEY).\n"
+        with TestClient(create_app()) as client:
+            opener = _in_process(client)
+            v = black_box.run("http://candidate", cases, feed.key(), store,
+                              current_key=release_id(current) if current else "", candidate_key=release_id(candidate),
+                              bar=s.get("bar") or {}, services=services, trials=int(s.get("trials") or 3),
+                              replay=lambda cs: evals.run(services, cs, budget_usd=float(s.get("budget_usd") or 20)),
+                              run_case=lambda url, case, k: driver.run_case(url, case, k, opener=opener),
+                              fetch=lambda url, after, k: feed.fetch(url, after, k, opener=opener))
     except Exception as exc:  # noqa: BLE001 - reported as the evals' error, not a crash of the rehearsal
         record("evals-graded", False, started, error=str(exc)[:500])
         return 1
     (WORK / "eval-graded.json").write_text(json.dumps(v, default=str))
     record("evals-graded", True, started, cases=v["cases"], state=v["state"])
     return 0
+
+
+def _in_process(client):
+    """An opener for urllib requests that answers them from the in-process app (a TestClient)."""
+    import contextlib
+    import io
+    from urllib.parse import urlparse
+
+    @contextlib.contextmanager
+    def opener(req, timeout=None):
+        u = urlparse(req.full_url)
+        r = client.request(req.get_method(), u.path + (f"?{u.query}" if u.query else ""), content=req.data,
+                           headers=dict(req.header_items()))
+        if r.status_code >= 400:
+            raise urllib.error.HTTPError(req.full_url, r.status_code, r.text[:200], None, None)
+        yield io.BytesIO(r.content)
+
+    return opener
 
 
 def _sidecar(path: str) -> tuple[int, dict]:

@@ -16,3 +16,8 @@ take one line, replace everything that names the customer, their people or their
 sample product's, and open a pull request. Never commit a case you haven't rewritten this way.
 
 A change here is a trigger (sdlc-config/config/evals.yaml): the next release replays the corpus.
+
+Feature cases (`features.jsonl`, ADR 0018) aren't replayed: the release job's own throwaway eval
+install drives them through the candidate's API from intake (phase `discovery`, a `description` in
+`ctx`), or from a later phase with the approved documents before it in `ctx.parent_texts`, three
+trials each, deciding gates as `label` says. Inception cases are still replayed.

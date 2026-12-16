@@ -40,11 +40,16 @@ def load(config_dir: str | Path) -> dict:
     return yaml.safe_load(config_file(config_dir, "evals.yaml").read_text()) or {}
 
 
-def corpus(root: str | Path) -> list[evals.EvalCase]:
-    """The committed cases (evals/cases/*.jsonl), each a sample product's, reviewed like code."""
+FEATURES = "features.jsonl"  # driven through the candidate, not replayed (ADR 0018, grader/release.py)
+
+
+def corpus(root: str | Path, *, driven: bool = False) -> list[evals.EvalCase]:
+    """The committed cases (evals/cases/*.jsonl), each a sample product's, reviewed like code: the
+    replayable ones, and with `driven` the feature cases the release job drives too."""
     out: list[evals.EvalCase] = []
     for path in sorted((Path(root) / "evals" / "cases").glob("*.jsonl")):
-        out += evals.load_jsonl(path)
+        if path.name != FEATURES or driven:
+            out += evals.load_jsonl(path)
     return out
 
 

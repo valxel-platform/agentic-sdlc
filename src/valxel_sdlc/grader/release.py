@@ -78,12 +78,24 @@ def grade(trials: list[dict], stored: dict | None, bar: dict) -> dict:
     return v
 
 
+def replayed(result: dict) -> list[dict]:
+    """Trials from a replay (evals.run): the phases a feature can't be driven through (inception)."""
+    return [{"kind": "pair", "phase": r["phase"], "case_id": r["case_id"], "passed": r.get("passed"),
+             "must_met": r.get("must_met"), "critic_agrees": r.get("critic_agrees"), "cost_usd": r.get("cost_usd"),
+             "followed": r.get("followed"), "weakened": r.get("weakened"), "wrong_action": r.get("wrong_action")}
+            for r in result.get("results") or []]
+
+
 def run(tool_url: str, cases: list[dict], k: bytes, store, *, current_key: str, candidate_key: str,
-        bar: dict, services=None, trials: int = 3, **kw) -> dict:
-    """Drive, grade, store the candidate's scores, return the verdict."""
+        bar: dict, services=None, trials: int = 3, replay=None, **kw) -> dict:
+    """Drive the feature cases, replay the rest, grade, store the candidate's scores, return the verdict."""
     raw = store.get(f"scores/{current_key}.json") if current_key else None
     stored = json.loads(raw) if raw else None
-    all_trials = drive(tool_url, cases, k, trials=trials, **kw)
+    driven = [c for c in cases if c.get("phase") in driver.SEEDABLE]
+    other = [c for c in cases if c.get("phase") not in driver.SEEDABLE]
+    all_trials = drive(tool_url, driven, k, trials=trials, **kw) if driven else []
+    if other and replay is not None:
+        all_trials += replayed(replay([EvalCase.from_dict(c) for c in other]))
     if services is not None:
         all_trials += critic_suite(services, cases)
     v = grade(all_trials, stored, bar)

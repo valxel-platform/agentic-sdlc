@@ -61,3 +61,38 @@ def test_a_run_the_candidate_never_captured_counts_as_failed():
 def test_a_release_is_named_by_its_images_not_its_comments():
     a = "data:\n  sdlc_tool_image: ghcr.io/x@sha256:1\n"
     assert rehearsal.release_id(a) == rehearsal.release_id("# hi\n" + a) != rehearsal.release_id(a.replace("1", "2"))
+
+
+def test_the_grade_step_drives_the_corpus_through_an_in_process_candidate(tmp_path, monkeypatch):
+    """The whole release job's grading, in stub mode: no deployed install, no secret, nothing delivered."""
+    monkeypatch.setattr(rehearsal, "WORK", tmp_path / "work")
+    monkeypatch.setattr(rehearsal, "FILES", tmp_path / "files")
+    (tmp_path / "work").mkdir()
+    (tmp_path / "files").mkdir()
+    (tmp_path / "files" / "candidate.yaml").write_text("data:\n  sdlc_tool_image: x@sha256:2\n")
+    (tmp_path / "work" / "evals.json").write_text(json.dumps({"bar": {}, "trials": 1}))
+    env = {"REHEARSAL_EVAL_GATEWAY_URL": "http://gw", "REHEARSAL_EVAL_GATEWAY_KEY": "k", "VALXEL_MODE": "stub",
+           "REHEARSAL_BUCKET": ""}
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    for k in ("VALXEL_EVAL_INSTALL", "VALXEL_DELIVERY", "VALXEL_GRADER_KEY", "VALXEL_LLM_GATEWAY_URL",
+              "VALXEL_LLM_GATEWAY_API_KEY", "VALXEL_AUTH", "VALXEL_SESSION_SECRET", "VALXEL_AUDIT_SINK",
+              "VALXEL_AUDIT_KAFKA_BOOTSTRAP", "VALXEL_AUDIT_ANCHOR_BUCKET", "VALXEL_STRICT"):
+        monkeypatch.setenv(k, "")  # recorded, so what the step sets or removes is put back after
+        monkeypatch.delenv(k)
+    monkeypatch.setattr(release.driver, "run_case",
+                        lambda url, case, k, **kw: _drive_once(url, case, k, **kw))
+    assert rehearsal.grade_step("corpus") == 0
+    v = json.loads((tmp_path / "work" / "eval-graded.json").read_text())
+    assert v["cases"] >= 5 and set(v["scores"]) >= {"discovery", "inception_brief"}  # and the injection suites
+    assert (tmp_path / "work" / "scores").exists()  # kept for the next release
+    steps = (tmp_path / "work" / "steps.jsonl").read_text().splitlines()
+    report = rehearsal.evals_report([json.loads(x) for x in steps])
+    assert report["source"] == "black box" and report["state"] in ("passed", "below_bar")
+
+
+_real_run_case = release.driver.run_case
+
+
+def _drive_once(url, case, k, **kw):
+    return _real_run_case(url, case, k, wait_s=0.05, max_polls=400, sleep=__import__("time").sleep, **kw)
