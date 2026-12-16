@@ -96,3 +96,15 @@ _real_run_case = release.driver.run_case
 
 def _drive_once(url, case, k, **kw):
     return _real_run_case(url, case, k, wait_s=0.05, max_polls=400, sleep=__import__("time").sleep, **kw)
+
+
+def test_drift_grades_the_running_release_every_week_and_refreshes_its_scores(tmp_path, monkeypatch):
+    test_the_grade_step_drives_the_corpus_through_an_in_process_candidate(tmp_path, monkeypatch)
+    same = (tmp_path / "files" / "candidate.yaml").read_text()
+    (tmp_path / "files" / "current.yaml").write_text(same)  # nothing changed: drift runs anyway
+    (tmp_path / "work" / "eval-graded.json").unlink()
+    assert rehearsal.grade_step("drift") == 0
+    v = json.loads((tmp_path / "work" / "eval-graded.json").read_text())
+    rid = rehearsal.release_id(same)
+    assert (tmp_path / "work" / "rehearsals" / "drift" / "scores" / f"{rid}.json").exists()
+    assert v["state"] in ("passed", "below_bar")

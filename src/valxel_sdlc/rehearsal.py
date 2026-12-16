@@ -292,17 +292,19 @@ def grade_step(source: str) -> int:
     if not (os.environ.get("REHEARSAL_EVAL_GATEWAY_URL") and os.environ.get("REHEARSAL_EVAL_GATEWAY_KEY")):
         record("evals-graded", True, started, skipped="no eval gateway (REHEARSAL_EVAL_GATEWAY_URL and _KEY)")
         return 0
-    diff = changed() if (FILES / "current.yaml").exists() else ["first release"]
+    # drift: the running release against its own stored scores, weekly, whatever changed (nothing did)
+    diff = ["drift"] if source == "drift" else changed() if (FILES / "current.yaml").exists() else ["first release"]
     if not diff:
         record("evals-graded", True, started, skipped="nothing that steers the models changed")
         return 0
     if source == "production":  # the rehearsal's database copy: its cases, and the candidate runs on it
         os.environ["DATABASE_URL"] = _env()["DATABASE_URL"]
+    corpus = source in ("corpus", "drift")
     if not (WORK / "eval-cases.jsonl").exists():
-        eval_cases(source)
+        eval_cases("corpus" if corpus else source)
     cases = [c.as_dict() for c in evals.load_jsonl(WORK / "eval-cases.jsonl")
-             if source == "corpus" or evals.locked(c.id)]  # products' cases: the locked share only
-    if source == "corpus":  # and the sample features, driven through the candidate
+             if corpus or evals.locked(c.id)]  # products' cases: the locked share only
+    if corpus:  # and the sample features, driven through the candidate
         cases += [c.as_dict() for c in release_evals.corpus(_roots()["root"][0], driven=True)
                   if c.phase in ("discovery", "spec", "design", "architecture", "plan")]
     current = (FILES / "current.yaml").read_text() if (FILES / "current.yaml").exists() else ""
@@ -318,7 +320,7 @@ def grade_step(source: str) -> int:
     # models only through the eval gateway, nothing delivered, no audit sink, and a key for this run.
     os.environ.update({"VALXEL_LLM_GATEWAY_URL": os.environ["REHEARSAL_EVAL_GATEWAY_URL"],
                        "VALXEL_LLM_GATEWAY_API_KEY": os.environ["REHEARSAL_EVAL_GATEWAY_KEY"],
-                       "VALXEL_EVAL_INSTALL": "staging" if source == "corpus" else "rehearsal",
+                       "VALXEL_EVAL_INSTALL": {"corpus": "staging", "drift": "drift"}.get(source, "rehearsal"),
                        "VALXEL_DELIVERY": "stub", "VALXEL_GRADER_KEY": os.urandom(32).hex(),
                        # Nobody signs in: only the driver's routes are used, and nothing listens on a port.
                        "VALXEL_AUTH": "dev", "VALXEL_SESSION_SECRET": os.urandom(32).hex()})
@@ -337,7 +339,8 @@ def grade_step(source: str) -> int:
                               bar=s.get("bar") or {}, services=services, trials=int(s.get("trials") or 3),
                               # where each bucket's policy lets this job read and write: staging's evals/,
                               # the tools account's rehearsals/ (corpus scores and products' kept apart)
-                              prefix="evals/" if source == "corpus" else "rehearsals/",
+                              prefix="evals/" if source == "corpus" else "rehearsals/" if source == "production"
+                              else "rehearsals/drift/",
                               replay=lambda cs: evals.run(services, cs, budget_usd=float(s.get("budget_usd") or 20)),
                               run_case=lambda url, case, k: driver.run_case(url, case, k, opener=opener),
                               fetch=lambda url, after, k: feed.fetch(url, after, k, opener=opener))
