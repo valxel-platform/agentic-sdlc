@@ -148,7 +148,10 @@ def plane_vars(product_id: str, kind: str, cloud: dict, s: dict, *, zones: int =
     }
     account = onboarding.plane_accounts(cloud)[kind]
     if provider == "gcp":
-        out.update({"project": account, "region": cloud["region"], "zone_count": min(zones, 3) if prod else 1})
+        out.update({"project": account, "region": cloud["region"], "zone_count": min(zones, 3) if prod else 1,
+                    # Security Command Center's findings to the plane's alarm topic (S-16): only once
+                    # the project has it, which the product says (creating the config fails without).
+                    "security_findings": bool(cloud.get("security_findings"))})
     elif provider == "azure":
         count = min(zones, 3) if prod else 1
         # HSM keys (billed monthly per key) only where a PHI or payments product's production data is.

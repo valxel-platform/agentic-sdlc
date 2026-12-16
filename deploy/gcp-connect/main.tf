@@ -46,8 +46,9 @@ locals {
     "roles/container.admin", "roles/compute.networkAdmin", "roles/iam.serviceAccountUser",
     "roles/pubsub.admin", "roles/datastore.owner", "roles/storage.admin", "roles/managedkafka.admin",
     "roles/monitoring.alertPolicyEditor", "roles/iam.serviceAccountAdmin",
-    # The plane's Pub/Sub channel for its alerts (platform-foundation gcp-data-plane alarms.tf).
-    "roles/monitoring.notificationChannelEditor",
+    # The plane's Pub/Sub channel for its alerts, and Security Command Center's notification config
+    # to it when the product turns security_findings on (platform-foundation gcp-data-plane alarms.tf).
+    "roles/monitoring.notificationChannelEditor", "roles/securitycenter.notificationConfigEditor",
     # The data plane: its network, firewall, keys, DNS zone and private service access.
     "roles/compute.securityAdmin", "roles/cloudkms.admin", "roles/dns.admin",
     "roles/servicenetworking.networksAdmin", "roles/serviceusage.serviceUsageConsumer",
@@ -59,6 +60,7 @@ locals {
     "container.googleapis.com", "cloudresourcemanager.googleapis.com"], var.mode == "full" ? [
     "sqladmin.googleapis.com", "servicenetworking.googleapis.com", "cloudkms.googleapis.com",
     "dns.googleapis.com", "secretmanager.googleapis.com", "pubsub.googleapis.com", "firestore.googleapis.com",
+    "securitycenter.googleapis.com",
     "storage.googleapis.com", "artifactregistry.googleapis.com", "logging.googleapis.com",
     "binaryauthorization.googleapis.com", "cloudtrace.googleapis.com", "monitoring.googleapis.com",
   ] : [])
