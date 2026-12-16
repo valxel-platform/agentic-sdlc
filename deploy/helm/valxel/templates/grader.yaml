@@ -68,63 +68,10 @@ spec:
         - name: key
           secret:
             secretName: {{ .Values.secrets.tool }}
+            defaultMode: 0440
             items: [{key: VALXEL_GRADER_KEY, path: VALXEL_GRADER_KEY}]
         - {name: state, emptyDir: {}}
         - {name: tmp, emptyDir: {}}
----
-# The grader reaches the tool (its feed and requests) and the eval gateway, and nothing else.
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: {{ include "valxel.name" . }}-grader
-  labels: {{- include "valxel.labels" . | nindent 4 }}
-spec:
-  podSelector:
-    matchLabels:
-      app.kubernetes.io/instance: {{ .Release.Name }}
-      app: valxel-grader
-  policyTypes: [Ingress, Egress]
-  egress:
-    - to:
-        - namespaceSelector:
-            matchLabels: {kubernetes.io/metadata.name: {{ .Values.networkPolicy.dnsNamespace }}}
-          podSelector:
-            matchLabels: {{- toYaml .Values.networkPolicy.dnsSelector | nindent 14 }}
-      ports:
-        - {port: 53, protocol: UDP}
-        - {port: 53, protocol: TCP}
-    - to:
-        - podSelector:
-            matchLabels: {app: valxel-sdlc, app.kubernetes.io/instance: {{ .Release.Name }}}
-        - podSelector:
-            matchLabels: {app: llm-gateway-eval, app.kubernetes.io/instance: {{ .Release.Name }}}
-      ports:
-        - {port: 8080, protocol: TCP}
-{{- end }}
-          resources: {{- toYaml .Values.grader.resources | nindent 12 }}
-          securityContext: {{- include "valxel.containerSecurity" . | nindent 12 }}
-          volumeMounts:
-            - name: key
-              mountPath: /var/run/valxel-grader
-              readOnly: true
-            - name: state
-              mountPath: /var/lib/valxel-grader
-            - name: tmp
-              mountPath: /tmp
-      volumes:
-        - name: key
-          secret:
-            secretName: {{ .Values.secrets.tool }}
-            defaultMode: 0440
-            items:
-              - key: VALXEL_GRADER_KEY
-                path: VALXEL_GRADER_KEY
-        # shortcut: emptyDir, so a restart re-reads the feed from the start (the same counts; drift's
-        # anchor is made again); move the state to the report bucket when that read takes minutes.
-        - name: state
-          emptyDir: {}
-        - name: tmp
-          emptyDir: {}
 ---
 # The grader reaches the tool (its feed and requests) and the eval gateway, and nothing else.
 apiVersion: networking.k8s.io/v1
