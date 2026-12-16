@@ -500,15 +500,16 @@ def build(ctx: SimpleNamespace) -> APIRouter:
     def _governance_pr(event: dict, repo: str, number: int) -> str | None:
         """A product's governance pull request is its release (ADR 0018, T-208): the grader replays the
         product's cases with it, and the result is its `valxel / product evals` status."""
-        from ...grader import requests
+        from ...grader import requests as grader_requests
 
         pid = next((p for p, e in eng().services.settings.registry.items() if e.governance.full_name == repo), None)
         if pid is None or event.get("action") not in ("opened", "synchronize", "reopened"):
             return None if pid is None else "governance"
         pr = event["pull_request"]
         head, base = pr["head"]["sha"], pr["base"]["sha"]
-        requests.enqueue(eng().cluster, "governance", product_id=pid, repo=repo, number=number, head=head, base=base)
-        eng().services.github.set_status(repo=repo, sha=head, context=requests.STATUS, state="pending",
+        grader_requests.enqueue(eng().cluster, "governance", product_id=pid, repo=repo, number=number,
+                                head=head, base=base)
+        eng().services.github.set_status(repo=repo, sha=head, context=grader_requests.STATUS, state="pending",
                                          description="The grader is replaying this product's cases with it")
         return "governance"
 

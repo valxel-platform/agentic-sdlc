@@ -99,11 +99,11 @@ def build(ctx: SimpleNamespace) -> APIRouter:
     def safe_mode_replay(product_id: str, body: SafeModeIn, user: User = Depends(current_user)) -> dict:
         """Replay the tripped phases (or the ones named) for this product: the grader does it beside the
         tool (ADR 0018), and its result is a safe-mode check."""
-        from ...grader import requests
+        from ...grader import requests as grader_requests
 
         owners_only(user)
         known(product_id)
-        req = requests.enqueue(ctx.eng().cluster, "safe_mode", product_id=product_id, phases=list(body.phases or []))
+        req = grader_requests.enqueue(ctx.eng().cluster, "safe_mode", product_id=product_id, phases=list(body.phases or []))
         return {"started": True, "request": req["id"], "product_id": product_id,
                 "phases": body.phases or "the tripped ones"}
 

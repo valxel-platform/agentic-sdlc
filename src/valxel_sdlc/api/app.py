@@ -383,10 +383,10 @@ def create_app(engine: FeatureEngine | None = None, auth: AuthConfig | None = No
         """What the tool asks the grader to do (grader/requests.py)."""
         from fastapi.responses import JSONResponse
 
-        from ..grader import requests
+        from ..grader import requests as grader_requests
 
         refused = _grader_only(request)
-        return refused or JSONResponse({"requests": requests.pending(state["engine"].cluster)})
+        return refused or JSONResponse({"requests": grader_requests.pending(state["engine"].cluster)})
 
     @app.post("/internal/grader/results", include_in_schema=False)
     async def grader_results(request: Request):
@@ -395,14 +395,14 @@ def create_app(engine: FeatureEngine | None = None, auth: AuthConfig | None = No
         from fastapi.responses import JSONResponse
 
         from .. import safe_mode
-        from ..grader import requests
+        from ..grader import requests as grader_requests
 
         refused = _grader_only(request)
         if refused is not None:
             return refused
         body = await request.json()
         eng_ = state["engine"]
-        req = requests.take(eng_.cluster, str(body.get("id") or ""))
+        req = grader_requests.take(eng_.cluster, str(body.get("id") or ""))
         if req is None:
             return JSONResponse({"taken": False})
         res = body.get("result") or {}
@@ -411,7 +411,7 @@ def create_app(engine: FeatureEngine | None = None, auth: AuthConfig | None = No
                                    normal=res.get("normal"), says=str(res.get("says") or "")[:500])
         else:
             ok = res.get("state") == "passed"
-            eng_.services.github.set_status(repo=req["repo"], sha=req["head"], context=requests.STATUS,
+            eng_.services.github.set_status(repo=req["repo"], sha=req["head"], context=grader_requests.STATUS,
                                             state="success" if ok else "failure",
                                             description=str(res.get("says") or "")[:140])
         return JSONResponse({"taken": True})
