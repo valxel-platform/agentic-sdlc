@@ -2292,11 +2292,13 @@ export const api = {
     decision: "accept" | "relabel" | "reject",
     reason = "",
     labelDecision = "",
+    cause = "",
   ) =>
     request<unknown>("POST", `/evals/proposals/${encodeURIComponent(caseId)}`, {
       decision,
       reason,
       label_decision: labelDecision,
+      cause,
     }),
   observabilityStatus: (productId: string) =>
     request<ObservabilityStatus>("GET", `/products/${encodeURIComponent(productId)}/observability`),
@@ -2428,6 +2430,8 @@ export interface ToolCaseProposal {
   status: string;
   label: { decision?: string } | null;
   why: string[];
+  /** The grader's guess at what the failure was about (ADR 0018); the owner settles it. */
+  cause: string;
   flagged_at: string;
   output: string;
 }

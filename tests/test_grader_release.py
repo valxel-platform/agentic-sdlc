@@ -103,8 +103,18 @@ def test_drift_grades_the_running_release_every_week_and_refreshes_its_scores(tm
     same = (tmp_path / "files" / "candidate.yaml").read_text()
     (tmp_path / "files" / "current.yaml").write_text(same)  # nothing changed: drift runs anyway
     (tmp_path / "work" / "eval-graded.json").unlink()
-    assert rehearsal.grade_step("drift") == 0
+    code = rehearsal.grade_step("drift")
     v = json.loads((tmp_path / "work" / "eval-graded.json").read_text())
     rid = rehearsal.release_id(same)
     assert (tmp_path / "work" / "rehearsals" / "drift" / "scores" / f"{rid}.json").exists()
-    assert v["state"] in ("passed", "below_bar")
+    assert code == (1 if v["state"] == "below_bar" else 0)  # a drop fails the job
+
+
+def test_a_drift_drop_prints_the_event_line_the_alarm_watches(tmp_path, monkeypatch, capsys):
+    test_the_grade_step_drives_the_corpus_through_an_in_process_candidate(tmp_path, monkeypatch)
+    same = (tmp_path / "files" / "candidate.yaml").read_text()
+    (tmp_path / "files" / "current.yaml").write_text(same)
+    monkeypatch.setattr(release, "run", lambda *a, **kw: {"cases": 1, "state": "below_bar", "markdown": "dropped"})
+    capsys.readouterr()
+    assert rehearsal.grade_step("drift") == 1
+    assert f"event=eval-drift-below-bar release={rehearsal.release_id(same)}" in capsys.readouterr().out

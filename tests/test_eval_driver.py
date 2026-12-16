@@ -69,7 +69,10 @@ def test_a_seeded_case_runs_from_its_phase_and_the_test_approver_decides_as_peop
         for _ in range(300):  # a background run; under a loaded test machine it can take a while
             c.post(f"/internal/evals/features/{fid}/drive", json={"decisions": driver.decisions_for(case),
                                                                          "max_steps": 1}, headers=auth).json()
-            decided = [d for d in engine.view(fid).get("gate_decisions") or [] if d.get("gate") == "g2"]
+            try:
+                decided = [d for d in engine.view(fid).get("gate_decisions") or [] if d.get("gate") == "g2"]
+            except KeyError:  # its first state isn't saved yet
+                decided = []
             if decided and not engine.is_running(fid):  # settled: nothing runs on after the test's settings go
                 break
             time.sleep(0.1)

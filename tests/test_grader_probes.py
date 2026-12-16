@@ -75,6 +75,22 @@ def test_the_grader_probes_a_sample_within_its_daily_budget_and_flags_a_critic_b
     production.run_once("http://tool", k, production.DirStore(tmp_path), **kw)
     assert calls["n"] <= 30  # nothing new, and today's budget is spent
 
+    missed = out["causes"]["grader"]  # every probe miss is a proposed case, guessed as the critic's (grader)
+    assert missed["cases"] == spec["planted"] and missed["settled"] == 0
+    assert missed["where"] == {"FARM/spec": spec["planted"]}
+
+
+def test_a_persons_ruling_settles_the_cause_and_a_rejected_case_isnt_a_failure():
+    state: dict = {}
+    base = {**_case(0, "revise").as_dict(), "status": "passed"}
+    for i in (1, 2, 3):
+        production.take(state, {**base, "id": f"c{i}"})  # the critic passed what people sent back
+    assert production.causes(state) == {"grader": {"cases": 3, "settled": 0, "where": {"FARM/spec": 3}}}
+    production.take(state, {**base, "id": "c1", "curation": {"decision": "accept", "cause": "prompt"}})
+    production.take(state, {**base, "id": "c2", "curation": {"decision": "reject", "reason": "stub"}})
+    assert production.causes(state) == {"grader": {"cases": 1, "settled": 0, "where": {"FARM/spec": 1}},
+                                        "prompt": {"cases": 1, "settled": 1, "where": {"FARM/spec": 1}}}
+
 
 def test_a_critic_below_floor_adds_scrutiny_in_the_tool(engine, monkeypatch):
     monkeypatch.setenv("VALXEL_GRADER_KEY", KEY)
@@ -99,3 +115,13 @@ def test_a_critic_below_floor_adds_scrutiny_in_the_tool(engine, monkeypatch):
     approve(engine, fid, "g1")
     [g2] = [p for p in engine.pending(fid) if p.get("gate") == "g2"]
     assert g2["confidence"]["quick_read"] is False and "caught 40% of planted defects" in g2["confidence"]["says"]
+
+
+def test_the_governance_canary_share_is_counted_apart_and_its_floor_is_the_products():
+    state: dict = {}
+    canary = {**_case(1).as_dict(), "ctx": {"governance_variant": "canary"}}
+    production.take(state, canary)
+    production.take(state, _case(2).as_dict())
+    assert set(state["metrics"]) == {"FARM/spec", "FARM/spec@canary"}
+    state["probes"] = {"FARM/spec@canary": {"planted": 20, "caught": 2}, "FARM/spec": {"planted": 20, "caught": 19}}
+    assert production.below_floor(state, 0.8) == {"FARM/spec": 0.1}

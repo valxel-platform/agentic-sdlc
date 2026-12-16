@@ -108,9 +108,16 @@ dependency's code:
 A feature started in the shared lane itself runs the same pipeline, but its release only
 publishes packages. Consuming products adopt the new version through their own features.
 
-**What the tool keeps** (`config/registry.yaml`): for each product, the org and governance repo
-to read, its data class (which decides the model providers that may see its data) and its API
-workspace. It also keeps the platform limits a product may tighten but never loosen.
+**What the deployment's registry keeps** (`registry.yaml` in its registry repo, `VALXEL_REGISTRY_REPO`;
+reread within a minute of a change): for each product, the org and governance repo to read and the
+ref new features pin, its data class (which decides the model providers that may see its data) and
+its API workspace. It also keeps the platform limits a product may tighten but never loosen.
+
+A governance change is the product's release: its pull request gets a `valxel / product evals`
+check, and once merged it can reach a share of new features first. Set `canary_ref` (the new commit)
+and `canary_percent` (0-100) on the product's entry; that share pins it, and the tool's grader shows
+their results beside the rest (`<product>/<phase>@canary`). When they hold up, set `ref` to the new
+commit and remove the canary. Hotfixes always pin `ref`.
 
 **What each product org keeps** (its `governance` repo):
 

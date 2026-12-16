@@ -525,8 +525,11 @@ class FeatureEngine(WatchingMixin, RoadmapMixin, OperationsMixin, CostsMixin, Re
             seq = self.index.next_number(product_id)
             feature_id = f"{product_id}-FEAT-{seq}"
             self.index.add(feature_id, product_id, title, seq, workspace=self.workspace_of_product(product_id))
+        gov_variant, pins = self._governance_pins(feature_id, product_id, track, snap.pins)
         inp = {"feature_id": feature_id, "product_id": product_id, "title": title, "description": description,
-               "created_by": created_by, "simulate_faults": dict(simulate_faults or {}), "governance": snap.pins,
+               "created_by": created_by, "simulate_faults": dict(simulate_faults or {}), "governance": pins,
+               # A share of a product's new features pins its merged governance change first (canary_ref).
+               "governance_variant": gov_variant,
                "related_features": similar, "not_duplicate_reason": not_duplicate_reason.strip(),
                "initiative_id": initiative_id, "track": track, "hotfix": dict(hotfix or {}), "pilot": bool(pilot),
                "profile": profile, "profile_note": safe_note, "ship": ship,
@@ -648,6 +651,13 @@ class FeatureEngine(WatchingMixin, RoadmapMixin, OperationsMixin, CostsMixin, Re
 
             raise InvalidDecision(f"{product_id} has no on-call to page for its incidents: add its PagerDuty "
                                   "service's Events API v2 key to VALXEL_PAGERDUTY_ROUTING_KEYS, then approve G6")
+
+    def _governance_pins(self, feature_id: str, product_id: str, track: str, pins: dict) -> tuple[str, dict]:
+        """("canary", the canary commit's pins) for the product's canary share (ADR 0018); ("", pins) else."""
+        if self.services.governance_variant(feature_id, product_id, track) != "canary":
+            return "", pins
+        canary = self.services.governance.current_pins(product_id, canary=True)
+        return "canary", self.services.snapshot(product_id, canary).pins
 
     def decide(self, feature_id: str, interrupt_id: str, decision: dict, *, background: bool = False,
                update: dict | None = None) -> dict:

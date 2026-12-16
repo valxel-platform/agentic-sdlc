@@ -90,6 +90,7 @@ class FeatureState(TypedDict, total=False):
     pilot: bool  # measured in the pilot report, with the shadow modes on
     attachments: list  # files attached at intake (valxel_sdlc.attachments), under the feature's artifacts
     config_variant: str  # "canary": the feature's agents run with the candidate config (services.default_canary)
+    governance_variant: str  # "canary": the feature pinned its product's canary_ref (ADR 0018)
 
     # Written by single nodes or by parallel branches through reducers
     token_budget_usd: Annotated[float, last]  # an escalation can raise it

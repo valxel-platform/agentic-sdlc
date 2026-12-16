@@ -121,6 +121,17 @@ class Services:
             return ""
         return "canary" if int(hashlib.sha1(feature_id.encode(), usedforsecurity=False).hexdigest(), 16) % 100 < c.percent else ""
 
+    def governance_variant(self, feature_id: str, product_id: str, track: str = "standard") -> str:
+        """"canary" for the share of a product's new features that pin its canary_ref (a merged governance
+        change, before everyone moves to it; ADR 0018); "" for the rest and for hotfixes."""
+        import hashlib
+
+        g = self.settings.entry(product_id).governance
+        if not g.canary_ref or not g.canary_percent or track == "hotfix":
+            return ""
+        h = int(hashlib.sha1(f"governance:{feature_id}".encode(), usedforsecurity=False).hexdigest(), 16)
+        return "canary" if h % 100 < g.canary_percent else ""
+
     def runtime_for(self, role: str, variant: str = "") -> AgentRuntime:
         stack = self._stack(variant)
         kind = stack.settings.role(role).runtime

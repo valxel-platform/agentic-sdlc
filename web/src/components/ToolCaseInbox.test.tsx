@@ -18,6 +18,7 @@ const flagged: ToolCaseProposal = {
   status: "passed",
   label: { decision: "revise" },
   why: ["critic_false_pass"],
+  cause: "grader",
   flagged_at: "2026-12-16T10:00:00Z",
   output: "# Spec",
 };
@@ -41,6 +42,26 @@ describe("ToolCaseInbox", () => {
     expect(apiMock.curateToolCase).not.toHaveBeenCalled();
     await userEvent.type(screen.getByLabelText("Reason for FARM-FEAT-2 spec"), "people were right");
     await userEvent.click(screen.getByRole("button", { name: "Relabel" }));
-    expect(apiMock.curateToolCase).toHaveBeenCalledWith("c2", "relabel", "people were right", "approve");
+    expect(apiMock.curateToolCase).toHaveBeenCalledWith(
+      "c2",
+      "relabel",
+      "people were right",
+      "approve",
+      "grader",
+    );
+  });
+
+  it("groups the flagged cases by cause and sends the owner's reading of one", async () => {
+    apiMock.toolCaseProposals.mockResolvedValue([
+      flagged,
+      { ...flagged, id: "c3", feature_id: "FARM-FEAT-3", cause: "" },
+    ]);
+    apiMock.curateToolCase.mockResolvedValue({});
+    render(<ToolCaseInbox />);
+    expect(await screen.findByText(/By cause: a check or the critic 1, not yet known 1/)).toBeInTheDocument();
+    await userEvent.selectOptions(screen.getByLabelText("What FARM-FEAT-2 spec was about"), "prompt");
+    expect(screen.getByText(/By cause: the agents' instructions 1, not yet known 1/)).toBeInTheDocument();
+    await userEvent.click(screen.getAllByRole("button", { name: "Accept" })[0]);
+    expect(apiMock.curateToolCase).toHaveBeenCalledWith("c2", "accept", "", "", "prompt");
   });
 });

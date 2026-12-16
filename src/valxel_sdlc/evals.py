@@ -710,13 +710,17 @@ class Langfuse:
 CURATIONS = ("accept", "relabel", "reject")
 
 
-def propose(store, case_id: str, why: list[str]) -> bool:
+def propose(store, case_id: str, why: list[str], cause: str = "") -> bool:
     """The grader flags a stored case for a person; it decides nothing. A case a person already
-    curated isn't flagged again. False for an unknown or curated case."""
+    curated isn't flagged again. False for an unknown or curated case. `cause` is the grader's guess
+    at what the failure was about (lessons.CAUSES); the person settles it when they curate."""
+    from .lessons import CAUSES
+
     hit = [c for c in store.cases(labeled=False) if c.id == case_id]
     if not hit or hit[0].curation:
         return False
-    store.amend(case_id, {"proposal": {"why": [str(w) for w in why][:5], "at": now()}})
+    store.amend(case_id, {"proposal": {"why": [str(w) for w in why][:5], "at": now(),
+                                       "cause": cause if cause in CAUSES else ""}})
     return True
 
 
@@ -726,9 +730,16 @@ def proposals(store) -> list[EvalCase]:
                   key=lambda c: c.proposal.get("at", ""))
 
 
-def curate(store, case_id: str, decision: str, by: str, reason: str = "", label_decision: str = "") -> EvalCase:
+def curate(store, case_id: str, decision: str, by: str, reason: str = "", label_decision: str = "",
+           cause: str = "") -> EvalCase:
     """A person's ruling on a flagged case: accept it as labelled, relabel it (what people should have
-    decided), or reject it (it isn't replayed). Recorded with who and why."""
+    decided), or reject it (it isn't replayed). Recorded with who and why, and, unless rejected, what
+    the failure was about (its cause, ADR 0018): only `prompt` failures become lessons; the rest need a
+    fix in the tool. Without one, the grader's guess stands."""
+    from .lessons import CAUSES
+
+    if cause and cause not in CAUSES:
+        raise ValueError(f"cause must be one of {', '.join(CAUSES)}")
     if decision not in CURATIONS:
         raise ValueError(f"decision must be one of {', '.join(CURATIONS)}")
     if decision == "relabel" and label_decision not in ("approve", "revise", "reject"):
@@ -736,6 +747,9 @@ def curate(store, case_id: str, decision: str, by: str, reason: str = "", label_
     if decision != "accept" and not reason.strip():
         raise ValueError("say why")
     changes: dict = {"curation": {"decision": decision, "by": by, "at": now(), "reason": reason.strip()}}
+    if decision != "reject":
+        hit = [c for c in store.cases(labeled=False) if c.id == case_id]
+        changes["curation"]["cause"] = cause or (hit[0].proposal.get("cause", "") if hit else "")
     if decision == "relabel":
         changes["label"] = {"decision": label_decision, "reason": reason.strip(), "curated_by": by}
     got = store.amend(case_id, changes)

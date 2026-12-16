@@ -32,7 +32,7 @@ Nothing is in production yet, so the target design can be built now rather than 
 Follow ADR 0017's architecture, not its code. The tool is the system under test, as deployed; a
 grader beside it grades what it produces.
 
-**One repository, one image, a separate deployment.** `valxel evals grader` runs from the tool's image
+**One repository, one image, a separate deployment.** `valxel grader` runs from the tool's image
 with its own service account and the eval gateway's key, in production and in the staging and
 rehearsal installs. CODEOWNERS covers the eval paths, a seams rule keeps the grader from importing
 the tool's write paths, and CI refuses a pull request that changes both model-steering files and eval
@@ -82,7 +82,10 @@ rate never skips a person.
 database, the running release's images, the synthetic locked cases and the eval gateway. It also
 scores newly accepted cases so the next candidate has something to compare with. On demand, a person
 starts it through a workflow. A drop past `max_drop` raises an alarm and a tracker item; nothing
-changes automatically.
+changes automatically. As built (platform-foundation): the weekly CronJob `release-drift`; on demand,
+the `eval drift` workflow writes a request to the `release/valxel-drift` branch and Flux runs the same
+job once (`release-drift-now`); a drop fails the job and prints `event=eval-drift-below-bar`, which the
+tools cluster's event alarm watches (its `docs/heartbeats.md`). A person opens the tracker item.
 
 **Per product.** A product's governance (constitution, lessons) is pinned per feature at intake, so
 merging its governance pull request is the product's release; no tool deploy. The grader posts a
@@ -92,7 +95,12 @@ cases, in production's evals deployment, scoped to its workspace (its cases neve
 change to the product's flow (gates, approvers, loop limits) runs a product rehearsal against the
 database copy with the running release's images. After the merge, a share of new features pin the
 new commit first (`canary_variant` gains a governance option), the production grader compares them
-per product, then all move. Floors and the "critic below floor" warning are per product.
+per product, then all move. Floors and the "critic below floor" warning are per product. As built: the
+product's registry entry takes `canary_ref` and `canary_percent`; that share of new features (not
+hotfixes) pins `canary_ref` and carries `governance_variant: canary`, the grader reports them as
+`<product>/<phase>@canary` beside the rest, and a canary share below the floor adds scrutiny to the
+product's phase. Everyone moves when a person sets `ref` to the new commit and clears the canary,
+in the registry, which the tool rereads within a minute.
 
 **Isolated installs.** Staging (its own cluster, brought up per release) and the rehearsal-style
 installs in the tools cluster (a database copy or an empty database) allow seeding and the test
@@ -105,6 +113,9 @@ and rule failures become proposed cases in an inbox; a person accepts, relabels 
 decision, with their identity). Accepted cases are split by hash: a locked share for comparisons only,
 the rest for development. A nightly job groups failures by cause (`prompt`, `grader`, `tool`,
 `context`, `control`, `model`); only `prompt` causes become lessons in prompts, the rest tracker items.
+As built: the grader guesses a cause from its rules (the critic's misses are `grader`, an escalation
+`control`); the owner settles it when curating, and the grader's report groups failures by cause,
+product and phase on every run, the owners' inbox likewise. Lessons carry the distiller's cause.
 Whatever proposes fixes (the lesson distiller, later an optimizer) sees the development split only.
 Every fix is a change and goes through the offline evals.
 

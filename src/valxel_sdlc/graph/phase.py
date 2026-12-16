@@ -143,6 +143,7 @@ def feature_ctx(services, state: FeatureState, phase: str) -> dict:
         # Safe mode on this phase: a second critic beside the critic (valxel_sdlc.safe_mode).
         "safe_mode": safe_mode.phase_on(services, state["product_id"], phase),
         "config_variant": state.get("config_variant", ""),
+        "governance_variant": state.get("governance_variant", ""),  # the grader compares the canary share
         "simulate_faults": dict(state.get("simulate_faults") or {}),
         "reopened": list(state.get("reopened") or []),  # documents build has sent back (gates.reopen)
         "tasks": list(state.get("tasks") or []),

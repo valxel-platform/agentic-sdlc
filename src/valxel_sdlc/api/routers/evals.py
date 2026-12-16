@@ -37,6 +37,7 @@ def build(ctx: SimpleNamespace) -> APIRouter:
         store = ctx.eng().services.evals
         return [{"id": c.id, "product_id": c.product_id, "feature_id": c.feature_id, "phase": c.phase,
                  "status": c.status, "label": c.label, "why": c.proposal.get("why", []),
+                 "cause": c.proposal.get("cause", ""),
                  "flagged_at": c.proposal.get("at", ""), "output": c.output[:4000]}
                 for c in (evals.proposals(store) if store is not None else [])]
 
@@ -51,7 +52,8 @@ def build(ctx: SimpleNamespace) -> APIRouter:
             raise HTTPException(404, "No such flagged case")
         try:
             got = evals.curate(store, case_id, str(body.get("decision") or ""), user.login,
-                               str(body.get("reason") or ""), str(body.get("label_decision") or ""))
+                               str(body.get("reason") or ""), str(body.get("label_decision") or ""),
+                               str(body.get("cause") or ""))
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         return {"id": got.id, "curation": got.curation, "label": got.label}

@@ -342,7 +342,8 @@ def create_app(engine: FeatureEngine | None = None, auth: AuthConfig | None = No
         store = state["engine"].services.evals
         body = await request.json()
         flagged = [p["case_id"] for p in (body.get("proposals") or [])[:100]
-                   if store is not None and evals.propose(store, str(p.get("case_id", "")), list(p.get("why") or []))]
+                   if store is not None and evals.propose(store, str(p.get("case_id", "")), list(p.get("why") or []),
+                                                    str(p.get("cause") or ""))]
         return JSONResponse({"flagged": flagged})
 
     @app.post("/internal/grader/floors", include_in_schema=False)

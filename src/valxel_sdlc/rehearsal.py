@@ -350,8 +350,12 @@ def grade_step(source: str) -> int:
     (WORK / "eval-graded.json").write_text(json.dumps(v, default=str))
     record("evals-graded", True, started, cases=v["cases"], state=v["state"])
     print(v["markdown"], flush=True)
-    # Drift has no release to stop: a drop fails the job, so the cluster's failed-job alarm says so.
-    return 1 if source == "drift" and v["state"] == "below_bar" else 0
+    if source == "drift" and v["state"] == "below_bar":
+        # Drift has no release to stop: this line is the tools cluster's event alarm (platform-foundation
+        # docs/heartbeats.md), and the job fails.
+        print(f"event=eval-drift-below-bar release={release_id(candidate)}", flush=True)
+        return 1
+    return 0
 
 
 def _in_process(client):

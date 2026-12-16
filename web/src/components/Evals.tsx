@@ -391,6 +391,18 @@ const WHY: Record<string, string> = {
   critic_false_pass: "the critic passed it; people sent it back",
   critic_false_fail: "the critic escalated it; people approved it",
   invented_location: "the critic pointed at something the document doesn't have",
+  probe_miss: "the critic missed a section removed on purpose",
+};
+
+/** What a failure was about (ADR 0018). Only the agents' instructions become lessons; the rest need a
+ * fix in the tool, so a tracker item. */
+const CAUSES: Record<string, string> = {
+  prompt: "the agents' instructions",
+  context: "information the agents lacked",
+  tool: "a tool or integration",
+  control: "the flow, its retries or limits",
+  model: "the model",
+  grader: "a check or the critic",
 };
 
 /** The tool's own case inbox (ADR 0018): cases of the tool's agents its grader flagged. Accept keeps the
@@ -398,6 +410,7 @@ const WHY: Record<string, string> = {
 export function ToolCaseInbox() {
   const [cases, setCases] = useState<ToolCaseProposal[] | null>(null);
   const [reasons, setReasons] = useState<Record<string, string>>({});
+  const [causes, setCauses] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const load = useCallback(() => {
@@ -419,7 +432,8 @@ export function ToolCaseInbox() {
     setBusy(c.id);
     setError("");
     try {
-      await api.curateToolCase(c.id, decision, reason, decision === "relabel" ? people : "");
+      const cause = decision === "reject" ? "" : causes[c.id] || c.cause;
+      await api.curateToolCase(c.id, decision, reason, decision === "relabel" ? people : "", cause);
       load();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -435,7 +449,20 @@ export function ToolCaseInbox() {
       </h2>
       <p className="small muted">
         Cases the grader flagged in the tool's own agents' work. Accept keeps a case as people labelled it;
-        relabel flips what they decided; reject keeps it out of the evals.
+        relabel flips what they decided; reject keeps it out of the evals. Say what each failure was about:
+        only the agents' instructions become lessons; anything else needs a fix in the tool, so open a tracker
+        item.
+      </p>
+      <p className="small">
+        By cause:{" "}
+        {Object.entries(
+          cases.reduce<Record<string, number>>((n, c) => {
+            const k = causes[c.id] || c.cause || "not yet known";
+            return { ...n, [k]: (n[k] || 0) + 1 };
+          }, {}),
+        )
+          .map(([k, n]) => `${CAUSES[k] || k} ${n}`)
+          .join(", ")}
       </p>
       {error && (
         <p className="error-note" role="alert">
@@ -458,6 +485,21 @@ export function ToolCaseInbox() {
                   onChange={(e) => setReasons({ ...reasons, [c.id]: e.target.value })}
                   aria-label={`Reason for ${c.feature_id} ${c.phase}`}
                 />
+              </label>
+              <label className="small">
+                About
+                <select
+                  value={causes[c.id] || c.cause}
+                  onChange={(e) => setCauses({ ...causes, [c.id]: e.target.value })}
+                  aria-label={`What ${c.feature_id} ${c.phase} was about`}
+                >
+                  {!c.cause && <option value="">not yet known</option>}
+                  {Object.entries(CAUSES).map(([k, label]) => (
+                    <option key={k} value={k}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
               </label>
               <button
                 type="button"

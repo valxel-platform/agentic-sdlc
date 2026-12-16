@@ -134,6 +134,9 @@ class RepoPointer:
     org: str
     repo: str
     ref: str = "main"
+    # Governance only (ADR 0018): a new commit a share of new features pin first, before `ref` moves to it.
+    canary_ref: str = ""
+    canary_percent: int = 0
 
     @property
     def full_name(self) -> str:
@@ -361,6 +364,13 @@ def config_file(cfg_dir: Path | str, name: str) -> Path:
     return _repo_root() / "config" / name
 
 
+def _percent(pid: str, p: dict) -> int:
+    n = p.get("canary_percent", 0)
+    if not isinstance(n, int) or isinstance(n, bool) or not 0 <= n <= 100 or (n and not p.get("canary_ref")):
+        raise ValueError(f"registry: {pid}'s canary_percent must be a whole number 0-100, with a canary_ref")
+    return n
+
+
 def registry_parts(reg: dict) -> dict[str, Any]:
     """What the tool takes from a registry: its products and shared lanes, workspaces, platform limits
     and inception settings. The registry can change while the tool runs (valxel_sdlc.registry_reload)."""
@@ -368,7 +378,8 @@ def registry_parts(reg: dict) -> dict[str, Any]:
     registry = {
         pid: RegistryEntry(
             product_id=pid,
-            governance=RepoPointer(org=p["org"], repo=p.get("repo", f"{pid.lower()}-governance"), ref=p.get("ref", "main")),
+            governance=RepoPointer(org=p["org"], repo=p.get("repo", f"{pid.lower()}-governance"), ref=p.get("ref", "main"),
+                                   canary_ref=str(p.get("canary_ref") or ""), canary_percent=_percent(pid, p)),
             data_class=p["data_class"],
             workspace=p["workspace"],
             kind=p.get("kind", "product"),

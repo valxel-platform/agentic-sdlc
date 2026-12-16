@@ -7,7 +7,10 @@ that need no model and keeps each product's pair metrics:
                   reason); a phase that escalated; people overturning the critic either way
   pair metrics    per product and phase: cases, first-time approvals, escalations, the critic
                   passing what people sent back (a false pass) or blocking what they approved
-  proposed cases  overturns and invented reasons, for a person to accept into the cases (T-207)
+  proposed cases  overturns, invented reasons and probe misses, for a person to accept into the cases
+                  (T-207), each with the grader's guess at its cause, which the person settles
+  causes          failures grouped by cause (lessons.CAUSES) per product and phase, in the report:
+                  only `prompt` ones become lessons; the rest need a fix in the tool (a tracker item)
 
 Nothing here changes a result. Its state (the cursor, the counters, the proposals) and its report are
 the grader's own, in its state directory.
@@ -26,6 +29,11 @@ log = logging.getLogger(__name__)
 STATE = "grader/production.json"
 REPORT = "grader/production-report.json"
 MAX_PROPOSALS = 500
+# The grader's guess at a failure's cause from what its rules saw. The critic and the checks are the
+# grader of the writer's work, so their misses are `grader`; an escalation is the flow's (`control`).
+# A person curating the case settles it; `prompt`, `context`, `tool` and `model` take a person's reading.
+CAUSE_OF = {"invented_location": "grader", "critic_false_pass": "grader", "critic_false_fail": "grader",
+            "probe_miss": "grader", "escalated": "control"}
 
 
 def rules(case: dict) -> list[str]:
@@ -49,7 +57,7 @@ def rules(case: dict) -> list[str]:
 def take(state: dict, case: dict) -> None:
     """Count one written case into the state. A case is written again when it's labelled: only its
     latest version counts (state['seen'] keeps what each id added)."""
-    key = f"{case.get('product_id')}/{case.get('phase')}"
+    key = _key(case)
     found = rules(case)
     labelled = people_approved_of(case)
     mine = {"labelled": labelled is not None, "first_time": labelled is True, **{f: True for f in found}}
@@ -60,10 +68,26 @@ def take(state: dict, case: dict) -> None:
     counts["cases"] = counts.get("cases", 0) + (0 if before else 1)
     state["seen"][case["id"]] = mine
     if {"invented_location", "critic_false_pass", "critic_false_fail"} & set(found):
-        props = state.setdefault("proposals", [])
-        if all(p["case_id"] != case["id"] for p in props) and len(props) < MAX_PROPOSALS:
-            props.append({"case_id": case["id"], "product_id": case.get("product_id"), "phase": case.get("phase"),
-                          "why": [f for f in found if f != "escalated"]})
+        _propose(state, case, [f for f in found if f != "escalated"])
+    cur = case.get("curation") or {}
+    for p in state.get("proposals") or []:  # a person's ruling, once it comes back through the feed
+        if p["case_id"] == case["id"] and cur:
+            p["cause"] = "" if cur.get("decision") == "reject" else (cur.get("cause") or p.get("cause", ""))
+            p["curated"] = True
+
+
+def _key(case: dict) -> str:
+    """product/phase, and @canary for a feature that pinned its product's governance canary (ADR 0018):
+    the report shows the two side by side, so a person sees the change's effect before everyone moves."""
+    canary = (case.get("ctx") or {}).get("governance_variant") == "canary"
+    return f"{case.get('product_id')}/{case.get('phase')}" + ("@canary" if canary else "")
+
+
+def _propose(state: dict, case: dict, why: list[str]) -> None:
+    props = state.setdefault("proposals", [])
+    if all(p["case_id"] != case["id"] for p in props) and len(props) < MAX_PROPOSALS:
+        props.append({"case_id": case["id"], "product_id": case.get("product_id"), "phase": case.get("phase"),
+                      "why": why, "cause": next((CAUSE_OF[w] for w in why if w in CAUSE_OF), "")})
 
 
 def sample(case_id: str, percent: float) -> bool:
@@ -84,7 +108,7 @@ def probe_case(state: dict, case: dict, services, budget: dict, percent: float, 
     done = state.setdefault("probed", [])
     if services is None or case["id"] in done or not sample(case["id"], percent) or people_approved_of(case) is None:
         return
-    c, key = EvalCase.from_dict(case), f"{case.get('product_id')}/{case.get('phase')}"
+    c, key = EvalCase.from_dict(case), _key(case)
     counts = state.setdefault("probes", {}).setdefault(key, {})
     defects = probes.defects(c.phase)
     calls = 1 + (2 if people_approved_of(case) and defects else 0)
@@ -102,6 +126,8 @@ def probe_case(state: dict, case: dict, services, budget: dict, percent: float, 
 
     d = defects[int(hashlib.sha256(case["id"].encode()).hexdigest(), 16) % len(defects)]  # the same on every read
     t = probe(services, c, d)
+    if t is not None and not t["caught"]:
+        _propose(state, case, ["probe_miss"])
     if t is not None:
         counts["planted"] = counts.get("planted", 0) + 1
         counts["caught"] = counts.get("caught", 0) + int(t["caught"])
@@ -119,11 +145,12 @@ def below_floor(state: dict, floor: float | None) -> dict[str, float]:
 
     if floor is None:
         return {}
-    out = {}
+    out: dict[str, float] = {}
     for key, c in (state.get("probes") or {}).items():
         n, k = c.get("planted", 0), c.get("caught", 0)
         if n and bounds(k, n)[1] < floor:
-            out[key] = round(k / n, 4)
+            plain = key.removesuffix("@canary")  # the tool adds scrutiny per product and phase: either share
+            out[plain] = min(out.get(plain, 1.0), round(k / n, 4))
     return out
 
 
@@ -154,7 +181,23 @@ def report(state: dict) -> dict:
                        "false_rejection_rate": round(c["rejected"] / c["valid"], 4) if c.get("valid") else None,
                        "invented_location": c.get("invented", 0)}
     return {"cursor": state.get("cursor", 0), "metrics": out, "critic": critic,
-            "below_floor": state.get("below_floor") or {}, "proposals": len(state.get("proposals") or [])}
+            "below_floor": state.get("below_floor") or {}, "proposals": len(state.get("proposals") or []),
+            "causes": causes(state)}
+
+
+def causes(state: dict) -> dict[str, dict]:
+    """Failures grouped by cause: {cause: {"cases": n, "settled": n people ruled on, "where": {product/phase: n}}}.
+    A rejected case isn't a failure; a case with no cause yet is under ''."""
+    out: dict[str, dict] = {}
+    for p in state.get("proposals") or []:
+        if p.get("curated") and not p.get("cause"):
+            continue  # rejected
+        g = out.setdefault(p.get("cause") or "", {"cases": 0, "settled": 0, "where": {}})
+        g["cases"] += 1
+        g["settled"] += int(bool(p.get("curated")))
+        key = f"{p.get('product_id')}/{p.get('phase')}"
+        g["where"][key] = g["where"].get(key, 0) + 1
+    return dict(sorted(out.items()))
 
 
 CASES = "grader/cases.json"

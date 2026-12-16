@@ -89,18 +89,23 @@ def test_flagged_cases_wait_for_an_owner_who_accepts_relabels_or_rejects(engine,
     store.label("F1", "spec", {"decision": "approve"})
     auth = {"Authorization": "Bearer " + feed.token(bytes.fromhex(KEY))}
     with TestClient(create_app(engine, auth=AuthConfig(mode="dev", secret=SECRET), web_dist=None)) as c:
-        props = {"proposals": [{"case_id": f"c{i}", "why": ["critic_false_pass"]} for i in (1, 2, 3, 9)]}
+        props = {"proposals": [{"case_id": f"c{i}", "why": ["critic_false_pass"], "cause": "grader"}
+                               for i in (1, 2, 3, 9)]}
         assert c.post("/internal/grader/proposals", json=props).status_code == 401
         assert c.post("/internal/grader/proposals", json=props, headers=auth).json()["flagged"] == ["c1", "c2", "c3"]
         sign_in(c, "dev")
-        assert [p["id"] for p in c.get("/api/evals/proposals").json()] == ["c1", "c2", "c3"]
+        listed = c.get("/api/evals/proposals").json()
+        assert [p["id"] for p in listed] == ["c1", "c2", "c3"] and {p["cause"] for p in listed} == {"grader"}
         assert c.post("/api/evals/proposals/c2", json={"decision": "reject"}).status_code == 422  # say why
         rejected = c.post("/api/evals/proposals/c2", json={"decision": "reject", "reason": "a flaky stub"})
         assert rejected.status_code == 200
         r = c.post("/api/evals/proposals/c3", json={"decision": "relabel", "label_decision": "revise",
                                                     "reason": "the critic was right"}).json()
         assert r["label"]["decision"] == "revise" and r["curation"]["by"] == "dev"
-        assert c.post("/api/evals/proposals/c1", json={"decision": "accept"}).status_code == 200
+        assert r["curation"]["cause"] == "grader"  # the grader's guess stands unless the person says otherwise
+        assert c.post("/api/evals/proposals/c1", json={"decision": "accept", "cause": "luck"}).status_code == 422
+        r = c.post("/api/evals/proposals/c1", json={"decision": "accept", "cause": "prompt"}).json()
+        assert r["curation"]["cause"] == "prompt"
         assert c.get("/api/evals/proposals").json() == []
         assert c.post("/internal/grader/proposals", json=props, headers=auth).json()["flagged"] == []  # ruled on
     picked = {x.id for x in store.cases(phases=("spec",))}
