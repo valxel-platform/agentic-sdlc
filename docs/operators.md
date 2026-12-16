@@ -842,6 +842,14 @@ images whenever a CVE is published; an EventBridge rule on `Inspector2 Finding` 
 running images open incidents for the component (critical with a fix: sev2), and a closed finding
 resolves its signal.
 
+**Threats in what runs are signals too.** With GuardDuty on in a data plane account (EKS Runtime
+Monitoring for the clusters), a second EventBridge rule on `GuardDuty Finding` sends findings to the
+same `POST /api/signals/inspector` with the same account token. High findings open sev2 incidents and
+critical ones sev1; an EKS workload or ECS task names its component, and an archived finding resolves
+its signal. Findings on an access key, a bucket or the account name no component: they are kept as
+unmatched signals, with the reason, for someone to map. One sender alone never lets the tool act
+by itself (`min_sources`), so a GuardDuty finding pages on-call rather than starting a rollback.
+
 ## Models: more than one vendor
 
 Every role in `config/models.yaml` names a runtime and a model, so a stage's contract (its prompt

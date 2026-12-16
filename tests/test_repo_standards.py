@@ -430,6 +430,17 @@ def test_semgrep_runs_with_metrics_off_and_gitleaks_says_what_it_found():
         assert "--verbose" in rs.standard_file(name)
 
 
+def test_the_managed_security_workflow_scans_infrastructure_code_for_the_iac_suite():
+    import yaml
+
+    job = yaml.safe_load(rs.standard_file("security.yml"))["jobs"]["iac"]
+    steps = job["steps"]
+    assert any("trivy config" in (s.get("run") or "") and "--exit-code 0" in s["run"] for s in steps)
+    [upload] = [s for s in steps if "upload-sarif" in (s.get("uses") or "")]
+    assert upload["with"]["category"] == "iac" and upload["if"] == "always()"
+    assert job["permissions"]["security-events"] == "write"
+
+
 def test_the_managed_workflows_are_prettier_clean():
     """Repos with `prettier --check .` (template-web, template-acceptance) check these files too:
     one space before an inline comment, as Prettier writes YAML."""

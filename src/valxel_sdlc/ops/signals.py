@@ -251,6 +251,47 @@ def from_inspector(event: dict) -> list[dict]:
     }]
 
 
+
+def from_guardduty(event: dict) -> list[dict]:
+    """A threat Amazon GuardDuty found in an account, as EventBridge delivers it: activity, not a
+    known hole (that's Inspector). Runtime findings on an EKS workload or an ECS task name their
+    component; others (an access key, a bucket, the account) name none and are kept as unmatched
+    until someone maps them. Critical is sev1, high sev2; an archived finding resolves its signal.
+    shortcut: medium and low findings are left to GuardDuty's console; count them once tuned."""
+    if event.get("detail-type") != "GuardDuty Finding":
+        return []
+    d = event.get("detail") or {}
+    try:
+        score = float(d.get("severity") or 0)
+    except (TypeError, ValueError):
+        return []
+    if score < 7:
+        return []
+    res = d.get("resource") or {}
+    workload = ((res.get("kubernetesDetails") or {}).get("kubernetesWorkloadDetails") or {})
+    containers = (((res.get("ecsClusterDetails") or {}).get("taskDetails") or {}).get("containers") or [{}])
+    component = str(workload.get("name") or containers[0].get("name") or "")
+    region = str(d.get("region") or event.get("region") or "")
+    fid = str(d.get("id") or "")
+    kind = str(d.get("type") or "")
+    archived = bool((d.get("service") or {}).get("archived"))
+    return [{
+        "source": "guardduty", "category": "security", "status": "resolved" if archived else "firing",
+        "product_id": "", "component": component, "env": "production",
+        "severity": "sev1" if score >= 9 else "sev2",
+        "title": f"{component or res.get('resourceType') or 'account'}: {kind or d.get('title', '')}",
+        "detail": (f"{d.get('title', '')}. {d.get('description', '')}")[:4000],
+        "fingerprint": f"guardduty:{d.get('arn') or fid}",
+        "url": (f"https://{region}.console.aws.amazon.com/guardduty/home?region={region}#/findings?fId={fid}"
+                if region and fid else ""),
+        "at": str(d.get("updatedAt") or event.get("time") or now()),
+        "labels": {"finding_type": kind, "resource_type": str(res.get("resourceType") or ""),
+                   "cluster": str((res.get("eksClusterDetails") or res.get("ecsClusterDetails") or {})
+                                  .get("name") or ""),
+                   "namespace": str(workload.get("namespace") or ""), "region": region,
+                   "account": str(event.get("account", ""))},
+    }]
+
 # ---------------------------------------------------------------- Google Cloud (ADR 0010, CP-206)
 def _valxel_line(text: str) -> tuple[dict[str, str], str]:
     """The `valxel product=.. feature=.. resource=.. env=.. consumers=a,b alarm=.. severity=..` first
