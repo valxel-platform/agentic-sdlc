@@ -56,3 +56,38 @@ def fetch(base_url: str, after: int, k: bytes, opener=urllib.request.urlopen) ->
     req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token(k)}"})  # noqa: S310 - the tool's own URL
     with opener(req, timeout=30) as r:
         return json.loads(r.read())
+
+
+def propose(base_url: str, proposals: list[dict], k: bytes, opener=urllib.request.urlopen) -> list[str]:
+    """Flag cases for the tool's owners (/internal/grader/proposals); the ids the tool took."""
+    url = f"{base_url.rstrip('/')}/internal/grader/proposals"
+    req = urllib.request.Request(url, data=json.dumps({"proposals": proposals}).encode(), method="POST",  # noqa: S310
+                                 headers={"Authorization": f"Bearer {token(k)}", "Content-Type": "application/json"})
+    with opener(req, timeout=30) as r:
+        return list(json.loads(r.read()).get("flagged") or [])
+
+
+def floors(base_url: str, below: dict[str, float], k: bytes, opener=urllib.request.urlopen) -> None:
+    """Tell the tool which products' critics are below their floor (/internal/grader/floors); {} clears it."""
+    url = f"{base_url.rstrip('/')}/internal/grader/floors"
+    req = urllib.request.Request(url, data=json.dumps({"below": below}).encode(), method="POST",  # noqa: S310
+                                 headers={"Authorization": f"Bearer {token(k)}", "Content-Type": "application/json"})
+    with opener(req, timeout=30):
+        pass
+
+
+def requests(base_url: str, k: bytes, opener=urllib.request.urlopen) -> list[dict]:
+    """What the tool asks of the grader (/internal/grader/requests)."""
+    req = urllib.request.Request(f"{base_url.rstrip('/')}/internal/grader/requests",  # noqa: S310
+                                 headers={"Authorization": f"Bearer {token(k)}"})
+    with opener(req, timeout=30) as r:
+        return list(json.loads(r.read()).get("requests") or [])
+
+
+def result(base_url: str, req_id: str, result: dict, k: bytes, opener=urllib.request.urlopen) -> bool:
+    """A request's result, for the tool to act on (/internal/grader/results)."""
+    req = urllib.request.Request(f"{base_url.rstrip('/')}/internal/grader/results", method="POST",  # noqa: S310
+                                 data=json.dumps({"id": req_id, "result": result}).encode(),
+                                 headers={"Authorization": f"Bearer {token(k)}", "Content-Type": "application/json"})
+    with opener(req, timeout=30) as r:
+        return bool(json.loads(r.read()).get("taken"))

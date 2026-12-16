@@ -1256,7 +1256,8 @@ def build_build_subgraph(services):
                                   stub_text=json.dumps({"approve": True, "blocking": [], "notes": [], "score": 0.9}))
                 reviews[tid] = merge_second_opinion(
                     reviews[tid], sres, second.role, services.settings.role(sres.role or second.role).model,
-                    blocking=services.settings.role("reviewer").second_opinion_blocking)
+                    blocking=services.settings.role("reviewer").second_opinion_blocking
+                    or safe_mode.below_floor(services, ctx["product_id"], "build") is not None)
                 tokens, cost = tokens + sres.tokens, cost + sres.cost_usd
             elif second.skipped:
                 reviews[tid]["second_opinion"] = {"skipped": second.skipped}

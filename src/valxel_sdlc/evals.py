@@ -68,6 +68,7 @@ import shutil
 import tempfile
 import threading
 import time
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Protocol
@@ -78,6 +79,7 @@ from .eval_case import (  # noqa: F401  (in the core: the seams' agents keep cas
     INCEPTION_PHASES,
     EvalCase,
     case_from,
+    now,
     people_approved,
 )
 from .secret_scrub import scrub
@@ -125,7 +127,8 @@ def _select(cases, product_id, phases, data_classes, labeled, limit_per_phase, s
         order = sorted(order, key=_tier)
     for c in order:
         if (product_id and c.product_id != product_id) or (phases and c.phase not in phases) \
-                or (data_classes and c.data_class not in data_classes) or (labeled and not c.label):
+                or (data_classes and c.data_class not in data_classes) or (labeled and not c.label) \
+                or (c.curation or {}).get("decision") == "reject":  # a person ruled it out (T-207)
             continue
         if limit_per_phase is not None and seen.get(c.phase, 0) >= limit_per_phase:
             continue
@@ -169,6 +172,17 @@ class InMemoryEvalStore:
     def _wrote(self, case_id: str) -> None:
         self._next += 1
         self._seq[case_id] = self._next
+
+    def amend(self, case_id: str, changes: dict) -> EvalCase | None:
+        """Change a stored case's fields (a proposal, a person's curation): written again, so the feed
+        carries it. None for an unknown case."""
+        with self._lock:
+            c = self._cases.get(case_id)
+            if c is None:
+                return None
+            self._cases[case_id] = c = replace(c, **changes)
+            self._wrote(case_id)
+            return c
 
     def since(self, after: int = 0, limit: int = 200) -> tuple[list[EvalCase], int]:
         with self._lock:
@@ -253,6 +267,15 @@ class PostgresEvalStore:
             cur = conn.execute("DELETE FROM valxel_eval_cases WHERE at < %s AND (%s::text IS NULL OR product_id = %s)",
                                (now - timedelta(days=labeled_days), product_id, product_id))
             return n + (cur.rowcount or 0)
+
+    def amend(self, case_id: str, changes: dict) -> EvalCase | None:
+        with self.pool.connection() as conn:
+            row = conn.execute("SELECT data FROM valxel_eval_cases WHERE id = %s FOR UPDATE", (case_id,)).fetchone()
+            if row is None:
+                return None
+            c = replace(EvalCase.from_dict(dict(row["data"])), **changes)
+            self._put(conn, c)
+            return c
 
     def since(self, after: int = 0, limit: int = 200) -> tuple[list[EvalCase], int]:
         """Cases written (captured or labelled) after `after`, in order, and the cursor to ask from next."""
@@ -680,3 +703,42 @@ class Langfuse:
             except Exception as exc:
                 log.warning("Langfuse: %s not synced: %s", c.id, exc)
         return written
+
+
+# ------------------------------------------------------------------- proposed cases (ADR 0018, T-207)
+
+CURATIONS = ("accept", "relabel", "reject")
+
+
+def propose(store, case_id: str, why: list[str]) -> bool:
+    """The grader flags a stored case for a person; it decides nothing. A case a person already
+    curated isn't flagged again. False for an unknown or curated case."""
+    hit = [c for c in store.cases(labeled=False) if c.id == case_id]
+    if not hit or hit[0].curation:
+        return False
+    store.amend(case_id, {"proposal": {"why": [str(w) for w in why][:5], "at": now()}})
+    return True
+
+
+def proposals(store) -> list[EvalCase]:
+    """Flagged cases no one has curated yet, oldest flag first."""
+    return sorted((c for c in store.cases(labeled=False) if c.proposal and not c.curation),
+                  key=lambda c: c.proposal.get("at", ""))
+
+
+def curate(store, case_id: str, decision: str, by: str, reason: str = "", label_decision: str = "") -> EvalCase:
+    """A person's ruling on a flagged case: accept it as labelled, relabel it (what people should have
+    decided), or reject it (it isn't replayed). Recorded with who and why."""
+    if decision not in CURATIONS:
+        raise ValueError(f"decision must be one of {', '.join(CURATIONS)}")
+    if decision == "relabel" and label_decision not in ("approve", "revise", "reject"):
+        raise ValueError("relabel needs label_decision: approve, revise or reject")
+    if decision != "accept" and not reason.strip():
+        raise ValueError("say why")
+    changes: dict = {"curation": {"decision": decision, "by": by, "at": now(), "reason": reason.strip()}}
+    if decision == "relabel":
+        changes["label"] = {"decision": label_decision, "reason": reason.strip(), "curated_by": by}
+    got = store.amend(case_id, changes)
+    if got is None:
+        raise KeyError(case_id)
+    return got

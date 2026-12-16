@@ -325,6 +325,97 @@ def create_app(engine: FeatureEngine | None = None, auth: AuthConfig | None = No
             return Response(status_code=404)
         return JSONResponse(feed.page(store, after, limit))
 
+    @app.post("/internal/grader/proposals", include_in_schema=False)
+    async def grader_proposals(request: Request):
+        """The grader flags stored cases for the tool's owners (ADR 0018, T-207): a flag, never a decision.
+        Same bearer as the feed; nothing here without VALXEL_GRADER_KEY."""
+        from fastapi.responses import JSONResponse, Response
+
+        from .. import evals
+        from ..grader import feed
+
+        k = feed.key()
+        if not k or state["engine"] is None:
+            return Response(status_code=404)
+        if not feed.allowed(request.headers.get("authorization", ""), k):
+            return Response(status_code=401)
+        store = state["engine"].services.evals
+        body = await request.json()
+        flagged = [p["case_id"] for p in (body.get("proposals") or [])[:100]
+                   if store is not None and evals.propose(store, str(p.get("case_id", "")), list(p.get("why") or []))]
+        return JSONResponse({"flagged": flagged})
+
+    @app.post("/internal/grader/floors", include_in_schema=False)
+    async def grader_floors(request: Request):
+        """The grader's critic probes found these products' critics below their floor (ADR 0018). It only
+        adds scrutiny: a second critic, no quick reads, a blocking second opinion on code review."""
+        from fastapi.responses import JSONResponse, Response
+
+        from ..grader import feed
+        from ..safe_mode import FLOOR_NOTE
+
+        k = feed.key()
+        if not k or state["engine"] is None:
+            return Response(status_code=404)
+        if not feed.allowed(request.headers.get("authorization", ""), k):
+            return Response(status_code=401)
+        body = await request.json()
+        known = state["engine"].services.settings.registry
+        below = {str(key): float(v) for key, v in (body.get("below") or {}).items()
+                 if str(key).split("/", 1)[0] in known and 0.0 <= float(v) <= 1.0}
+        state["engine"].cluster.put(FLOOR_NOTE, below)
+        return JSONResponse({"below": below})
+
+    def _grader_only(request: Request):
+        from fastapi.responses import Response
+
+        from ..grader import feed
+
+        k = feed.key()
+        if not k or state["engine"] is None:
+            return Response(status_code=404)
+        if not feed.allowed(request.headers.get("authorization", ""), k):
+            return Response(status_code=401)
+        return None
+
+    @app.get("/internal/grader/requests", include_in_schema=False)
+    def grader_requests(request: Request):
+        """What the tool asks the grader to do (grader/requests.py)."""
+        from fastapi.responses import JSONResponse
+
+        from ..grader import requests
+
+        refused = _grader_only(request)
+        return refused or JSONResponse({"requests": requests.pending(state["engine"].cluster)})
+
+    @app.post("/internal/grader/results", include_in_schema=False)
+    async def grader_results(request: Request):
+        """A request's result; the tool acts on it with its own credentials. A result for a request that
+        isn't queued is ignored, so the grader can't post a status the tool didn't ask for."""
+        from fastapi.responses import JSONResponse
+
+        from .. import safe_mode
+        from ..grader import requests
+
+        refused = _grader_only(request)
+        if refused is not None:
+            return refused
+        body = await request.json()
+        eng_ = state["engine"]
+        req = requests.take(eng_.cluster, str(body.get("id") or ""))
+        if req is None:
+            return JSONResponse({"taken": False})
+        res = body.get("result") or {}
+        if req["kind"] == "safe_mode":
+            safe_mode.record_check(eng_.cluster, req["product_id"], source="replay",
+                                   normal=res.get("normal"), says=str(res.get("says") or "")[:500])
+        else:
+            ok = res.get("state") == "passed"
+            eng_.services.github.set_status(repo=req["repo"], sha=req["head"], context=requests.STATUS,
+                                            state="success" if ok else "failure",
+                                            description=str(res.get("says") or "")[:140])
+        return JSONResponse({"taken": True})
+
     def _eval_driver(request: Request):
         """The driver's routes exist only in an eval install (eval_install.py) and answer only the
         grader's bearer: elsewhere, and to anyone else, there is nothing here."""

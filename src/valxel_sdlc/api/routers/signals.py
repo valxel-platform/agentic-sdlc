@@ -481,6 +481,9 @@ def build(ctx: SimpleNamespace) -> APIRouter:
         event only names the PR, and what's reviewed is read back with the tool's own App. Closing
         one labels its review's eval case (T-145)."""
         repo, number = (event.get("repository") or {}).get("full_name", ""), int(event["pull_request"]["number"])
+        gov = _governance_pr(event, repo, number)
+        if gov is not None:
+            return gov
         pid = eng().upkeep.repos().get(repo)
         if not pid:
             return None
@@ -493,6 +496,21 @@ def build(ctx: SimpleNamespace) -> APIRouter:
         if event.get("action") == "closed":
             return _review_outcome(repo, number)
         return None
+
+    def _governance_pr(event: dict, repo: str, number: int) -> str | None:
+        """A product's governance pull request is its release (ADR 0018, T-208): the grader replays the
+        product's cases with it, and the result is its `valxel / product evals` status."""
+        from ...grader import requests
+
+        pid = next((p for p, e in eng().services.settings.registry.items() if e.governance.full_name == repo), None)
+        if pid is None or event.get("action") not in ("opened", "synchronize", "reopened"):
+            return None if pid is None else "governance"
+        pr = event["pull_request"]
+        head, base = pr["head"]["sha"], pr["base"]["sha"]
+        requests.enqueue(eng().cluster, "governance", product_id=pid, repo=repo, number=number, head=head, base=base)
+        eng().services.github.set_status(repo=repo, sha=head, context=requests.STATUS, state="pending",
+                                         description="The grader is replaying this product's cases with it")
+        return "governance"
 
     def _review_outcome(repo: str, number: int) -> str:
         from ...independent_review import closed, reverted_by, went_wrong

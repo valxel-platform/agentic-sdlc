@@ -417,9 +417,30 @@ def _grader(args: argparse.Namespace) -> int:
         print("valxel grader needs VALXEL_GRADER_KEY (or VALXEL_GRADER_KEY_FILE), as the tool has it.", file=sys.stderr)
         return 2
     store = production.DirStore(args.state_dir)
+    services, percent, floor = None, float(os.environ.get("VALXEL_GRADER_PROBE_PERCENT") or 0), None
+    if percent:  # critic probes and the sampled judge call models: on the eval gateway's key only
+        import yaml
+
+        from .config import config_file, load_settings
+        from .services import build_services
+
+        settings = load_settings()
+        services = build_services(settings)
+        bar = (yaml.safe_load(config_file(settings.config_dir, "evals.yaml").read_text()) or {}).get("bar") or {}
+        floor = bar.get("critic_recall_floor")
+    else:
+        bar = {}
+    calls = int(os.environ.get("VALXEL_GRADER_CALLS_PER_DAY") or 60)
     while True:
         try:
-            out = production.run_once(args.tool_url, k, store)
+            out = production.run_once(args.tool_url, k, store, services=services, percent=percent,
+                                      calls_per_day=calls, floor=floor)
+            if services is not None:  # what the tool asks: safe-mode replays, governance pull requests
+                from .grader import governance
+
+                production.do_requests(args.tool_url, k, store, services,
+                                       governance=lambda svc, r: governance.check(
+                                           svc, r, sources=governance.lesson_sources, bar=bar))
             print(json.dumps({"cursor": out["cursor"], "products": len(out["metrics"]), "proposals": out["proposals"]}))
         except Exception as exc:  # noqa: BLE001 - the tool may be restarting: the next read catches up
             print(f"grader: the feed couldn't be read ({exc}); trying again", file=sys.stderr)

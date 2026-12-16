@@ -21,11 +21,40 @@ def build(ctx: SimpleNamespace) -> APIRouter:
     def owners_only(user: User) -> None:
         allowed = {t for t in os.environ.get("VALXEL_EVAL_APPROVERS", "").split(",") if t}
         if not allowed & set(user.teams) and user.login not in allowed:
-            raise HTTPException(403, "Only the tool's owners (VALXEL_EVAL_APPROVERS) see or change safe mode")
+            raise HTTPException(403, "Only the tool's owners (VALXEL_EVAL_APPROVERS) see or change safe mode "
+                                     "and the tool's eval cases")
 
     def known(pid: str) -> None:
         if pid not in ctx.eng().services.settings.registry:
             raise HTTPException(404, f"Unknown product {pid}")
+
+    @api.get("/evals/proposals")
+    def eval_proposals(user: User = Depends(current_user)) -> list[dict]:
+        """The tool's own case inbox (ADR 0018, T-207): cases the grader flagged, waiting for an owner."""
+        from ... import evals
+
+        owners_only(user)
+        store = ctx.eng().services.evals
+        return [{"id": c.id, "product_id": c.product_id, "feature_id": c.feature_id, "phase": c.phase,
+                 "status": c.status, "label": c.label, "why": c.proposal.get("why", []),
+                 "flagged_at": c.proposal.get("at", ""), "output": c.output[:4000]}
+                for c in (evals.proposals(store) if store is not None else [])]
+
+    @api.post("/evals/proposals/{case_id}")
+    def curate_eval_case(case_id: str, body: dict, user: User = Depends(current_user)) -> dict:
+        """Accept, relabel or reject a flagged case: a person's decision, recorded with who and why."""
+        from ... import evals
+
+        owners_only(user)
+        store = ctx.eng().services.evals
+        if store is None or case_id not in {c.id for c in evals.proposals(store)}:
+            raise HTTPException(404, "No such flagged case")
+        try:
+            got = evals.curate(store, case_id, str(body.get("decision") or ""), user.login,
+                               str(body.get("reason") or ""), str(body.get("label_decision") or ""))
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return {"id": got.id, "curation": got.curation, "label": got.label}
 
     @api.get("/safe-mode")
     def safe_mode_list(user: User = Depends(current_user)) -> dict:
@@ -68,23 +97,15 @@ def build(ctx: SimpleNamespace) -> APIRouter:
 
     @api.post("/safe-mode/{product_id}/replay", status_code=202)
     def safe_mode_replay(product_id: str, body: SafeModeIn, user: User = Depends(current_user)) -> dict:
-        """Replay the tripped phases (or the ones named) for this product now, in the background: the
-        pinned cases and its own recent ones. In safe mode, the result is a check."""
-        import threading
-
-        from ... import drift
-        from ...tenancy import PLATFORM, bound
+        """Replay the tripped phases (or the ones named) for this product: the grader does it beside the
+        tool (ADR 0018), and its result is a safe-mode check."""
+        from ...grader import requests
 
         owners_only(user)
         known(product_id)
-        eng = ctx.eng()
-
-        def go() -> None:
-            with bound(PLATFORM):
-                drift.replay_scoped(eng.services, eng.cluster, product_id, body.phases or None)
-
-        threading.Thread(target=go, name="valxel-replay", daemon=True).start()
-        return {"started": True, "product_id": product_id, "phases": body.phases or "the tripped ones"}
+        req = requests.enqueue(ctx.eng().cluster, "safe_mode", product_id=product_id, phases=list(body.phases or []))
+        return {"started": True, "request": req["id"], "product_id": product_id,
+                "phases": body.phases or "the tripped ones"}
 
     @api.post("/safe-mode/{product_id}/leave")
     def safe_mode_leave(product_id: str, user: User = Depends(current_user)) -> dict:

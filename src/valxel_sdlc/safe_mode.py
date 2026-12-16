@@ -71,9 +71,23 @@ def active(services: Any, product_id: str) -> dict | None:
 
 def phase_on(services: Any, product_id: str, phase: str) -> bool:
     """Whether this phase gets the second critic: safe mode is on and the phase tripped (or the
-    cause doesn't name one: a drift regression across phases)."""
-    s = active(services, product_id)
-    return bool(s) and (not s.get("phases") or phase in s["phases"])
+    cause doesn't name one: a drift regression across phases), or the grader found its critic below
+    its floor in production (below_floor)."""
+    s = active(services, product_id) or {}
+    tripped = bool(s) and (not s.get("phases") or phase in s["phases"])
+    return tripped or below_floor(services, product_id, phase) is not None
+
+
+FLOOR_NOTE = "grader:below_floor"
+
+
+def below_floor(services: Any, product_id: str, phase: str) -> float | None:
+    """The critic's recall on planted defects, when the grader (ADR 0018) found it below its floor for
+    this product and phase; None otherwise. It only ever adds scrutiny: a second critic, a full read."""
+    cluster = getattr(services, "cluster", None)
+    got = (cluster.get(FLOOR_NOTE) or {}) if cluster is not None else {}
+    v = got.get(f"{product_id}/{phase}")
+    return None if v is None else float(v)
 
 
 def enter(cluster: Any, product_ids: list[str], causes: list[dict], *, at: str | None = None,
