@@ -349,7 +349,9 @@ def grade_step(source: str) -> int:
         return 1
     (WORK / "eval-graded.json").write_text(json.dumps(v, default=str))
     record("evals-graded", True, started, cases=v["cases"], state=v["state"])
-    return 0
+    print(v["markdown"], flush=True)
+    # Drift has no release to stop: a drop fails the job, so the cluster's failed-job alarm says so.
+    return 1 if source == "drift" and v["state"] == "below_bar" else 0
 
 
 def _in_process(client):
