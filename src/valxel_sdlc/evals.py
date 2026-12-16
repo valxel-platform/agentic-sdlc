@@ -163,16 +163,30 @@ class InMemoryEvalStore:
     def __init__(self) -> None:
         self._cases: dict[str, EvalCase] = {}
         self._lock = threading.Lock()
+        self._seq: dict[str, int] = {}  # each write's place in order (the grader's feed)
+        self._next = 0
+
+    def _wrote(self, case_id: str) -> None:
+        self._next += 1
+        self._seq[case_id] = self._next
+
+    def since(self, after: int = 0, limit: int = 200) -> tuple[list[EvalCase], int]:
+        with self._lock:
+            got = sorted((n, cid) for cid, n in self._seq.items() if n > after and cid in self._cases)[:limit]
+            return [self._cases[cid] for _, cid in got], (got[-1][0] if got else after)
 
     def capture(self, case: EvalCase) -> None:
         with self._lock:
             self._cases[case.id] = case
+            self._wrote(case.id)
 
     def label(self, feature_id: str, phase: str, label: dict, reference: str = "") -> None:
         with self._lock:
             mine = sorted((c for c in self._cases.values() if c.feature_id == feature_id and c.phase == phase),
                           key=lambda c: c.at)
             _apply_label(mine, label, reference)
+            for c in mine:
+                self._wrote(c.id)
 
     def prune(self, days: tuple[int, int] | None = None, now: datetime | None = None,
               product_id: str | None = None) -> int:
@@ -195,7 +209,11 @@ class PostgresEvalStore:
                 id TEXT PRIMARY KEY, product_id TEXT NOT NULL, feature_id TEXT NOT NULL, phase TEXT NOT NULL,
                 data_class TEXT NOT NULL, at TIMESTAMPTZ NOT NULL, data JSONB NOT NULL)""",
            "CREATE INDEX IF NOT EXISTS valxel_eval_cases_product ON valxel_eval_cases (product_id, phase)",
-           "CREATE INDEX IF NOT EXISTS valxel_eval_cases_feature ON valxel_eval_cases (feature_id, phase)")
+           "CREATE INDEX IF NOT EXISTS valxel_eval_cases_feature ON valxel_eval_cases (feature_id, phase)",
+           # Each write's place in order, for the grader's feed (valxel_sdlc.grader.feed): a label counts too.
+           "CREATE SEQUENCE IF NOT EXISTS valxel_eval_cases_seq",
+           "ALTER TABLE valxel_eval_cases ADD COLUMN IF NOT EXISTS seq BIGINT",
+           "CREATE INDEX IF NOT EXISTS valxel_eval_cases_by_seq ON valxel_eval_cases (seq)")
 
     def __init__(self, pool) -> None:
         self.pool = pool
@@ -204,8 +222,9 @@ class PostgresEvalStore:
                 conn.execute(stmt)
 
     def _put(self, conn, c: EvalCase) -> None:
-        conn.execute("INSERT INTO valxel_eval_cases (id, product_id, feature_id, phase, data_class, at, data) "
-                     "VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb) ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data",
+        conn.execute("INSERT INTO valxel_eval_cases (id, product_id, feature_id, phase, data_class, at, data, seq) "
+                     "VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, nextval('valxel_eval_cases_seq')) "
+                     "ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, seq = nextval('valxel_eval_cases_seq')",
                      (c.id, c.product_id, c.feature_id, c.phase, c.data_class, c.at,
                       scrub(json.dumps(c.as_dict(), default=str))))  # cases keep agents' output: never a secret
 
@@ -234,6 +253,13 @@ class PostgresEvalStore:
             cur = conn.execute("DELETE FROM valxel_eval_cases WHERE at < %s AND (%s::text IS NULL OR product_id = %s)",
                                (now - timedelta(days=labeled_days), product_id, product_id))
             return n + (cur.rowcount or 0)
+
+    def since(self, after: int = 0, limit: int = 200) -> tuple[list[EvalCase], int]:
+        """Cases written (captured or labelled) after `after`, in order, and the cursor to ask from next."""
+        with self.pool.connection() as conn:
+            rows = conn.execute("SELECT data, seq FROM valxel_eval_cases WHERE seq > %s ORDER BY seq LIMIT %s",
+                                (after, limit)).fetchall()
+        return [EvalCase.from_dict(dict(r["data"])) for r in rows], (rows[-1]["seq"] if rows else after)
 
     def cases(self, *, product_id=None, phases=(), data_classes=(), labeled=True, limit_per_phase=None, stable=False):
         sql, args = "SELECT data FROM valxel_eval_cases", []

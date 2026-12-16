@@ -306,6 +306,25 @@ def create_app(engine: FeatureEngine | None = None, auth: AuthConfig | None = No
         rows, cursor = ended_store().since(max(0, int(since)))
         return JSONResponse({"ended": rows, "cursor": cursor})
 
+    @app.get("/internal/grader/cases", include_in_schema=False)
+    def grader_cases(request: Request, after: int = 0, limit: int = 200):
+        """The grader's feed (valxel_sdlc.grader.feed, ADR 0018): eval cases in the order they were
+        written, read-only. The bearer is derived from VALXEL_GRADER_KEY, which only the tool and the
+        grader hold; without it there is nothing here. Network policy lets only the grader reach it."""
+        from fastapi.responses import JSONResponse, Response
+
+        from ..grader import feed
+
+        k = feed.key()
+        if not k:
+            return Response(status_code=404)
+        if not feed.allowed(request.headers.get("authorization", ""), k):
+            return Response(status_code=401)
+        store = getattr(state["engine"].services, "evals", None) if state["engine"] is not None else None
+        if store is None or not hasattr(store, "since"):
+            return Response(status_code=404)
+        return JSONResponse(feed.page(store, after, limit))
+
     @app.get("/metrics", include_in_schema=False)
     def prometheus_metrics(request: Request):
         """Prometheus text for this replica (valxel_sdlc.metrics), with VALXEL_METRICS_TOKEN as a

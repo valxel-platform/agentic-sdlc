@@ -406,6 +406,30 @@ def _pilot_report(args, engine=None) -> int:
     return 0
 
 
+def _grader(args: argparse.Namespace) -> int:
+    """`valxel grader`: the production grader, from the tool's image with its own identity (ADR 0018)."""
+    import time
+
+    from .grader import feed, production
+
+    k = feed.key()
+    if not k:
+        print("valxel grader needs VALXEL_GRADER_KEY (or VALXEL_GRADER_KEY_FILE), as the tool has it.", file=sys.stderr)
+        return 2
+    store = production.DirStore(args.state_dir)
+    while True:
+        try:
+            out = production.run_once(args.tool_url, k, store)
+            print(json.dumps({"cursor": out["cursor"], "products": len(out["metrics"]), "proposals": out["proposals"]}))
+        except Exception as exc:  # noqa: BLE001 - the tool may be restarting: the next read catches up
+            print(f"grader: the feed couldn't be read ({exc}); trying again", file=sys.stderr)
+            if not args.every:
+                return 1
+        if not args.every:
+            return 0
+        time.sleep(args.every)
+
+
 def _eval(args: argparse.Namespace) -> int:
     """Export eval cases, or replay them under the config in use and a candidate and compare."""
     import os
@@ -744,6 +768,10 @@ def _main(argv: list[str] | None = None, *, github=None) -> int:
     e.add_argument("--no-injection", action="store_true", help="Leave out the prompt-injection suite (run by default)")
     e.add_argument("--mode", default="live", choices=["live", "stub"])
     e.add_argument("--out", help="Write cases (export) or the full results (run) here")
+    g = sub.add_parser("grader", help="The grader beside the tool (ADR 0018): reads the tool's feed after the fact")
+    g.add_argument("--tool-url", default="http://valxel-api:8080", help="The tool's in-cluster URL")
+    g.add_argument("--state-dir", default="/var/lib/valxel-grader", help="Where the grader keeps its cursor and report")
+    g.add_argument("--every", type=float, default=300.0, help="Seconds between reads; 0 reads once and exits")
     inc = sub.add_parser("inception", help="Draft a product's brief, then (with the approved brief) its "
                                            "architecture and roadmap")
     inc.add_argument("--vision", help="A Markdown vision: '# Name', the idea, then optional '## Goals', '## Users', "
@@ -904,6 +932,8 @@ def _main(argv: list[str] | None = None, *, github=None) -> int:
         return 0
     if args.cmd == "eval":
         return _eval(args)
+    if args.cmd == "grader":
+        return _grader(args)
     if args.cmd == "pilot-report":
         return _pilot_report(args)
     if args.cmd == "scaffolding":
