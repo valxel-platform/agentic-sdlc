@@ -331,6 +331,9 @@ def grade_step(source: str) -> int:
             v = black_box.run("http://candidate", cases, feed.key(), store,
                               current_key=release_id(current) if current else "", candidate_key=release_id(candidate),
                               bar=s.get("bar") or {}, services=services, trials=int(s.get("trials") or 3),
+                              # where each bucket's policy lets this job read and write: staging's evals/,
+                              # the tools account's rehearsals/ (corpus scores and products' kept apart)
+                              prefix="evals/" if source == "corpus" else "rehearsals/",
                               replay=lambda cs: evals.run(services, cs, budget_usd=float(s.get("budget_usd") or 20)),
                               run_case=lambda url, case, k: driver.run_case(url, case, k, opener=opener),
                               fetch=lambda url, after, k: feed.fetch(url, after, k, opener=opener))

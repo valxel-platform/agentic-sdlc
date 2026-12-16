@@ -37,7 +37,7 @@ def test_the_first_release_is_graded_and_its_scores_kept_for_the_next():
     v = release.run("http://candidate", CASES, b"k", store, current_key="", candidate_key="r1", bar={},
                     trials=3, **_candidate(good=True))
     assert v["state"] == "passed" and v["cases"] == 6 and "no stored scores" in v["markdown"]
-    assert json.loads(store.get("scores/r1.json"))["spec"]["pass_rate"]["n"] == 18  # 6 cases, 3 trials
+    assert json.loads(store.get("evals/scores/r1.json"))["spec"]["pass_rate"]["n"] == 18  # 6 cases, 3 trials
 
 
 def test_a_worse_candidate_is_below_the_bar_against_the_running_releases_stored_scores():
@@ -85,7 +85,7 @@ def test_the_grade_step_drives_the_corpus_through_an_in_process_candidate(tmp_pa
     assert rehearsal.grade_step("corpus") == 0
     v = json.loads((tmp_path / "work" / "eval-graded.json").read_text())
     assert v["cases"] >= 5 and set(v["scores"]) >= {"discovery", "inception_brief"}  # and the injection suites
-    assert (tmp_path / "work" / "scores").exists()  # kept for the next release
+    assert (tmp_path / "work" / "evals" / "scores").exists()  # kept for the next release
     steps = (tmp_path / "work" / "steps.jsonl").read_text().splitlines()
     report = rehearsal.evals_report([json.loads(x) for x in steps])
     assert report["source"] == "black box" and report["state"] in ("passed", "below_bar")

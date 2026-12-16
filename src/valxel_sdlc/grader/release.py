@@ -9,7 +9,7 @@ image beside it:
   3. the critic suite: the candidate's critic on the approved documents, with a planted defect and
      as they are (probes);
   4. tiers: the candidate's scores against the running release's, kept in the report bucket from
-     when it was released (scores/<release key>.json), so only the candidate pays for model calls.
+     when it was released (<prefix>scores/<release key>.json), so only the candidate pays for model calls.
 
 The verdict keeps the shape the release pipeline reads (state passed | below_bar, below, markdown).
 """
@@ -87,9 +87,9 @@ def replayed(result: dict) -> list[dict]:
 
 
 def run(tool_url: str, cases: list[dict], k: bytes, store, *, current_key: str, candidate_key: str,
-        bar: dict, services=None, trials: int = 3, replay=None, **kw) -> dict:
+        bar: dict, services=None, trials: int = 3, replay=None, prefix: str = "evals/", **kw) -> dict:
     """Drive the feature cases, replay the rest, grade, store the candidate's scores, return the verdict."""
-    raw = store.get(f"scores/{current_key}.json") if current_key else None
+    raw = store.get(f"{prefix}scores/{current_key}.json") if current_key else None
     stored = json.loads(raw) if raw else None
     driven = [c for c in cases if c.get("phase") in driver.SEEDABLE]
     other = [c for c in cases if c.get("phase") not in driver.SEEDABLE]
@@ -99,5 +99,5 @@ def run(tool_url: str, cases: list[dict], k: bytes, store, *, current_key: str, 
     if services is not None:
         all_trials += critic_suite(services, cases)
     v = grade(all_trials, stored, bar)
-    store.put(f"scores/{candidate_key}.json", json.dumps(v["scores"]).encode())
+    store.put(f"{prefix}scores/{candidate_key}.json", json.dumps(v["scores"]).encode())
     return v
