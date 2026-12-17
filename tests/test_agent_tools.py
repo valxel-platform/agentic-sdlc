@@ -70,10 +70,11 @@ def test_build_findings_and_deploy_settings(services):
     assert agent_tools_instruction({"hld_text": HLD}, {"role": "agent", "repo": REPO})
     assert agent_tools.binding_configs(YAML) == {
         "allowedTools": json.dumps(["care__create_task", "care__find_patient", "care__list_open_tasks"]),
-        "readOnlyTools": json.dumps(["care__find_patient", "care__list_open_tasks"])}
+        "readOnlyTools": json.dumps(["care__find_patient", "care__list_open_tasks"]), "factCheckTool": ""}
     # A wildcard never reaches the read list, and no file means no tools.
     assert json.loads(agent_tools.binding_configs("tools: {read_only: ['care__*']}")["readOnlyTools"]) == []
-    assert agent_tools.binding_configs("") == {"allowedTools": "[]", "readOnlyTools": "[]"}
+    assert agent_tools.binding_configs("") == {
+        "allowedTools": "[]", "readOnlyTools": "[]", "factCheckTool": ""}
     services.github.files[(REPO, "abc", "agent.yaml")] = YAML
     target = {"component": "emr-triage", "project": "emr", "namespace": None, "pipeline": ("dev", "staging", "production")}
     got = _apply_capacity(services, type("Snap", (), {"capacity": {}})(), target, "dev", repo=REPO, role="agent", ref="abc")
@@ -92,3 +93,43 @@ def test_the_agent_component_type_sets_both_variables():
     assert env.startswith("${dependencies.toContainerEnvs() + [")
     assert '{"name": "AGENT_ALLOWED_TOOLS", "value": environmentConfigs.allowedTools}' in env
     assert '{"name": "AGENT_READ_ONLY_TOOLS", "value": environmentConfigs.readOnlyTools}' in env
+    assert '{"name": "AGENT_FACT_CHECK_TOOL", "value": environmentConfigs.factCheckTool}' in env
+
+
+DOMAIN = f"## Agent tools\n- {REPO}: read care__find_patient, terms__check_change; propose care__create_task; " \
+    "domain fhir-r4 check terms__check_change\n"
+
+
+def test_a_named_domain_reaches_the_coder_the_branch_and_the_deploy():
+    """VX-21: the domain is one the product already maintains, approved with the tools; the coder
+    copies it, the branch may not name another, and the deploy sets the check tool."""
+    [line] = agent_tools.parse_agent_tools(DOMAIN)
+    assert line["domain"] == {"standard": "fhir-r4", "check": "terms__check_change"} and not line["problems"]
+    said = agent_tools.coder_instruction(DOMAIN, REPO)
+    assert "standard 'fhir-r4', check 'terms__check_change'" in said and "Never write an ontology" in said
+    assert "Its domain is none." in agent_tools.coder_instruction(HLD, REPO)
+    good = """tools:
+  read_only: [care__find_patient, terms__check_change]
+  approval: [care__create_task]
+domain: {standard: fhir-r4, check: terms__check_change}
+"""
+    assert agent_tools.config_findings(good, line) == []
+    assert "domain is none; the HLD's is" in agent_tools.config_findings(good.replace(
+        "domain: {standard: fhir-r4, check: terms__check_change}", "domain: none"), line)[0]
+    [plain] = agent_tools.parse_agent_tools(HLD)  # a branch may not add a domain the design didn't name
+    added = YAML + "domain: {standard: x, check: care__find_patient}\n"
+    assert "the HLD's is none" in agent_tools.config_findings(added, plain)[0]
+    assert agent_tools.binding_configs(good)["factCheckTool"] == "terms__check_change"
+    # A check the read list doesn't name runs nowhere.
+    assert agent_tools.binding_configs(good.replace("read_only: [care__find_patient, terms__check_change]",
+                                                    "read_only: [care__find_patient]"))["factCheckTool"] == ""
+
+
+@pytest.mark.parametrize("part,says", [
+    ("domain fhir-r4", "say domain none, or domain <standard> check"),
+    ("domain fhir-r4 check terms__check_change", "also name it under read"),
+])
+def test_a_domain_needs_its_check_named_and_read_only(part, says):
+    found = agent_tools.design_findings(f"## Agent tools\n- {REPO}: read care__find_patient; {part}\n", REPOS)
+    assert any(says in f for f in found), found
+    assert agent_tools.design_findings(f"## Agent tools\n- {REPO}: read care__find_patient; domain none\n", REPOS) == []

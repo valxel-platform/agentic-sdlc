@@ -129,10 +129,13 @@ sequenceDiagram
                                 baa: a BAA with that provider. A channel repo is external in Endpoints: providers
                                 call its /channels/<kind> routes.)
 ## Agent tools                 (only with an agent repo: the MCP tools it may call; approved at G4)
-- <org>/<repo>: read <server>__<tool>, ...|none; propose <server>__<tool>|<server>__*, ...|none
+- <org>/<repo>: read <server>__<tool>, ...|none; propose <server>__<tool>|<server>__*, ...|none; domain none
                                (read tools run at once; proposed ones wait for a person to approve each
                                 call. Read tools are named exactly, never a wildcard, and only tools
-                                that change nothing.)
+                                that change nothing. Domain stays none unless the product already
+                                maintains a standard (FHIR, SNOMED, ISO 20022) and a service that checks
+                                a change against it: then '; domain <standard> check <server>__<tool>',
+                                the check also under read. Never invent a domain model.)
 ## Access                      (with an API repo (provider, bff, mcp-server): who may call it; approved at G4,
                                 applied to the product's Keycloak realm)
 - <org>/<repo>: permissions <area>.<verb>, ...; calls <org>/<repo>, ...|none
