@@ -103,7 +103,7 @@ def check(gh, repo: str, role: str, c: dict | None = None) -> list[dict]:
         declared = {}
     if not isinstance(declared, dict):
         declared = {}
-    out, texts = [], {}
+    out, texts = examples_check(gh, repo), {}
     for name, cap in sorted(wanted.items()):
         path = declared.get(name)
         if not path:
@@ -121,6 +121,28 @@ def check(gh, repo: str, role: str, c: dict | None = None) -> list[dict]:
             out.append({"capability": name, "area": cap["area"], "says": cap["says"],
                         "problem": f"{path} doesn't contain /{cap['marker']}/"})
     return out
+
+
+EXAMPLES_FILE = ".valxel/examples.yaml"  # what a new repo starts without (provisioning.drop_examples)
+
+
+def examples_check(gh, repo: str) -> list[dict]:
+    """A template's example list (.valxel/examples.yaml) must name files that exist: a new repo
+    is made by removing or replacing them, and a stale entry fails that step."""
+    raw = gh.get_file(repo=repo, path=EXAMPLES_FILE, ref="")
+    try:
+        spec = yaml.safe_load(raw or "") or {}
+    except yaml.YAMLError:
+        spec = None
+    says = "a repo made from it starts without its example feature"
+    if not isinstance(spec, dict):
+        return [{"capability": "examples", "area": "observability", "says": says,
+                 "problem": f"{EXAMPLES_FILE} isn't a mapping"}]
+    replace = spec.get("replace") or {}
+    paths = [*(spec.get("remove") or []), *replace.keys(), *replace.values()]
+    return [{"capability": "examples", "area": "observability", "says": says,
+             "problem": f"{EXAMPLES_FILE} lists {path}, which doesn't exist"}
+            for path in paths if gh.get_file(repo=repo, path=str(path), ref="") is None]
 
 
 def _declared_text(gh, repo: str, path: str) -> str | None:

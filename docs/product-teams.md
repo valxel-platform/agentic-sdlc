@@ -1168,6 +1168,8 @@ The tool's own rules read the same list:
 
 ## Keeping repos on the standards
 
+A new repo starts without its template's example feature: the template lists the example's files in `.valxel/examples.yaml` (each removed, or replaced by its starting version from `.valxel/start/`), the provision step applies it before naming the component, and `valxel repos check` reports a list that names a file the template no longer has. The template keeps its example, so its own checks have something to exercise.
+
 The provision step applies the standards to repos it creates; `valxel repos` keeps every managed
 repo on them afterwards, including ones created by hand:
 
