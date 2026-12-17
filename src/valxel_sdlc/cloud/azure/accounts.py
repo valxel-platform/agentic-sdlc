@@ -148,10 +148,16 @@ class AzureConnect:
         issuer, subject = self.grafana
         if issuer and subject:
             params.update(grafanaIssuer=issuer, grafanaSubject=subject)
+        if mode == "full":
+            # Defender exports to the planes' alarm hubs as this principal (S-16); empty if not yet there.
+            params["securityProviderPrincipalId"] = "$sp"
         select = f"az account set --subscription {subscription} && " if subscription else ""
+        lookup = ("sp=$(az ad sp list --display-name 'Windows Azure Security Resource Provider' --query '[0].id' "
+                  "-o tsv) && " if mode == "full" else "")
         send = (f" | curl -fsS -X POST -H 'Content-Type: application/json' --data @- '{callback}'"
                 if callback else "")
-        return (f"{select}git clone --depth 1 {self.repo} valxel-connect && cd valxel-connect/deploy/azure-connect && "
+        return (f"{select}{lookup}git clone --depth 1 {self.repo} valxel-connect"
+                " && cd valxel-connect/deploy/azure-connect && "
                 f"az deployment sub create --name valxel-connect --location {region} --template-file main.bicep "
                 + "--parameters " + " ".join(f"{k}={v}" for k, v in params.items())
                 + " --query properties.outputs.connection.value -o json" + send)
@@ -199,11 +205,14 @@ class AzureConnect:
                 raise ConnectionError_(f"The {job} client ID isn't valxel-{job}'s in {account}: copy it from the "
                                        "template's output")
             principals[job] = str((got.get("properties") or {}).get("principalId") or "").lower()
+            exporter = str(tags.get("valxel-defender-exporter") or "").lower()
         roles = self.roles(workspace, account)
         out = {"account_id": account, "tenant": tenant, "deploy_role": roles["deploy"], "agents_role": roles["agents"],
                "deploy_client_id": given["deploy"], "agents_client_id": given["agents"],
                # Data planes let it read their alarm event hub (platform-foundation azure-data-plane).
-               "agents_principal_id": principals.get("agents", "")}
+               "agents_principal_id": principals.get("agents", ""),
+               # Defender exports to their alarm event hubs as this principal (the template's tag).
+               "defender_exporter_principal_id": exporter if GUID.match(exporter) else ""}
         grafana = (grafana_client_id or "").strip().lower()
         if grafana:
             self._check_grafana(account, tenant, given["agents"], grafana, want)

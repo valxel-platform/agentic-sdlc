@@ -423,11 +423,15 @@ def test_an_azure_planes_alarm_hub_is_read_by_the_workspaces_agents_identity():
     alone may read; the build names it from the connection, and passes no token."""
     runner = FakeRunner()
     pid = "0f0e0d0c-0000-4000-8000-0000000000aa"
-    svc = _services([_conn("azure", SUB_NP, agents_principal_id=pid), _conn("azure", SUB_P, agents_principal_id=pid)])
+    sp = "0f0e0d0c-0000-4000-8000-0000000000bb"  # Defender exports as this principal (S-16)
+    svc = _services([_conn("azure", SUB_NP, agents_principal_id=pid),
+                     _conn("azure", SUB_P, agents_principal_id=pid, defender_exporter_principal_id=sp)])
     dataplanes.build(svc, product_id="CLN", cloud=AZURE, approver="maria", runner=runner, s=SETTINGS,
                      infra_repo="acme/infra")
     job = runner.started["plane-apply-cln-prod"]
     assert job["vars"]["alarm_reader_principal_id"] == pid
+    assert job["vars"]["defender_exporter_principal_id"] == sp
+    assert runner.started["plane-apply-cln-nonprod"]["vars"]["defender_exporter_principal_id"] == ""
     assert not any("signals" in k for k in job["secrets"])
 
 
