@@ -15,7 +15,12 @@ What it makes, in a resource group named `valxel`:
 In **full mode** it also makes the data plane's identities, which Valxel's data plane runs as once it
 builds the product's AKS cluster here (each trusts nothing until then: the cluster's build adds a
 federated credential for its own service account), and a storage account (`vxst…`, Entra sign-in only)
-for the data plane's OpenTofu state:
+for the data plane's OpenTofu state. Full mode's command also looks up your tenant's *Windows Azure Security
+Resource Provider* principal and tags the identities with its object ID: each data plane lets that principal
+send to its alarms event hub, so Defender exports alerts there as a trusted service, with no key (S-16).
+Nothing is granted here.
+
+The data plane's identities:
 
 | Identity | Roles on the subscription |
 |---|---|

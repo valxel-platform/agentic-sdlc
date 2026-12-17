@@ -5,11 +5,12 @@ existing repo will not do. The evaluator checks the proposal against config/repo
 approves it with the rest of the architecture. After G3 and G4, the provision step creates each
 repo in the product's org and applies the standards, so the rest of the pipeline works on it:
 
-  repo from the role's template -> the component's name in the files the template lists
-  (.valxel/identity) -> merge settings -> security features (dependency graph, Dependabot,
-  secret scanning with push protection, CodeQL default setup) -> CODEOWNERS -> team access from
-  the gate approvers -> topics and custom properties -> branch ruleset with required reviews and
-  checks -> OpenChoreo component -> a governance PR registering the repo.
+  repo from the role's template -> the template's example feature out (.valxel/examples.yaml) ->
+  the component's name in the files the template lists (.valxel/identity) -> merge settings ->
+  security features (dependency graph, Dependabot, secret scanning with push protection, CodeQL
+  default setup) -> CODEOWNERS -> team access from the gate approvers -> topics and custom
+  properties -> branch ruleset with required reviews and checks -> OpenChoreo component -> a
+  governance PR registering the repo.
 
 Every step is safe to repeat. Until the governance PR merges, the feature carries the new repos
 itself (Services.feature_snapshot), so its change set, risk tier and delivery include them.
@@ -18,6 +19,8 @@ itself (Services.feature_snapshot), so its change set, risk tier and delivery in
 from __future__ import annotations
 
 import re
+
+import yaml
 
 # The rules (standards, naming, the proposal check, the plan) are the core's: repo_policy.py.
 from .repo_policy import (  # noqa: F401  (re-exported: delivery reads them from here too)
@@ -54,6 +57,31 @@ def give_identity(gh, repo: str, template: str, component: str, branch: str, fea
                     message=f"{feature_id}: name the component {component}")
         changed.append(path)
     return f"named {component} in {', '.join(changed)}" if changed else f"no file names {old}"
+
+
+# A template keeps a small example feature, so its own checks (security, contracts, conformance,
+# perf) have something to exercise. A repo made from it starts without it: each file listed under
+# `remove` goes, and each under `replace` gets its starting version (`<path>: <source in the
+# template>`), so the first feature's coder writes the product's code instead of deleting ours.
+from .template_contract import EXAMPLES_FILE  # noqa: E402  (the core's; the contract checks the same list)
+
+
+def drop_examples(gh, repo: str, branch: str, feature_id: str) -> str:
+    """Remove the template's example feature from a new repo, then the list and starting versions."""
+    raw = gh.get_file(repo=repo, path=EXAMPLES_FILE, ref="")
+    if raw is None:
+        return "the template has no example to remove"
+    spec = yaml.safe_load(raw) or {}
+    remove, replace = list(spec.get("remove") or []), dict(spec.get("replace") or {})
+    msg = f"{feature_id}: start without the template's example"
+    for path, source in replace.items():
+        text = gh.get_file(repo=repo, path=source, ref="")
+        if text is None:  # a broken list must not leave half an example behind silently
+            raise ValueError(f"{EXAMPLES_FILE}: {source} (the start of {path}) doesn't exist")
+        gh.put_file(repo=repo, branch=branch, path=path, content=text, message=msg)
+    for path in [*remove, *replace.values(), EXAMPLES_FILE]:
+        gh.delete_file(repo=repo, branch=branch, path=path, message=msg)
+    return f"removed the example: {len(remove)} files gone, {len(replace)} at their starting version"
 
 
 # Files that belong to the template, not to the repos made from it: the templates are MIT licensed
@@ -114,7 +142,9 @@ class RepoProvisioner:
         ok = step("create", lambda: gh.create_repo(repo=repo, template=p["template"], private=p["visibility"] != "public",
                                                    description=p["purpose"]))
         if ok and p.get("template"):
-            ok = step("identity", lambda: give_identity(gh, repo, p["template"], component_name(product, repo),
+            # Before identity: a starting version carries the template's name too.
+            ok = step("examples", lambda: drop_examples(gh, repo, p["default_branch"], feature_id))
+            ok = ok and step("identity", lambda: give_identity(gh, repo, p["template"], component_name(product, repo),
                                                         p["default_branch"], feature_id))
             ok = ok and step("template_files", lambda: drop_template_files(gh, repo, p["default_branch"], feature_id))
         ok = ok and step("settings", lambda: gh.update_repo(repo=repo, merge=p["merge"], default_branch=p["default_branch"],

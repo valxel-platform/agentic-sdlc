@@ -137,3 +137,35 @@ def make_profile_brief(services):
         }
 
     return profile_brief
+
+
+def make_eval_seed(services):
+    """An eval install's seeded feature (ADR 0018, T-203): the case's earlier documents saved as they
+    were approved, the gates before its phase recorded as decided by the seed, then on to its phase.
+    Refused anywhere but an eval install, here as well as where the feature is created."""
+    from .. import eval_install as isolation
+
+    def eval_seed(state: FeatureState) -> dict:
+        why = isolation.why_not()
+        if why:
+            raise PermissionError(f"A seeded feature can't run here: {why}")
+        seed = state.get("eval_seed") or {}
+        snap = services.feature_snapshot(state)
+        refs = {kind: services.artifacts.save(feature_id=state["feature_id"], kind=kind, phase=a.get("phase", ""),
+                                              content=a.get("content", ""), parents=[],
+                                              constitution_version=snap.version)
+                for kind, a in (seed.get("artifacts") or {}).items()}
+        gates = list(seed.get("gates") or [])
+        decided = [GateDecision(gate=g, phase=PHASE_SPECS_GATE.get(g, ""), decision="approve",
+                                approver=isolation.DRIVER, feedback="seeded from an eval case",
+                                active_minutes=0.0, at=now()) for g in gates]
+        return {"artifacts": refs, "approvals": {g: True for g in gates}, "gate_decisions": decided,
+                "phase_status": {p: "seeded" for p in seed.get("before") or []},
+                "events": [event("intake", "eval_seed", f"Seeded at {seed.get('phase')} from an eval case",
+                                 phase=seed.get("phase", ""))]}
+
+    return eval_seed
+
+
+def seed_target(state: FeatureState) -> str:
+    return (state.get("eval_seed") or {}).get("phase", "discovery")

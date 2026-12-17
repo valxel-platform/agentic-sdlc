@@ -58,10 +58,10 @@ def _demo(args: argparse.Namespace) -> int:
 
 
 def _examples_only(settings) -> bool:
-    """True when the settings come from the tool's own config directory (the example products)."""
+    """True when the products are the tool's example registry's, not a deployment's own."""
     from .config import _repo_root
 
-    return Path(settings.config_dir).resolve() == (_repo_root() / "config").resolve()
+    return Path(settings.registry_file or "").resolve() == (_repo_root() / "config" / "registry.yaml").resolve()
 
 
 def _repos(args: argparse.Namespace, github=None) -> int:
@@ -71,8 +71,8 @@ def _repos(args: argparse.Namespace, github=None) -> int:
     if settings.governance_source == "github" and _examples_only(settings):
         # The built-in registry lists fictional products (for tests and local work): checking them on
         # GitHub only reports orgs that don't exist, and the real products go unchecked.
-        raise SystemExit("valxel repos is reading the example registry: set VALXEL_CONFIG_DIR to the "
-                         "deployment's config (valxel-platform/sdlc-config/config)")
+        raise SystemExit("valxel repos is reading the example registry: set VALXEL_REGISTRY_FILE to the "
+                         "deployment's registry (valxel-platform/sdlc-register's registry.yaml)")
     services = build_services(settings)
     gh = github or _admin_github(settings)
     reports = repo_standards.run(services, gh, apply=args.action == "apply", only=args.repo or None)
@@ -100,14 +100,14 @@ def _estate(args: argparse.Namespace, github=None) -> int:
     if not (args.workspace and args.org):
         raise SystemExit("valxel estate create needs --workspace and --org")
     if settings.governance_source == "github" and _examples_only(settings):
-        raise SystemExit("valxel estate is reading the example registry: set VALXEL_CONFIG_DIR to the "
-                         "deployment's config (valxel-platform/sdlc-config/config)")
+        raise SystemExit("valxel estate is reading the example registry: set VALXEL_REGISTRY_FILE to the "
+                         "deployment's registry (valxel-platform/sdlc-register's registry.yaml)")
     services.github = github or _admin_github(settings)  # creating a repo needs the Provisioning App (security S4)
     try:
         res = estate.create(services, args.workspace, args.org, name=args.name or args.workspace,
                             architects=[a.strip() for a in args.architects.split(",") if a.strip()],
                             by=os.environ.get("USER", "operator"),
-                            config_repo=os.environ.get("VALXEL_CONFIG_REPO", ""), repo=args.repo)
+                            registry_repo=os.environ.get("VALXEL_REGISTRY_REPO", ""), repo=args.repo)
     except estate.EstateError as exc:
         raise SystemExit(str(exc)) from exc
     if args.json:
@@ -404,6 +404,51 @@ def _pilot_report(args, engine=None) -> int:
     rep = report(engine, args.product, pilot_only=not args.all, since=args.since)
     print(json.dumps(rep, indent=2) if args.json else markdown(rep))
     return 0
+
+
+def _grader(args: argparse.Namespace) -> int:
+    """`valxel grader`: the production grader, from the tool's image with its own identity (ADR 0018)."""
+    import time
+
+    from .grader import feed, production
+
+    k = feed.key()
+    if not k:
+        print("valxel grader needs VALXEL_GRADER_KEY (or VALXEL_GRADER_KEY_FILE), as the tool has it.", file=sys.stderr)
+        return 2
+    store = production.DirStore(args.state_dir)
+    services, percent, floor = None, float(os.environ.get("VALXEL_GRADER_PROBE_PERCENT") or 0), None
+    if percent:  # critic probes and the sampled judge call models: on the eval gateway's key only
+        import yaml
+
+        from .config import config_file, load_settings
+        from .services import build_services
+
+        settings = load_settings()
+        services = build_services(settings)
+        bar = (yaml.safe_load(config_file(settings.config_dir, "evals.yaml").read_text()) or {}).get("bar") or {}
+        floor = bar.get("critic_recall_floor")
+    else:
+        bar = {}
+    calls = int(os.environ.get("VALXEL_GRADER_CALLS_PER_DAY") or 60)
+    while True:
+        try:
+            out = production.run_once(args.tool_url, k, store, services=services, percent=percent,
+                                      calls_per_day=calls, floor=floor)
+            if services is not None:  # what the tool asks: safe-mode replays, governance pull requests
+                from .grader import governance
+
+                production.do_requests(args.tool_url, k, store, services,
+                                       governance=lambda svc, r: governance.check(
+                                           svc, r, sources=governance.lesson_sources, bar=bar))
+            print(json.dumps({"cursor": out["cursor"], "products": len(out["metrics"]), "proposals": out["proposals"]}))
+        except Exception as exc:  # noqa: BLE001 - the tool may be restarting: the next read catches up
+            print(f"grader: the feed couldn't be read ({exc}); trying again", file=sys.stderr)
+            if not args.every:
+                return 1
+        if not args.every:
+            return 0
+        time.sleep(args.every)
 
 
 def _eval(args: argparse.Namespace) -> int:
@@ -744,6 +789,10 @@ def _main(argv: list[str] | None = None, *, github=None) -> int:
     e.add_argument("--no-injection", action="store_true", help="Leave out the prompt-injection suite (run by default)")
     e.add_argument("--mode", default="live", choices=["live", "stub"])
     e.add_argument("--out", help="Write cases (export) or the full results (run) here")
+    g = sub.add_parser("grader", help="The grader beside the tool (ADR 0018): reads the tool's feed after the fact")
+    g.add_argument("--tool-url", default="http://valxel-api:8080", help="The tool's in-cluster URL")
+    g.add_argument("--state-dir", default="/var/lib/valxel-grader", help="Where the grader keeps its cursor and report")
+    g.add_argument("--every", type=float, default=300.0, help="Seconds between reads; 0 reads once and exits")
     inc = sub.add_parser("inception", help="Draft a product's brief, then (with the approved brief) its "
                                            "architecture and roadmap")
     inc.add_argument("--vision", help="A Markdown vision: '# Name', the idea, then optional '## Goals', '## Users', "
@@ -904,6 +953,8 @@ def _main(argv: list[str] | None = None, *, github=None) -> int:
         return 0
     if args.cmd == "eval":
         return _eval(args)
+    if args.cmd == "grader":
+        return _grader(args)
     if args.cmd == "pilot-report":
         return _pilot_report(args)
     if args.cmd == "scaffolding":

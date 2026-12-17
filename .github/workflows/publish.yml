@@ -34,10 +34,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          submodules: true  # sdlc-config: what steers the agents (ADR 0018)
           persist-credentials: false
       - name: Build
         run: |
-          ref=$(sed -n 's/^  ref: //p' config/plugins.yaml | head -1)
+          ref=$(sed -n 's/^  ref: //p' sdlc-config/config/plugins.yaml | head -1)
           docker build --pull --build-arg KNOWLEDGE_WORK_PLUGINS_REF="$ref" -t local .
       - name: It starts
         run: docker run --rm local valxel --help > /dev/null

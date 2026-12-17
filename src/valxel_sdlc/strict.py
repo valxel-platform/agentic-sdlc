@@ -38,6 +38,9 @@ def stand_ins(services, *, auth_mode: str, env=None) -> list[str]:
         out.append("VALXEL_DELIVERY is not live: pull requests, builds and deployments stay in memory")
     if auth_mode == "dev":
         out.append("VALXEL_AUTH is dev: anyone can sign in as anyone")
+    if env.get("VALXEL_EVAL_INSTALL"):
+        out.append("VALXEL_EVAL_INSTALL is set: features could be seeded and gates decided by the eval test "
+                   "approver (eval_install.py); only a throwaway eval install sets it")
     if s.governance_source != "github":
         out.append("VALXEL_GOVERNANCE_SOURCE is not github: governance is read from local files")
     if not s.database_url:
@@ -309,9 +312,9 @@ def env_value(name: str) -> str:
 def known_gaps(services) -> list[str]:
     """What runs, but can't be checked: strict mode warns about these and starts anyway."""
     out = []
-    if not env_value("VALXEL_CONFIG_REPO"):
-        out.append("VALXEL_CONFIG_REPO is not set: registry and estate changes can't be proposed as pull "
-                   "requests to the deployment's config")
+    if not env_value("VALXEL_REGISTRY_REPO"):
+        out.append("VALXEL_REGISTRY_REPO is not set: new products and estates can't be proposed as pull "
+                   "requests to the deployment's registry")
     s = services.settings
     from .models import available_roles, optional_roles
 

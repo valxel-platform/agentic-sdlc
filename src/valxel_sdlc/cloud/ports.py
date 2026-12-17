@@ -121,6 +121,8 @@ class ReportStore(Protocol):
 
     def put(self, key: str, data: bytes, content_type: str = "application/json") -> None: ...
 
+    def get(self, key: str) -> bytes | None: ...  # None if absent: the release evals' stored scores
+
 
 PORTS = (SecretStore, Signer, AnchorStore, ImmutableStore, IdentityProvider, CloudAccounts, CostSource,
          ResourceInventory, SignalSource, DatabaseCopies, ReportStore)

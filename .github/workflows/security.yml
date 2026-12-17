@@ -71,6 +71,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          submodules: true  # sdlc-config: what steers the agents (ADR 0018)
           fetch-depth: 0 # blame for new-code detection
       # The repo's own preparation (build, tests with coverage), if it has one: it writes extra
       # scanner arguments to .valxel/sonar.args (e.g. -Dsonar.java.binaries=build/classes).

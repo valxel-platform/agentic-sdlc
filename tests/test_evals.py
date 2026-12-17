@@ -1,18 +1,9 @@
 """Evals of the tool's own agents: cases from real work, replayed under a candidate config."""
 
-import hashlib
-import hmac
 import json
-import time
-from pathlib import Path
 
-import yaml
-from fastapi.testclient import TestClient
 
 from valxel_sdlc import cli, evals
-from valxel_sdlc.api.app import create_app
-from valxel_sdlc.integrations import StubGitHub
-from valxel_sdlc.web.auth import AuthConfig
 
 from conftest import approve
 
@@ -90,49 +81,6 @@ def test_the_cli_exports_and_runs_from_a_file(engine, services, tmp_path, capsys
     assert cli.main(["eval", "export", "--mode", "stub", "--cases", str(path), "--data-class", "phi",
                      "--out", str(tmp_path / "phi.jsonl")]) == 0
     assert (tmp_path / "phi.jsonl").read_text() == ""  # FARM is general: nothing regulated leaves
-
-
-def test_a_config_pull_request_gets_an_eval_status(engine, services, monkeypatch):
-    released_with_a_revision(engine)
-    gh = StubGitHub()
-    repo = "valxel-platform/sdlc-config"
-    models = yaml.safe_load((Path(services.settings.config_dir) / "models.yaml").read_text())
-    gh.files[(repo, "head1", "config/models.yaml")] = yaml.safe_dump(models)
-    gate = evals.ConfigGate(services, gh, config_repo=repo, public_url="https://sdlc.example", background=False)
-    run = gate.start("head1", "", requested_by="ana")
-    done = gate.runs[run["id"]]
-    assert done["status"] == "passed" and done["comparison"]["ok"] and done["comparison"]["cases"] > 0
-    states = [(s["state"], s["context"]) for s in gh.statuses if s["sha"] == "head1"]
-    assert states == [("pending", "valxel / evals"), ("success", "valxel / evals")]
-    assert gh.statuses[-1]["url"] == f"https://sdlc.example/api/evals/runs/{run['id']}"
-
-
-def test_a_config_pull_request_no_longer_starts_a_run_in_the_tool_but_an_owner_can(engine, services, monkeypatch):
-    """Config is evaluated at release, outside the serving tool (valxel_sdlc.release_evals); the API's
-    what-if run stays for the tool's owners."""
-    released_with_a_revision(engine)
-    monkeypatch.setenv("VALXEL_CONFIG_REPO", "valxel-platform/sdlc-config")
-    monkeypatch.setenv("VALXEL_GITHUB_WEBHOOK_SECRET", "s3cret")
-    monkeypatch.setenv("VALXEL_EVAL_APPROVERS", "valxel-platform/platform")
-    with TestClient(create_app(engine, auth=AuthConfig(mode="dev", secret="x" * 40), web_dist=None)) as c:
-        body = json.dumps({"action": "synchronize", "repository": {"full_name": "valxel-platform/sdlc-config"},
-                           "pull_request": {"head": {"sha": "abc123", "ref": "cheaper-critic"}, "base": {"sha": ""},
-                                            "user": {"login": "ana"}}}).encode()
-        sig = "sha256=" + hmac.new(b"s3cret", body, hashlib.sha256).hexdigest()
-        r = c.post("/api/webhooks/github", content=body, headers={"x-hub-signature-256": sig, "x-github-event": "pull_request",
-                                                                    "content-type": "application/json"})
-        assert r.status_code in (200, 202) and "eval_run" not in r.json()
-        c.post("/api/auth/dev-login", json={"login": "bob", "teams": ["acme-farm/product-owners"]})
-        assert c.post("/api/evals/runs", json={"ref": "abc123"}).status_code == 403
-        c.post("/api/auth/dev-login", json={"login": "ana", "teams": ["valxel-platform/platform"]})
-        r = c.post("/api/evals/runs", json={"ref": "abc123"})
-        assert r.status_code == 202
-        run_id = r.json()["id"]
-        for _ in range(200):
-            if c.get(f"/api/evals/runs/{run_id}").json()["status"] != "running":
-                break
-            time.sleep(0.05)
-        assert c.get(f"/api/evals/runs/{run_id}").json()["status"] == "passed"
 
 
 def test_langfuse_gets_datasets_runs_and_scores_with_content_only_for_general_cases(engine, services):

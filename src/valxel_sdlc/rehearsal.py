@@ -45,6 +45,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 from urllib.parse import quote
@@ -81,6 +82,11 @@ def key(current: str, candidate: str) -> str:
         return "\n".join(f"{k}={v}" for k, v in sorted(images(text).items()))
 
     return hashlib.sha256(f"{canon(current)}\n--\n{canon(candidate)}".encode()).hexdigest()[:32]
+
+
+def release_id(text: str) -> str:
+    """One release's name, from its images: where its eval scores are kept (scores/<id>.json)."""
+    return hashlib.sha256("\n".join(f"{k}={v}" for k, v in sorted(images(text).items())).encode()).hexdigest()[:32]
 
 
 # ---------------------------------------------------------------- steps
@@ -144,13 +150,14 @@ def install() -> int:
 
 
 def _roots() -> dict[str, list[Path]]:
-    """Where an image's trigger files are; for config, the deployment's before the tool's own."""
+    """Where an image's trigger files are; for config, the pinned config image's, else the pinned
+    sdlc-config checkout, then the tool's own (the files that stayed with the code)."""
     import valxel_sdlc
 
     pkg = Path(valxel_sdlc.__file__).resolve().parent
     root = Path(os.environ.get("VALXEL_ROOT") or pkg.parents[1])
     over = [Path(os.environ["VALXEL_CONFIG_DIR"])] if os.environ.get("VALXEL_CONFIG_DIR") else []
-    return {"config": [*over, root / "config"], "package": [pkg], "root": [root],
+    return {"config": [*over, root / "sdlc-config" / "config", root / "config"], "package": [pkg], "root": [root],
             "plugins": [Path(os.environ.get("VALXEL_SKILLS_DIR") or root / "plugins"), root / "plugins"]}
 
 
@@ -269,6 +276,104 @@ def eval_run(label: str) -> int:
                     budget_usd=float(s.get("budget_usd") or 20))
     (WORK / f"eval-{label}.json").write_text(json.dumps(out, default=str))
     return 0
+
+
+def grade_step(source: str) -> int:
+    """The evals, black box (ADR 0018, grader/release.py): the candidate runs in this process as a
+    throwaway eval install, the driver sends the cases through its API, its critic takes the critic
+    suite, and the tiers compare it with the running release's stored scores."""
+    from valxel_sdlc import evals, release_evals
+    from valxel_sdlc.config import load_settings
+    from valxel_sdlc.grader import driver, feed, production
+    from valxel_sdlc.grader import release as black_box
+
+    started = time.time()
+    s = json.loads((WORK / "evals.json").read_text())
+    if not (os.environ.get("REHEARSAL_EVAL_GATEWAY_URL") and os.environ.get("REHEARSAL_EVAL_GATEWAY_KEY")):
+        record("evals-graded", True, started, skipped="no eval gateway (REHEARSAL_EVAL_GATEWAY_URL and _KEY)")
+        return 0
+    # drift: the running release against its own stored scores, weekly, whatever changed (nothing did)
+    diff = ["drift"] if source == "drift" else changed() if (FILES / "current.yaml").exists() else ["first release"]
+    if not diff:
+        record("evals-graded", True, started, skipped="nothing that steers the models changed")
+        return 0
+    if source == "production":  # the rehearsal's database copy: its cases, and the candidate runs on it
+        os.environ.update(DATABASE_URL=_env()["DATABASE_URL"])  # handed to the in-process candidate
+    corpus = source in ("corpus", "drift")
+    if not (WORK / "eval-cases.jsonl").exists():
+        eval_cases("corpus" if corpus else source)
+    cases = [c.as_dict() for c in evals.load_jsonl(WORK / "eval-cases.jsonl")
+             if corpus or evals.locked(c.id)]  # products' cases: the locked share only
+    if corpus:  # and the sample features, driven through the candidate
+        cases += [c.as_dict() for c in release_evals.corpus(_roots()["root"][0], driven=True)
+                  if c.phase in ("discovery", "spec", "design", "architecture", "plan")]
+    current = (FILES / "current.yaml").read_text() if (FILES / "current.yaml").exists() else ""
+    candidate = (FILES / "candidate.yaml").read_text() if (FILES / "candidate.yaml").exists() else ""
+    bucket = os.environ.get("REHEARSAL_BUCKET", "")
+    if bucket:
+        from valxel_sdlc.cloud import report_store
+
+        store = report_store(bucket)
+    else:
+        store = production.DirStore(WORK)
+    # This job's own throwaway eval install (eval_install.py): the candidate, in this process, with its
+    # models only through the eval gateway, nothing delivered, no audit sink, and a key for this run.
+    os.environ.update({"VALXEL_LLM_GATEWAY_URL": os.environ["REHEARSAL_EVAL_GATEWAY_URL"],
+                       "VALXEL_LLM_GATEWAY_API_KEY": os.environ["REHEARSAL_EVAL_GATEWAY_KEY"],
+                       "VALXEL_EVAL_INSTALL": {"corpus": "staging", "drift": "drift"}.get(source, "rehearsal"),
+                       "VALXEL_DELIVERY": "stub", "VALXEL_GRADER_KEY": os.urandom(32).hex(),
+                       # Nobody signs in: only the driver's routes are used, and nothing listens on a port.
+                       "VALXEL_AUTH": "dev", "VALXEL_SESSION_SECRET": os.urandom(32).hex()})
+    for name in ("VALXEL_AUDIT_SINK", "VALXEL_AUDIT_KAFKA_BOOTSTRAP", "VALXEL_AUDIT_ANCHOR_BUCKET", "VALXEL_STRICT"):
+        os.environ.pop(name, None)
+    services = evals.services_for(load_settings(database_url=""))
+    from fastapi.testclient import TestClient
+
+    from valxel_sdlc.api.app import create_app
+
+    try:
+        with TestClient(create_app()) as client:
+            opener = _in_process(client)
+            v = black_box.run("http://candidate", cases, feed.key(), store,
+                              current_key=release_id(current) if current else "", candidate_key=release_id(candidate),
+                              bar=s.get("bar") or {}, services=services, trials=int(s.get("trials") or 3),
+                              # where each bucket's policy lets this job read and write: staging's evals/,
+                              # the tools account's rehearsals/ (corpus scores and products' kept apart)
+                              prefix="evals/" if source == "corpus" else "rehearsals/" if source == "production"
+                              else "rehearsals/drift/",
+                              replay=lambda cs: evals.run(services, cs, budget_usd=float(s.get("budget_usd") or 20)),
+                              run_case=lambda url, case, k: driver.run_case(url, case, k, opener=opener),
+                              fetch=lambda url, after, k: feed.fetch(url, after, k, opener=opener))
+    except Exception as exc:  # noqa: BLE001 - reported as the evals' error, not a crash of the rehearsal
+        record("evals-graded", False, started, error=str(exc)[:500])
+        return 1
+    (WORK / "eval-graded.json").write_text(json.dumps(v, default=str))
+    record("evals-graded", True, started, cases=v["cases"], state=v["state"])
+    print(v["markdown"], flush=True)
+    if source == "drift" and v["state"] == "below_bar":
+        # Drift has no release to stop: this line is the tools cluster's event alarm (platform-foundation
+        # docs/heartbeats.md), and the job fails.
+        print(f"event=eval-drift-below-bar release={release_id(candidate)}", flush=True)
+        return 1
+    return 0
+
+
+def _in_process(client):
+    """An opener for urllib requests that answers them from the in-process app (a TestClient)."""
+    import contextlib
+    import io
+    from urllib.parse import urlparse
+
+    @contextlib.contextmanager
+    def opener(req, timeout=None):
+        u = urlparse(req.full_url)
+        r = client.request(req.get_method(), u.path + (f"?{u.query}" if u.query else ""), content=req.data,
+                           headers=dict(req.header_items()))
+        if r.status_code >= 400:
+            raise urllib.error.HTTPError(req.full_url, r.status_code, r.text[:200], None, None)
+        yield io.BytesIO(r.content)
+
+    return opener
 
 
 def _sidecar(path: str) -> tuple[int, dict]:
@@ -453,6 +558,11 @@ def report() -> dict:
 def evals_report(steps: list[dict]) -> dict:
     """The evals' verdict (valxel_sdlc.release_evals), apart from whether the release works."""
     ran = {s["step"]: s for s in steps if s["step"].startswith("evals-")}
+    graded = WORK / "eval-graded.json"
+    if "evals-graded" in ran:  # black box (ADR 0018)
+        if not ran["evals-graded"]["ok"]:
+            return {"state": "error", "reason": ran["evals-graded"].get("error", "")}
+        return {"source": "black box", **json.loads(graded.read_text())}
     cand = ran.get("evals-candidate")
     if cand is None:
         return {"state": "not_run"}
@@ -598,12 +708,12 @@ def main(argv: list[str]) -> int:
         return 0
     # Steps with an argument; eval-cases and eval-run are the eval steps' own processes.
     with_arg = {"sql": sql, "smoke": smoke, "fingerprint": fingerprint_step,
-                "evals": lambda label: evals_step(label, *rest[1:2]),
+                "evals": lambda label: evals_step(label, *rest[1:2]), "grade": grade_step,
                 "eval-cases": eval_cases, "eval-run": eval_run}
     if cmd in with_arg and rest:
         return with_arg[cmd](rest[0])
     print("valxel rehearse serve | install | sql LABEL | copy | smoke LABEL | fingerprint LABEL | "
-          "evals LABEL [production|corpus] | done | publish-evals", file=sys.stderr)
+          "evals LABEL [production|corpus] | grade [production|corpus] | done | publish-evals", file=sys.stderr)
     return 2
 
 

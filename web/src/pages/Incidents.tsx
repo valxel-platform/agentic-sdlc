@@ -12,7 +12,7 @@ import {
 } from "../api";
 import { useLive } from "../live";
 import { DecisionPanel } from "../components/Decision";
-import { ACTION_LABEL, SEVERITY, threadPath, waitingLabel } from "../vocab";
+import { ACTION_LABEL, PRODUCT_CAUSES, SEVERITY, threadPath, waitingLabel } from "../vocab";
 
 const PAGE_STATE: Record<string, string> = {
   heads_up: "On-call told (low urgency)",
@@ -189,6 +189,7 @@ export function IncidentsPage({ me }: { me: Me }) {
         {r.component ? `, ${r.component.split("/").pop()}` : ""}
         {r.firing > 0 ? `, ${r.firing} still firing` : ""}
         {Object.keys(r.links ?? {}).length > 0 ? `, started ${Object.keys(r.links).join(", ")}` : ""}
+        {r.product_cause ? `, ${PRODUCT_CAUSES[r.product_cause.cause] ?? r.product_cause.cause} broke` : ""}
       </div>
     </li>
   );
@@ -230,6 +231,20 @@ export function IncidentsPage({ me }: { me: Me }) {
           <h2 id="h-closed" className="section-title">
             Closed
           </h2>
+          {closed.some((r) => r.product_cause) && (
+            <p className="small muted pad">
+              What broke:{" "}
+              {Object.entries(
+                closed.reduce<Record<string, number>>((n, r) => {
+                  const k = r.product_cause?.cause;
+                  return k ? { ...n, [k]: (n[k] ?? 0) + 1 } : n;
+                }, {}),
+              )
+                .sort((a, b) => b[1] - a[1])
+                .map(([k, n]) => `${PRODUCT_CAUSES[k] ?? k} ${n}`)
+                .join(", ")}
+            </p>
+          )}
           <ul className="ext-list">
             {closed.map((r) => (
               <Row key={r.feature_id} r={r} />

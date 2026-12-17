@@ -184,11 +184,20 @@ def test_recovery_leads_to_a_postmortem_recorded_in_git(tmp_path, gov_root, monk
     eng.poke_now(iid)
     pm = gate(eng, iid, "postmortem")
     assert "## Timeline" in pm["preview"] and "flag_off" in pm["preview"]
+    assert pm["preview"].startswith("> Checks passed")  # its checks and critic, above it (ADR 0018)
+    assert pm["product_cause"]["guess"] == "feature_flag"  # fixed by the flag off
     assert any(e["kind"] == "recovered" and "quiet for 10 minutes" in e["detail"] for e in eng.view(iid)["events"])
-    eng.decide(iid, pm["interrupt_id"], {"decision": "approve", "approver": "oncall-1"})
+    eng.decide(iid, pm["interrupt_id"],
+               {"decision": "approve", "approver": "oncall-1", "product_cause": "deploy"})
     v = eng.view(iid)
     assert v["status"] == "closed"
     assert ("acme-clinic/cln-governance", f"valxel/{iid}", f"incidents/{iid}.md") in svc.github.files
+    assert svc.github.files[("acme-clinic/cln-governance", f"valxel/{iid}", f"incidents/{iid}.md")].startswith(
+        "Kind: deploy\n")
+    kept = {c.phase: c for c in svc.evals.cases(labeled=False) if c.feature_id == iid}
+    assert kept["postmortem"].label["decision"] == "approve" and kept["triage"].label["kind"] == "deploy"
+    # the incidents list shows it
+    assert v["product_cause"] == {"cause": "deploy", "by": "oncall-1", "kept_guess": False}
     # closed: a new firing of the same alert opens a new incident
     [again] = eng.ingest(from_alertmanager(alert()))
     assert again != iid

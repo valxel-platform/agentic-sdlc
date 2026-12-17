@@ -309,6 +309,8 @@ export interface PendingItem {
   eval_coverage?: EvalCoverageRow[] | null;
   /** An incident's postmortem: the SLO alerts that fired, and components none fired for (ADR 0013). */
   alert_review?: AlertReview | null;
+  /** An incident's postmortem: what broke, the tool's guess and the choices (ops/incident.PRODUCT_CAUSES). */
+  product_cause?: { guess: string; choices: string[] } | null;
   /** G6: each changed component's approved plan, and whether staging saw traffic for it. */
   observability_evidence?: ObservabilityEvidence | null;
   // The product gate: the capacity plan's cost per production stage, and the product's own fixed costs.
@@ -1127,6 +1129,8 @@ export interface IncidentRow {
   opened_at: string;
   firing: number;
   links: Record<string, string>;
+  /** Closed incidents: what broke, as on-call tagged it at the postmortem. */
+  product_cause?: { cause: string; by: string; kept_guess: boolean } | null;
 }
 
 export interface PilotFeature {
@@ -2286,6 +2290,20 @@ export const api = {
       `/products/${encodeURIComponent(productId)}/eval-cases/${encodeURIComponent(caseId)}`,
       { decision, reason },
     ),
+  toolCaseProposals: () => request<ToolCaseProposal[]>("GET", "/evals/proposals"),
+  curateToolCase: (
+    caseId: string,
+    decision: "accept" | "relabel" | "reject",
+    reason = "",
+    labelDecision = "",
+    cause = "",
+  ) =>
+    request<unknown>("POST", `/evals/proposals/${encodeURIComponent(caseId)}`, {
+      decision,
+      reason,
+      label_decision: labelDecision,
+      cause,
+    }),
   observabilityStatus: (productId: string) =>
     request<ObservabilityStatus>("GET", `/products/${encodeURIComponent(productId)}/observability`),
   reviewObservability: (productId: string) =>
@@ -2407,6 +2425,21 @@ export interface EvalChoice {
 }
 
 /** A production failure an agent's eval grader sent, waiting for a person (ops/agent_evals.py). */
+/** A case of the tool's own the grader flagged (ADR 0018): waiting for one of the tool's owners. */
+export interface ToolCaseProposal {
+  id: string;
+  product_id: string;
+  feature_id: string;
+  phase: string;
+  status: string;
+  label: { decision?: string } | null;
+  why: string[];
+  /** The grader's guess at what the failure was about (ADR 0018); the owner settles it. */
+  cause: string;
+  flagged_at: string;
+  output: string;
+}
+
 export interface EvalCase {
   id: string;
   agent: string;

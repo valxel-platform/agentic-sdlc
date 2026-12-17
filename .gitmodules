@@ -1,0 +1,3 @@
+[submodule "sdlc-config"]
+	path = sdlc-config
+	url = https://github.com/valxel-platform/sdlc-config

@@ -1,0 +1,14 @@
+# Planted defects for the critic (ADR 0018, T-205, T-206): each takes an approved document, removes the
+# section whose heading matches `remove`, and expects the critic to fail checklist item `item` with a
+# `missing: ...` location. A document without such a section is skipped for that defect.
+# Grades side: changing these is an eval change (scripts/eval_split_check.py).
+- {id: spec-no-errors, phase: spec, item: errors, remove: '(?i)^#{2,3} .*(error|failure|edge case)'}
+- {id: spec-no-assumptions, phase: spec, item: assumptions, remove: '(?i)^#{2,3} .*(assumption|open question)'}
+- {id: spec-no-goals, phase: spec, item: goals, remove: '(?i)^#{2,3} .*(goal|outcome|success)'}
+- {id: arch-no-failure, phase: architecture, item: failure, remove: '(?i)^#{2,3} .*(failure|resilien|retr|degrad)'}
+- {id: arch-no-threats, phase: architecture, item: threats, remove: '(?i)^#{2,3} .*(threat|security)'}
+- {id: arch-no-adrs, phase: architecture, item: adrs, remove: '(?i)^#{2,3} .*(decision|adr)'}
+- {id: arch-no-data, phase: architecture, item: data, remove: '(?i)^#{2,3} .*\bdata\b'}
+- {id: plan-no-tests, phase: plan, item: tests, remove: '(?i)^#{2,3} .*test'}
+- {id: design-no-states, phase: design, item: states, remove: '(?i)^#{2,3} .*(state|empty|loading)'}
+- {id: design-no-access, phase: design, item: access, remove: '(?i)^#{2,3} .*(access|a11y)'}

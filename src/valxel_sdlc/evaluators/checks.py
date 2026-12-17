@@ -247,6 +247,7 @@ def _architecture(text: str, ctx: dict) -> list[str]:
     out += _emitters(text, repos, ctx)
     out += _acceptance(repos, ctx)
     out += _endpoints(text, repos, ctx)
+    out += call_cycles(text)
     from ..jobs import design_findings as schedule_findings
 
     out += schedule_findings(text, repos + [r for r in new if r["name"] not in {x["name"] for x in repos}])
@@ -302,6 +303,36 @@ RUNTIME_ROLES = ("provider", "event-worker", "consumer", "agent", "mcp-server", 
 
 
 EXPOSED_ROLES = RUNTIME_ROLES + ("bff", "mobile")
+
+
+def call_cycles(text: str) -> list[str]:
+    """Synchronous calls (the Endpoints section's `calls`) never go round in a circle: a cycle couples
+    the components into one deployment and can deadlock under load (the dependency graph, ADR 0018)."""
+    from ..agents.parse import parse_endpoints
+
+    graph: dict[str, list[str]] = {}
+    for e in parse_endpoints(text):
+        graph.setdefault(e["repo"].split("/", 1)[-1], []).extend(c.split("/", 1)[-1] for c in e["calls"])
+    out, seen, done = [], set(), set()
+
+    def visit(node: str, path: list[str]) -> None:
+        if node in path:
+            loop = [*path[path.index(node):], node]
+            key = frozenset(loop)
+            if key not in seen:
+                seen.add(key)
+                out.append(f"Synchronous calls go round in a cycle: {' -> '.join(loop)}: break it with an "
+                           "event or by turning one call around")
+            return
+        if node in done:
+            return
+        for nxt in graph.get(node, []):
+            visit(nxt, [*path, node])
+        done.add(node)
+
+    for start in sorted(graph):
+        visit(start, [])
+    return out
 
 
 def _endpoints(text: str, repos: list[dict], ctx: dict) -> list[str]:
@@ -790,6 +821,26 @@ def _operate(text: str, ctx: dict) -> list[str]:
     return [] if bullets(section(text, "What to watch")) else ["Nothing to watch: name the brief's metrics and targets"]
 
 
+FEATURE_ID = re.compile(r"\b[A-Z][A-Z0-9]*-FEAT-\d+\b")
+UNDONE = re.compile(r"\broll(?:ed|ing)? ?back|\bflag(?:ged)? off|\bturned off|\bswitched off", re.I)
+
+
+def _postmortem(text: str, ctx: dict) -> list[str]:
+    """An incident's postmortem against the incident's record (ops/incident.postmortem_record): the
+    sections on-call reads, no feature the record doesn't name, and no undo the record doesn't show."""
+    out = [f"No '## {h}' section" for h in POSTMORTEM_SECTIONS if not section(text, h).strip()]
+    invented = sorted(set(FEATURE_ID.findall(text)) - set(ctx.get("known_features") or []))
+    if invented:
+        out.append(f"Names features the incident's record doesn't: {', '.join(invented)}")
+    if not ctx.get("done") and UNDONE.search(section(text, "What we did")):
+        out.append("'What we did' describes a rollback or flag off; the record shows none was taken")
+    if section(text, "Follow-ups").strip() and not bullets(section(text, "Follow-ups")):
+        out.append("Follow-ups has no bullet: one per follow-up, with who owns it")
+    return out
+
+
+POSTMORTEM_SECTIONS = ("Timeline", "Cause", "What we did", "Follow-ups")
+
 CHECKS = {
     "discovery": _discovery,
     "spec": _spec,
@@ -798,6 +849,7 @@ CHECKS = {
     "plan": _plan,
     "release": _release,
     "operate": _operate,
+    "postmortem": _postmortem,
 }
 
 

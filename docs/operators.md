@@ -871,7 +871,7 @@ separate switch, off by default. The push routes above stay for lite mode and fo
 
 ## Models: more than one vendor
 
-Every role in `config/models.yaml` names a runtime and a model, so a stage's contract (its prompt
+Every role in `sdlc-config/config/models.yaml` names a runtime and a model, so a stage's contract (its prompt
 layers, its JSON reply, its caps) is the same whichever vendor runs it.
 
 | Runtime | What runs | Models |
@@ -916,14 +916,14 @@ layers, its JSON reply, its caps) is the same whichever vendor runs it.
   the gateway. Skills come from the plugins in `VALXEL_SKILLS_DIR` (`<plugin>/skills/<skill>/SKILL.md`,
   or `<plugin>/commands/<skill>.md`). The image installs Anthropic's Product Management,
   Engineering and Design plugins ([knowledge-work-plugins](https://github.com/anthropics/knowledge-work-plugins),
-  pinned by commit in `config/plugins.yaml`) and ours, `plugins/valxel` (the critics' skills), at
+  pinned by commit in `sdlc-config/config/plugins.yaml`) and ours, `plugins/valxel` (the critics' skills), at
   `/opt/valxel/plugins`, skills and commands only: `plugins/prepare.sh` leaves out each plugin's
   connectors (`.mcp.json`: Slack, Linear, Atlassian and others) and hooks, so an agent working on
   product code reaches no outside tool through a plugin. Live mode refuses to start while a skill a
   phase uses is missing; CI checks the pinned commit has them all. Live mode is not covered by the
   offline tests. Run it against a sandbox product first.
 
-  **The plugin pin is config.** Moving `knowledge_work_plugins.ref` in `config/plugins.yaml`
+  **The plugin pin is config.** Moving `knowledge_work_plugins.ref` in `sdlc-config/config/plugins.yaml`
   changes every agent's instructions, so it goes the way a model or prompt change does: a pull
   request to the config repo, evaluated when its release is proposed (`release_evals.py`), and if wanted
   the canary. A config that pins a commit other than the image's (an eval run's candidate, the
@@ -934,7 +934,7 @@ layers, its JSON reply, its caps) is the same whichever vendor runs it.
   commit sha. Changes to our own plugin (`plugins/valxel`) ship with the tool and are not replayed.
 
   **Skills a session loads by itself.** Besides the skills its phase pastes in, a session sees
-  every installed skill by name and may load one. `on_demand` in `config/plugins.yaml` turns that
+  every installed skill by name and may load one. `on_demand` in `sdlc-config/config/plugins.yaml` turns that
   off for the roles you list (for example the critic, so it judges against its checklist only).
   Whatever a session does load is recorded as `extra_skills`: on its ledger rows, on its trace
   (`valxel.extra_skills`), and in the feature's agent sessions, which G5 and G6 show.

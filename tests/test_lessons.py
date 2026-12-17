@@ -346,3 +346,18 @@ def test_lessons_check_cli(tmp_path, capsys):
     assert _main(["lessons-check", str(d)]) == 1
     out = capsys.readouterr().out
     assert "id L-001 is also used by" in out and "lower a threshold" in out
+
+
+def test_only_prompt_lessons_are_taught_the_rest_stay_on_record():
+    """ADR 0018: a correction that was really about the tool (its context, tools, control) isn't taught."""
+    from valxel_sdlc import lessons as L
+
+    taught = L.parse("id: L-1\nphase: spec\ntext: Every criterion names its role.\ncheck: true\n")
+    fix = L.parse("id: L-2\nphase: spec\ntext: The spec agent lacked the product's roles.\n"
+                  "check: true\ncause: context\n")
+    assert taught.cause == "prompt" and fix.cause == "context"  # no cause: a lesson from before, a prompt one
+    assert L.for_phase([taught, fix], "spec") == (taught,)
+    assert [i.id for i in L.checklist([taught, fix], "spec")] == ["lesson-L-1"]
+    assert "cause: context" in L.render(fix)
+    with pytest.raises(L.LessonError, match="cause must be one of"):
+        L.parse("id: L-3\nphase: spec\ntext: Something general enough.\ncause: vibes\n")

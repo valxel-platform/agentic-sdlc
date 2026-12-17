@@ -107,6 +107,7 @@ class Services:
     # until the API wires Postgres)
     workspaces: object = None
     connections: object = None  # valxel_sdlc.connections: each workspace's tools
+    db_pool: object = None  # the tool's Postgres pool, where it has one (the API and the worker)
 
     def _stack(self, variant: str = ""):
         return self.canary if variant == "canary" and self.canary is not None else self
@@ -119,6 +120,17 @@ class Services:
         if c is None or not c.percent or track == "hotfix" or data_class not in c.data_classes:
             return ""
         return "canary" if int(hashlib.sha1(feature_id.encode(), usedforsecurity=False).hexdigest(), 16) % 100 < c.percent else ""
+
+    def governance_variant(self, feature_id: str, product_id: str, track: str = "standard") -> str:
+        """"canary" for the share of a product's new features that pin its canary_ref (a merged governance
+        change, before everyone moves to it; ADR 0018); "" for the rest and for hotfixes."""
+        import hashlib
+
+        g = self.settings.entry(product_id).governance
+        if not g.canary_ref or not g.canary_percent or track == "hotfix":
+            return ""
+        h = int(hashlib.sha256(f"governance:{feature_id}".encode()).hexdigest(), 16)
+        return "canary" if h % 100 < g.canary_percent else ""
 
     def runtime_for(self, role: str, variant: str = "") -> AgentRuntime:
         stack = self._stack(variant)

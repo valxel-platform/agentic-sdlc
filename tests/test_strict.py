@@ -67,7 +67,7 @@ def test_the_default_setup_lists_every_stand_in(services):
 
 
 def test_a_fully_live_setup_passes_and_only_warns_about_known_gaps(services, monkeypatch, tmp_path):
-    monkeypatch.setenv("VALXEL_CONFIG_REPO", "valxel-platform/sdlc-config")
+    monkeypatch.setenv("VALXEL_REGISTRY_REPO", "valxel-platform/sdlc-register")
     monkeypatch.setenv("VALXEL_SECRET_STORE", "files")
     monkeypatch.setenv("VALXEL_SECRETS_DIR", str(tmp_path))
     (tmp_path / "VALXEL_SERVICENOW_AUTH_CLN").write_text("Basic x")
@@ -98,7 +98,7 @@ def test_a_fully_live_setup_passes_and_only_warns_about_known_gaps(services, mon
 
 
 def test_one_missing_token_is_enough_to_refuse(services, monkeypatch):
-    monkeypatch.setenv("VALXEL_CONFIG_REPO", "valxel-platform/sdlc-config")
+    monkeypatch.setenv("VALXEL_REGISTRY_REPO", "valxel-platform/sdlc-register")
     live_ish(services)
     services.trackers["jira"] = StubTracker("jira")  # the Jira token has a typo
     with pytest.raises(strict.StrictModeError) as err:
@@ -121,7 +121,7 @@ def test_one_missing_token_is_enough_to_refuse(services, monkeypatch):
 
 
 def test_live_mode_needs_a_secret_store(services, monkeypatch):
-    monkeypatch.setenv("VALXEL_CONFIG_REPO", "valxel-platform/sdlc-config")
+    monkeypatch.setenv("VALXEL_REGISTRY_REPO", "valxel-platform/sdlc-register")
     live_ish(services)
     env = {k: v for k, v in LIVE.items() if not k.startswith("VALXEL_SECRET")}
     with pytest.raises(strict.StrictModeError, match="VALXEL_SECRET_STORE is env"):

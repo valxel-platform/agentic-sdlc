@@ -32,7 +32,7 @@ def build(ctx: SimpleNamespace) -> APIRouter:
             except KeyError:
                 continue
             out.append({k: v.get(k) for k in ("feature_id", "product_id", "title", "severity", "status", "component",
-                                              "opened_at", "firing", "links")})
+                                              "opened_at", "firing", "links", "product_cause")})
         return out
 
     # --- roadmap: initiatives and releases ---

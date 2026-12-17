@@ -84,6 +84,12 @@ spec:
           mountPath: /etc/valxel/config
           readOnly: true
         {{- end }}
+        {{- if $root.Values.tool.registryConfigMap }}
+        # A directory, not a subPath: Kubernetes updates it in place, and the tool reads it live.
+        - name: registry
+          mountPath: /etc/valxel/registry
+          readOnly: true
+        {{- end }}
       {{- if .health }}
       readinessProbe:
         httpGet: {path: {{ .health }}, port: http}
@@ -122,6 +128,11 @@ spec:
     {{- if $config }}
     - name: deploy-config
       emptyDir: {}
+    {{- end }}
+    {{- with $root.Values.tool.registryConfigMap }}
+    - name: registry
+      configMap:
+        name: {{ . }}
     {{- end }}
 {{- end -}}
 # The tool's identity: reads cost data, signs with the delivery App's KMS key, writes the archive

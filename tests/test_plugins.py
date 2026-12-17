@@ -25,7 +25,7 @@ SHA_A, SHA_B = "a" * 40, "b" * 40
 
 
 def test_the_dockerfile_builds_the_plugins_the_config_pins():
-    pinned = load_plugins(ROOT / "config" / "plugins.yaml").ref
+    pinned = load_plugins(ROOT / "sdlc-config" / "config" / "plugins.yaml").ref
     docker = re.search(r"^ARG KNOWLEDGE_WORK_PLUGINS_REF=(\S+)$", (ROOT / "Dockerfile").read_text(), re.M).group(1)
     assert pinned and pinned == docker
 
@@ -41,7 +41,7 @@ def test_a_pin_must_be_a_commit(tmp_path):
 def test_settings_carry_the_pin_and_the_skills_folder(monkeypatch, tmp_path):
     monkeypatch.setenv("VALXEL_SKILLS_DIR", str(tmp_path))
     s = load_settings()
-    assert s.plugins.ref == load_plugins(ROOT / "config" / "plugins.yaml").ref
+    assert s.plugins.ref == load_plugins(ROOT / "sdlc-config" / "config" / "plugins.yaml").ref
     assert s.skills_dir == str(tmp_path)
 
 

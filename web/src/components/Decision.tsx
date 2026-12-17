@@ -29,6 +29,7 @@ import { Readiness } from "./Readiness";
 import { ScreensBuilt } from "./ScreensBuilt";
 import { Md } from "../components/Md";
 import {
+  PRODUCT_CAUSES,
   ACTION_LABEL,
   ARTIFACTS,
   GATES,
@@ -352,6 +353,7 @@ export function DecisionPanel({
   const [evalEdits, setEvalEdits] = useState<Record<string, EvalChoice>>({});
   // A postmortem: on-call's verdicts on the alerts (ADR 0013).
   const [verdicts, setVerdicts] = useState<AlertVerdict[]>([]);
+  const [broke, setBroke] = useState("");
   const [docView, setDocView] = useState<"read" | "comment">("read");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -1350,6 +1352,24 @@ export function DecisionPanel({
         </div>
       )}
 
+      {item.product_cause && (
+        <label className="small">
+          What broke{" "}
+          <select
+            value={broke || item.product_cause.guess}
+            onChange={(e) => setBroke(e.target.value)}
+            disabled={!(item.can_decide && mode === null)}
+          >
+            {item.product_cause.choices.map((c) => (
+              <option key={c} value={c}>
+                {PRODUCT_CAUSES[c] ?? c}
+                {c === item.product_cause?.guess ? " (the tool's guess)" : ""}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+
       {item.alert_review && (
         <AlertReviewPanel
           review={item.alert_review}
@@ -1754,6 +1774,7 @@ export function DecisionPanel({
                                 ? { ship }
                                 : {}),
                               ...(item.alert_review && verdicts.length ? { alert_verdicts: verdicts } : {}),
+                              ...(item.product_cause && broke ? { product_cause: broke } : {}),
                               ...(item.observability && changedChoices(item.observability, obsEdits).length
                                 ? { observability: changedChoices(item.observability, obsEdits) }
                                 : {}),

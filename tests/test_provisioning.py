@@ -63,6 +63,11 @@ def test_new_repo_is_created_on_the_golden_path_and_joins_the_change_set(tmp_pat
     svc.github.files[(tpl, "main", "workload.yaml")] = "metadata:\n  name: template-service\n"
     svc.github.files[(tpl, "main", "LICENSE")] = "MIT License\n\nCopyright (c) 2026 Valxel\n"
     svc.github.files[(tpl, "main", "src/main/resources/application.yaml")] = "spring:\n  application:\n    name: template-service\n"
+    svc.github.files[(tpl, "main", ".valxel/examples.yaml")] = (
+        "remove: [src/main/java/greeting/Greeting.java]\nreplace: {workload.yaml: .valxel/start/workload.yaml}\n")
+    svc.github.files[(tpl, "main", "src/main/java/greeting/Greeting.java")] = "class Greeting {}\n"
+    svc.github.files[(tpl, "main", ".valxel/start/workload.yaml")] = "metadata:\n  name: template-service\n"
+    svc.github.files[(tpl, "main", "workload.yaml")] = "metadata:\n  name: template-service\n  example: greetings\n"
     seen = {}
     v = approve_gates(eng, start_new_service(eng), seen)
     assert v["status"] == "done"
@@ -86,6 +91,9 @@ def test_new_repo_is_created_on_the_golden_path_and_joins_the_change_set(tmp_pat
     short = NEW.split("/", 1)[1]
     assert svc.github.files[(NEW, "main", "workload.yaml")] == f"metadata:\n  name: {short}\n"
     assert f"name: {short}" in svc.github.files[(NEW, "main", "src/main/resources/application.yaml")]
+    # It starts without the template's example: gone, or at its starting version (then named).
+    for gone in ("src/main/java/greeting/Greeting.java", ".valxel/start/workload.yaml", ".valxel/examples.yaml"):
+        assert (NEW, "main", gone) not in svc.github.files and (tpl, "main", gone) in svc.github.files
     # The template's MIT license is Valxel's, not the product's: the new repo doesn't keep it.
     assert (NEW, "main", "LICENSE") not in svc.github.files and (tpl, "main", "LICENSE") in svc.github.files
 

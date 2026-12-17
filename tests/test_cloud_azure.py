@@ -261,8 +261,10 @@ class FakeEntra:
         self.identities: dict[str, dict] = {}  # client id -> {path, tags, tenant, issuer}
         self.calls = []
 
-    def apply_template(self, conns, workspace, sub=SUB, issuer=ISSUER):
+    def apply_template(self, conns, workspace, sub=SUB, issuer=ISSUER, exporter=""):
         tags = {"valxel-workspace": workspace, "valxel-connect": connect_label(conns.external_id(workspace))}
+        if exporter:
+            tags["valxel-defender-exporter"] = exporter
         for job, cid in (("deploy", DEPLOY), ("agents", AGENTS)):
             self.identities[cid] = {"path": identity_path(sub, job), "tags": tags, "tenant": TENANT, "issuer": issuer}
 
@@ -315,7 +317,9 @@ def test_the_launch_opens_cloud_shell_and_gives_this_workspaces_command(client, 
     assert "az deployment sub create" in cmd and "--location westeurope" in cmd and "--template-file main.bicep" in cmd
     params = dict(re.findall(r"(\w+)=(\S+)", cmd.split("--parameters", 1)[1].split(" --query")[0]))
     assert params == {"workspace": WS, "connectLabel": connect_label(azure_conns.external_id(WS)), "mode": "full",
-                      "valxelIssuer": ISSUER, "valxelSubject": SUBJECT}
+                      "valxelIssuer": ISSUER, "valxelSubject": SUBJECT, "securityProviderPrincipalId": "$sp"}
+    # Full mode looks up the principal Defender exports as, in the person's own Cloud Shell (S-16).
+    assert cmd.startswith("sp=$(az ad sp list --display-name 'Windows Azure Security Resource Provider'")
     assert azure_conns.external_id(WS) not in cmd
     # The command's parameters are the template's, and its output is what the page asks for.
     bicep = (ROOT / "deploy/azure-connect/main.bicep").read_text()
@@ -333,13 +337,29 @@ def test_checking_signs_in_as_both_identities_and_records_the_subscription(clien
                                  "deploy_role": identity_path(SUB, "deploy"),
                                  "agents_role": identity_path(SUB, "agents"),
                                  "deploy_client_id": DEPLOY, "agents_client_id": AGENTS,
-                                 "agents_principal_id": f"p-{AGENTS}"}
+                                 "agents_principal_id": f"p-{AGENTS}", "defender_exporter_principal_id": ""}
     assert {c for _, c in entra.calls} == {DEPLOY, AGENTS}
     page = {t["tool"]: t for t in client.get(f"/api/workspaces/{WS}/connections").json()}
+    lite = client.get(f"/api/workspaces/{WS}/connections/azure/launch", params={"mode": "lite", "region": "westeurope"})
+    assert "securityProviderPrincipalId" not in lite.json()["command"]
     assert page["azure"]["status"] == "connected" and "aws" not in page and "gcp" not in page
     # Cost and inventory reads find the connection's IDs by subscription.
     assert azure_conns.azure.token(SUB, "agents") == f"token-for-{AGENTS}"
 
+
+
+def test_the_check_records_the_principal_defender_exports_as(client, azure_conns, entra):
+    """S-16: the template tags its identities with the tenant's security provider principal; the
+    check records it for the data planes' Defender export, and drops anything that isn't an ID."""
+    exporter = "0f0e0d0c-0000-4000-8000-0000000000bb"
+    entra.apply_template(azure_conns, WS, exporter=exporter)
+    r = client.post(f"/api/workspaces/{WS}/connections/azure/check",
+                    json={"subscription": SUB, "deploy_client_id": DEPLOY, "agents_client_id": AGENTS, "mode": "full"})
+    assert r.status_code == 200, r.text and r.json()["reach"]["defender_exporter_principal_id"] == exporter
+    entra.apply_template(azure_conns, WS, exporter="not-an-id")
+    r = client.post(f"/api/workspaces/{WS}/connections/azure/check",
+                    json={"subscription": SUB, "deploy_client_id": DEPLOY, "agents_client_id": AGENTS, "mode": "full"})
+    assert r.json()["reach"]["defender_exporter_principal_id"] == ""
 
 @pytest.mark.parametrize("setup, why", [
     (None, "isn't an identity in that subscription's tenant"),
@@ -603,7 +623,8 @@ def test_a_known_subscription_is_selected_and_its_output_comes_back_by_itself(cl
                    params={"mode": "full", "region": "eastus2", "account": SUB.upper()})
     assert r.status_code == 200, r.text
     cmd = r.json()["command"]
-    assert cmd.startswith(f"az account set --subscription {SUB} && git clone")
+    assert cmd.startswith(f"az account set --subscription {SUB} && sp=$(az ad sp list ")
+    assert " && git clone " in cmd
     url = re.search(r"--data @- '([^']+)'", cmd).group(1)
     path = "/api" + url.split("/api", 1)[1]
     poll = f"/api/workspaces/{WS}/connections/azure/poll"

@@ -43,7 +43,9 @@ def thread_view(engine, thread_id: str) -> dict:
         return out | {"root": {"component": root_component, "why": root_why},"severity": s.get("severity"), "component": s.get("component", ""),
                       "opened_at": s.get("opened_at", ""), "triage": s.get("triage", ""),
                       "actions": s.get("actions", []), "taken": s.get("taken", []), "links": s.get("links", {}),
-                      "postmortem": s.get("postmortem", ""), "signals": signals, "firing": len(still_firing(signals)),
+                      "postmortem": s.get("postmortem", ""), "postmortem_review": s.get("postmortem_review") or {},
+                      "product_cause": s.get("product_cause") or None,
+                      "signals": signals, "firing": len(still_firing(signals)),
                       "suspects": engine.suspects(s["product_id"], s.get("component", ""))[:5],
                       "analysis": s.get("analysis") or {}, "escalated": bool(s.get("escalated"))}
     if kind == "inception":

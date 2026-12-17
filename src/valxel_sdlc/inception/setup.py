@@ -5,9 +5,9 @@ each as a pull request, so the platform owners review the setup before it takes 
                                  architecture/brief.md, architecture/product-architecture.md,
                                  architecture/diagrams/*.drawio (draw.io products),
                                  roadmap/goals.yaml, roadmap/initiatives/<PID>-INI-<n>.md
-    the tool's config repo       config/registry.yaml gains the product's line
+    the deployment's registry    registry.yaml gains the product's line (VALXEL_REGISTRY_REPO)
 
-Once both merge and the tool reloads its config, the product is like any other: the Roadmap page
+Once both merge (the tool reads its registry within a minute), the product is like any other: the Roadmap page
 shows its initiatives with their candidate features to start, and each feature creates the repos
 the product architecture names when its design passes G4. An existing product gets one pull
 request to its own governance repo instead (the architecture, the brief and its roadmap).
@@ -236,7 +236,7 @@ def registry_line(brief: str, workspace: str = "", domain: str = "") -> str:
 
 
 def add_to_registry(text: str, line: str) -> str:
-    """config/registry.yaml with the product's line at the end of `products:` (unchanged if present)."""
+    """registry.yaml with the product's line at the end of `products:` (unchanged if present)."""
     pid = line.strip().split(":", 1)[0]
     lines = text.rstrip("\n").splitlines()
     if any(ln.strip().startswith(f"{pid}:") for ln in lines):
@@ -254,7 +254,7 @@ def add_to_registry(text: str, line: str) -> str:
 
 
 def run(services, vision: Vision, *, brief: str, architecture: str, roadmap: str, approved_by: str,
-        thread_id: str, config_repo: str | None = None, research: str = "", launch: dict | None = None) -> dict:
+        thread_id: str, registry_repo: str | None = None, research: str = "", launch: dict | None = None) -> dict:
     """Open the pull requests that record the approved product. Returns what was done, step by step."""
     gh = services.github
     i = ids(brief)
@@ -321,7 +321,7 @@ def run(services, vision: Vision, *, brief: str, architecture: str, roadmap: str
     if not vision.existing:
         from .. import estate
 
-        config_repo = config_repo if config_repo is not None else os.environ.get("VALXEL_CONFIG_REPO", "")
+        registry_repo = registry_repo if registry_repo is not None else os.environ.get("VALXEL_REGISTRY_REPO", "")
         est = estate.estate_of(services.settings, vision.workspace) if vision.workspace else None
         starting = est is None and estate.needs_estate(services.settings, vision.workspace)
         domain = (vision.domain or estate.domain_id(i["product_id"])) if est is not None or starting else ""
@@ -331,7 +331,7 @@ def run(services, vision: Vision, *, brief: str, architecture: str, roadmap: str
                 res = estate.create(
                     services, vision.workspace, vision.estate_org, name=f"{vision.workspace} estate",
                     architects=list(vision.architects) or [f"group:{vision.workspace}/architecture"],
-                    by=approved_by, config_repo=config_repo, backed_by=thread_id,
+                    by=approved_by, registry_repo=registry_repo, backed_by=thread_id,
                     domains=[{"id": domain, "name": vision.name, "org": i["org"], "product": i["product_id"],
                               "owners": [f"{i['org']}/product-owners"]}])
                 if not res["ok"]:
@@ -363,19 +363,19 @@ def run(services, vision: Vision, *, brief: str, architecture: str, roadmap: str
         def registry_pr() -> dict:
             # Its second domain: the estate first (created above when the inception named its org).
             estate.require_for_new_domain(services.settings, vision.workspace, vision.estate_org)
-            if not config_repo:
+            if not registry_repo:
                 return {"skipped": True, "line": line,
-                        "why": "VALXEL_CONFIG_REPO isn't set: add the line to config/registry.yaml yourself"}
-            current = gh.get_file(repo=config_repo, path="config/registry.yaml", ref="") or ""
-            gh.put_file(repo=config_repo, branch=f"valxel/register-{i['product_id'].lower()}",
-                        path="config/registry.yaml", content=add_to_registry(current, line),
+                        "why": "VALXEL_REGISTRY_REPO isn't set: add the line to the registry yourself"}
+            current = gh.get_file(repo=registry_repo, path="registry.yaml", ref="") or ""
+            gh.put_file(repo=registry_repo, branch=f"valxel/register-{i['product_id'].lower()}",
+                        path="registry.yaml", content=add_to_registry(current, line),
                         message=f"Register {i['product_id']} ({thread_id})")
-            pr = gh.open_pr(repo=config_repo, branch=f"valxel/register-{i['product_id'].lower()}",
-                            title=f"Register {i['product_id']}: {vision.name}", files=["config/registry.yaml"],
+            pr = gh.open_pr(repo=registry_repo, branch=f"valxel/register-{i['product_id'].lower()}",
+                            title=f"Register {i['product_id']}: {vision.name}", files=["registry.yaml"],
                             labels=["valxel", "inception"],
                             body=(f"Adds {i['product_id']} to the registry, reading {gov}.\n\nMerge after the "
-                                  "governance pull request; the tool picks it up when it next loads its config."))
-            return {"url": pr["url"], "repo": config_repo, "line": line}
+                                  "governance pull request; the tool picks it up within a minute."))
+            return {"url": pr["url"], "repo": registry_repo, "line": line}
 
         step("registry_pr", registry_pr)
         from .. import capacity, environments

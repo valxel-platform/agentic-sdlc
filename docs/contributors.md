@@ -41,7 +41,7 @@ practices are ours too.
   without asking the architect, is every assumption listed. The reviewer is given the coder's test
   run to quote, and a claim about tests with no run behind it is a finding. A task the review
   blocks goes back to its coder with what blocked it.
-- **Every role has a persona** (`agents/personas/<role>.md`): what it owns, its principles and what
+- **Every role has a persona** (`sdlc-config/config/personas/<role>.md`): what it owns, its principles and what
   done means, ahead of the plugin skills in the prompt. Fallback, second-opinion and shadow roles
   use their base role's persona. Roles that run as sessions (architect, coder, reviewer) are told
   to keep the end of their turn budget for the reply: a partial answer beats none.
@@ -149,7 +149,7 @@ on production and write and approve code.
   other phases and leaves these out. Each coder case is a full coding session: size `--limit` and
   `--budget` for it.
 
-- **At release** (`release_evals.py`): a release that changes anything `config/evals.yaml` lists as a
+- **At release** (`release_evals.py`): a release that changes anything `sdlc-config/config/evals.yaml` lists as a
   trigger (models, rubrics, the plugin pin, skills, the agents' prompt code, the corpus) replays cases
   before it merges, never in the serving tool. The committed corpus (`evals/cases`, sample products)
   runs in the tools staging plane through staging's gateway; production's newest labelled cases run
@@ -159,9 +159,8 @@ on production and write and approve code.
   that steers the models changed". Below the bar, the check fails unless the person merging writes
   `Eval waiver: <reason>` in the PR's description. The config repo (`VALXEL_CONFIG_REPO`, e.g.
   `valxel-platform/sdlc-config`) publishes its config as a signed image, pinned like the tool's
-  (`configImage`), so its changes reach production only as a release. An owner can still start a
-  what-if run in the tool (`POST /api/evals/runs`, `VALXEL_EVAL_APPROVERS`); `GET
-  /api/evals/runs/{id}` has the comparison.
+  (`configImage`), so its changes reach production only as a release. Nothing evaluates in the serving
+  tool: the grader runs beside it (ADR 0018).
 - **From the command line:** `valxel eval export --product FARM --out cases.jsonl` and
   `valxel eval run --config path/to/candidate/config [--baseline-config ...] [--pairwise]` (cases
   from the database, `DATABASE_URL`, or `--cases FILE`; exits 1 on a regression).
@@ -214,7 +213,7 @@ The pipeline reads agents' work by machine, so the shapes are fixed and every re
   call each with the cached prompt layers. Only work that reads or changes a repo runs as a Claude
   Code session (architect, coder, reviewer).
 - **Session caps.** Every Claude Code session has a turn cap and a dollar cap: the role's
-  (`max_turns`, `max_call_usd` in `config/models.yaml`), and never more than what's left of the
+  (`max_turns`, `max_call_usd` in `sdlc-config/config/models.yaml`), and never more than what's left of the
   feature's budget. A runaway session stops itself, and the phase sees the failure.
 
 ## The pilot: measuring the 85/15 goal
@@ -245,7 +244,7 @@ approvals, rework, escalations) rather than the share alone.
   would have applied, the minutes it would have saved, and how often people sent back something it
   would have passed. G1 and G6 stay with people.
 - **A cheaper critic and reviewer.** The `critic_shadow` and `reviewer_shadow` roles in
-  `config/models.yaml` (Sonnet) judge the same documents and pull requests as the real ones; only
+  `sdlc-config/config/models.yaml` (Sonnet) judge the same documents and pull requests as the real ones; only
   whether they agree is kept. Their cost is tagged and reported apart from the feature's. Remove
   the roles to turn them off.
 - **The old critic score.** Every checklist verdict records what the 0-1 score and
@@ -294,7 +293,7 @@ The report judges the agents by what happened next, using data the pipeline alre
 | Traceability | `traceability.py` | Metrics, goals, criteria, tasks, PRs, acceptance results, deployments and incidents in one view, with gaps; reverse lookup by repo or PR |
 | Pilot | `pilot.py` | People's effort, the shadow automatic-approval rule, and the report against the 15% target |
 | Evaluators | `evaluators/` | Deterministic checks run first; the checklist critic runs in a fresh context (judge independence, tier 1) and its quotes are verified against the document |
-| Model gateway | `gateway/gateway.py` | Role-to-model registry (`config/models.yaml`), data-class allowlist (VX-7), one ledger record per call |
+| Model gateway | `gateway/gateway.py` | Role-to-model registry (`sdlc-config/config/models.yaml`), data-class allowlist (VX-7), one ledger record per call |
 | Cache-first prompt layout | `gateway/prompt.py` | Six layers, breakpoints after L2, L4 and L5, chained prefix hashes recorded on every call |
 | Usage ledger | `gateway/ledger.py` | In-memory or Postgres; `summarize()` gives cache-hit rate, write share, cost by phase and model |
 | Runtimes | `runtime/` | `GatewayRuntime` (generic, any model) and `ClaudeCodeRuntime` (Claude Agent SDK, live mode) |

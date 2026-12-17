@@ -101,6 +101,14 @@ tool:
   workerConcurrency: 4
   governanceRepo: ""                # VALXEL_GOVERNANCE_REPO, if not the default
   configRepo: ""                    # VALXEL_CONFIG_REPO: config changes replayed against past work
+  # The deployment's registry (ADR 0018): the repo new products and estates are proposed to
+  # (VALXEL_REGISTRY_REPO), and the ConfigMap its sync keeps current (registry.yaml), read live.
+  # Unset: the tool's example registry.
+  registryRepo: ""
+  registryConfigMap: ""
+  # A throwaway eval install only (staging, rehearsal, drift): seeding and the test approver
+  # (eval_install.py). Also needs delivery stub and no audit sink; strict mode refuses it.
+  evalInstall: ""
   releaseRepo: ""                   # VALXEL_RELEASE_REPO: propose main's images there (docs/releases.md#following-main)
   openchoreo:
     tokenUrl: ""                    # their Thunder/IdP token endpoint
@@ -237,6 +245,18 @@ gateway:
     budgetUsdPerDay: 60
     callerNamespace: valxel-rehearsal
     callerApp: release-rehearsal
+
+# --- The grader (templates/grader.yaml, ADR 0018): the tool's evals beside it. Needs VALXEL_GRADER_KEY
+# in secrets.tool (openssl rand -hex 32); probes also VALXEL_GRADER_GATEWAY_KEY (the eval gateway's
+# key) and gateway.eval on. probePercent 0: rules and pair metrics only, no model calls.
+grader:
+  enabled: false
+  everySeconds: 300
+  probePercent: 0
+  callsPerDay: 60
+  resources:
+    requests: {cpu: 50m, memory: 256Mi}
+    limits: {memory: 512Mi}
 
 # --- Estate Mapper (templates/estate-mapper.yaml): reads existing code for mappings. Stateless, on Postgres;
 # the tool runs 0 pods until a mapping starts, up to maxPods while mappings run.
