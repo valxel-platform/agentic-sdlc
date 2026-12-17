@@ -105,7 +105,7 @@ capabilities:
     marker: "conformance\\.py image"
   audit:
     area: audit
-    roles: [provider, knowledge, reporting, transform, job, workflow, connector, document-intake, channel, mcp-server, code-sandbox, agent, bff]
+    roles: [provider, notifications, knowledge, reporting, transform, job, workflow, connector, document-intake, channel, mcp-server, code-sandbox, agent, bff]
     says: "who did what to which records, as valxel.audit.v1 events to the product's audit topic, ids only"
     # The exact event type (audit_event.type below), so a template that sends another can't pass.
     marker: "valxel\\.audit\\.v1"
