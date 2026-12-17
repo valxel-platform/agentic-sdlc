@@ -130,6 +130,7 @@ platform_repos:
   valxel-platform/template-document-intake: { kind: template, role: document-intake }
   valxel-platform/template-channel: { kind: template, role: channel }
   valxel-platform/template-event-worker: { kind: template, role: event-worker }
+  valxel-platform/template-notifications: { kind: template, role: notifications }
   valxel-platform/template-acceptance: { kind: template, role: acceptance }
   valxel-platform/template-bff: { kind: template, role: bff }
   valxel-platform/template-mobile: { kind: template, role: mobile }
@@ -174,6 +175,10 @@ roles:
     required_checks: [unit, CodeQL]          # unit runs the integration tests (Postgres and Kafka in containers)
     # No public endpoint, only health and metrics. If your OpenChoreo has no worker type, define one
     # (a Deployment with no Endpoint) or use deployment/service.
+    openchoreo: { component_type: deployment/worker, workflow: docker, metrics: { path: /actuator/prometheus } }
+  notifications:
+    template: valxel-platform/template-notifications
+    required_checks: [unit, CodeQL]          # unit runs the integration tests (Postgres and Kafka in containers)
     openchoreo: { component_type: deployment/worker, workflow: docker, metrics: { path: /actuator/prometheus } }
   mcp-server:
     managed_files: { src/mcp_server/flags.py: python/flags.py, src/mcp_server/errors.py: python/errors.py }
