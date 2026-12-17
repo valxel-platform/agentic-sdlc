@@ -443,6 +443,9 @@ def _start(services, runner: Runner, job: str, *, plane: str, kind: str, account
     if provider == "azure":
         # The workspace's valxel-agents identity reads the plane's alarm event hub (alarms.tf).
         vars_["alarm_reader_principal_id"] = str((rec.get("reach") or {}).get("agents_principal_id") or "")
+        # Defender for Cloud sends its findings to that hub as this principal (S-16); none: no export.
+        vars_["defender_exporter_principal_id"] = str((rec.get("reach") or {}).get("defender_exporter_principal_id")
+                                                      or "")
     secrets = _job_secrets(runner, plane, s)
     if provider == "aws":
         secrets.update(_aws_job_secrets(services, runner, plane, rec))

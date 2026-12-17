@@ -59,13 +59,16 @@ param grafanaIssuer string = ''
 @description('Optional: Grafana\'s service account in the tools cluster, e.g. system:serviceaccount:grafana:grafana.')
 param grafanaSubject string = ''
 
+@description('Optional, full mode: the object ID of your tenant\'s "Windows Azure Security Resource Provider" principal, which Defender for Cloud exports as. With it, each data plane sends Defender\'s findings to Valxel through its alarm event hub as a trusted service, with no keys. The connections page\'s command looks it up.')
+param securityProviderPrincipalId string = ''
+
 param location string = deployment().location
 
-var tags = {
+var tags = union({
   'valxel-workspace': workspace
   'valxel-connect': connectLabel
   'valxel-mode': mode
-}
+}, empty(securityProviderPrincipalId) ? {} : { 'valxel-defender-exporter': securityProviderPrincipalId })
 
 // Built-in roles (Azure's fixed role definition IDs).
 var role = {
