@@ -12,6 +12,9 @@ guard it and in which order a feature's changes to it merge and deploy (dependen
               tables it reads (template-transform, valxel_sdlc.pipelines)
   job         work that runs on a schedule and exits: a CronJob with a run lock, run history and
               catch-up after missed runs; job.yaml holds its schedule (valxel_sdlc.jobs)
+  workflow    a durable business process (Temporal): steps that survive restarts, timers that wait
+              days, compensation when a later step fails, and a person's decision as a signal
+              (template-workflow)
   document-intake  takes documents from people: checked uploads (size, format by content, malware),
               fields read through the LLM gateway, a review queue (valxel_sdlc.documents)
   channel     people talk to the product over Slack, Teams, SMS or email: provider signatures,
@@ -32,6 +35,6 @@ guard it and in which order a feature's changes to it merge and deploy (dependen
 
 from __future__ import annotations
 
-ROLES = ("library", "provider", "event-worker", "knowledge", "reporting", "transform", "job", "connector", "document-intake", "channel", "mcp-server", "code-sandbox", "agent", "consumer", "bff", "mobile", "acceptance")
+ROLES = ("library", "provider", "event-worker", "knowledge", "reporting", "transform", "job", "workflow", "connector", "document-intake", "channel", "mcp-server", "code-sandbox", "agent", "consumer", "bff", "mobile", "acceptance")
 REPO_ORDER = {role: i for i, role in enumerate(ROLES)}
 ROLE_PATTERN = "|".join(ROLES)

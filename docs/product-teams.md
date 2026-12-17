@@ -264,6 +264,7 @@ in an event worker.
 | Role | Template | Required checks | What it is |
 | --- | --- | --- | --- |
 | `job` | `valxel-platform/template-job` | `unit`, `CodeQL` | One run, then exit, as an OpenChoreo `cronjob/scheduled-task`. A Postgres lock keeps runs from overlapping. Each run covers the time since the last success, so a run after an outage makes up for the missed ones. A time limit stops runs cleanly, and every run is recorded in `job_runs` |
+| `workflow` | `valxel-platform/template-workflow` | `unit`, `CodeQL` | A durable business process on Temporal, as an OpenChoreo `deployment/worker` polling the product's namespace over mTLS. Steps are activities with timeouts and retries; a step that changed something has its compensation; a person's decision arrives as a signal from the product's API, carrying who decided, and is audited as theirs. CI runs the workflows in Temporal's time-skipping test server, and conformance runs one request to the end against a dev server |
 
 The design names each job's schedule under `## Schedules`:
 `- <org>/<repo>: <minute> <hour> <day of month> <month> <day of week> <time zone>; <what it does>`.

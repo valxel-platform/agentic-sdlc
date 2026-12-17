@@ -478,6 +478,7 @@ def plan(ctx: dict, defective: bool) -> str:
             "knowledge": ["knowledge.yaml", "evals/questions.yaml"],
             "reporting": ["reporting.yaml"],
             "job": ["job.yaml", "src/job/work.py", "tests/test_work.py"],
+            "workflow": ["src/workflow/workflows.py", "src/workflow/activities.py", "tests/test_workflows.py"],
             "transform": ["transform.yaml", "dbt/models/sources.yml", "dbt/models/marts/marts.yml"],
             "connector": ["integration.yaml", "src/integration/mapping.py", "tests/test_mapping.py"],
             "code-sandbox": ["workload.yaml", "tests/test_server.py"],

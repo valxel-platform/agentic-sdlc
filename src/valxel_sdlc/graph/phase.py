@@ -600,6 +600,11 @@ SECURITY = {
                         " document (another tenant's is 404); uploads go to quarantine by presigned POST and"
                         " are sized, sniffed and scanned before anything reads them; downloads are one-minute"
                         " links; nobody reviews their own upload; audit by document id only (VX-15, VX-17)."),
+    "workflow": (" Workflow code is deterministic: no clock, randomness, network or I/O in a workflow, only in"
+                 " activities, each with a timeout and a retry policy; a step that changed something has its"
+                 " compensation, run when a later step fails; a person's decision arrives as a signal from"
+                 " the product's API, carrying who decided, and is audited by id; the worker calls Temporal"
+                 " as its own identity (VX-17)."),
     "code-sandbox": (" run_code takes calls only from the agents the design names, with the sandbox:run scope;"
                      " every run gets a fresh sandbox, deleted after; the runner keeps no network, mounts,"
                      " secrets or service account (VX-17)."),
