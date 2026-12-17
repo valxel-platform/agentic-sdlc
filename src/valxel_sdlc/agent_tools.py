@@ -7,12 +7,18 @@ deploy, like a connector's hosts:
   the HLD       '## Agent tools' names, per agent repo, the tools it reads with (run at once) and
                 the tools it proposes (a person approves each call):
                 '- acme-emr/emr-triage: read care__find_patient, care__list_open_tasks; propose care__create_task'
+                and the domain standard its changes are checked against: `domain none` (the default), or
+                `domain fhir-r4 check terminology__check_change`, a standard the product already
+                maintains and the read-only tool of the service that checks a change against it
   agent.yaml    the repo's own file, which the coder writes from that line: `read_only` and
-                `approval`, lists of `<server>__<tool>`. The build fails when the file lets the
-                agent read without approval, or call at all, a tool the line doesn't (config_findings).
+                `approval`, lists of `<server>__<tool>`, and `domain`. The build fails when the file lets
+                the agent read without approval, or call at all, a tool the line doesn't, or names
+                another domain (config_findings).
   the platform  on every deploy the tool reads agent.yaml at the deployed commit and sets the
-                agent's AGENT_ALLOWED_TOOLS and AGENT_READ_ONLY_TOOLS through its binding
-                (binding_configs). Without the file the agent may call nothing.
+                agent's AGENT_ALLOWED_TOOLS, AGENT_READ_ONLY_TOOLS and AGENT_FACT_CHECK_TOOL through its
+                binding (binding_configs). Without the file the agent may call nothing.
+
+Nobody writes an ontology for an agent: a domain is one the product already maintains (VX-21).
 
 A read tool is named exactly: a wildcard on the read list would let every tool the server ever adds
 run without a person, so only the approval list may use `<server>__*`. The template itself never
@@ -39,15 +45,41 @@ def _names(value: str) -> list[str]:
     return [] if v.lower() in ("", "none", "-") else [x.strip() for x in v.split(",") if x.strip()]
 
 
+def _domain_part(part: str, value: str, line: dict) -> None:
+    standard, _, check = value.strip().partition(" check ")
+    if standard.strip().lower() in ("", "none"):
+        return
+    if not _TOOL.match(check.strip()):
+        line["problems"].append(f"'{part}': say domain none, or domain <standard> check <server>__<tool>")
+    else:
+        line["domain"] = {"standard": standard.strip(), "check": check.strip()}
+
+
+def _whole_line_problems(line: dict) -> list[str]:
+    out = []
+    both = set(line["read"]) & set(line["propose"])
+    if both:
+        out.append(f"{', '.join(sorted(both))}: either read or propose, not both")
+    if line["domain"] and line["domain"]["check"] not in line["read"]:
+        out.append(f"domain check {line['domain']['check']}: also name it under read (a check changes nothing "
+                   "and runs on every proposed change)")
+    if not line["read"] and not line["propose"]:
+        out.append("names no tools: say read <tools>; propose <tools> (either may be none)")
+    return out
+
+
 def parse_agent_tools(hld: str) -> list[dict]:
     """'## Agent tools' lines: repo -> read and propose lists (and problems)."""
     from .agents.parse import section
 
     out = []
     for repo, rest in _LINE.findall(section(hld, "Agent tools")):
-        line: dict = {"repo": repo, "read": [], "propose": [], "problems": []}
+        line: dict = {"repo": repo, "read": [], "propose": [], "domain": None, "problems": []}
         for part in (p.strip() for p in rest.split(";") if p.strip()):
             word, _, value = part.partition(" ")
+            if word == "domain":
+                _domain_part(part, value, line)
+                continue
             if word not in ("read", "propose"):
                 line["problems"].append(f"'{part}': say read <tools> or propose <tools>")
                 continue
@@ -61,11 +93,7 @@ def parse_agent_tools(hld: str) -> list[dict]:
                     line["problems"].append(f"propose {name}: not a tool name (<server>__<tool> or <server>__*)")
                 else:
                     line[word].append(name)
-        both = set(line["read"]) & set(line["propose"])
-        if both:
-            line["problems"].append(f"{', '.join(sorted(both))}: either read or propose, not both")
-        if not line["read"] and not line["propose"]:
-            line["problems"].append("names no tools: say read <tools>; propose <tools> (either may be none)")
+        line["problems"] += _whole_line_problems(line)
         out.append(line)
     return out
 
@@ -88,9 +116,13 @@ def coder_instruction(hld: str, repo: str) -> str:
     line = next((x for x in parse_agent_tools(hld) if x["repo"] == repo and not x["problems"]), None)
     if line is None:
         return ""
+    d = line["domain"]
     return (f" agent.yaml's tools are exactly the HLD's Agent tools line: read_only {line['read'] or []}, approval "
-            f"{line['propose'] or []}. Nothing else in either list; a read tool is never a wildcard. The platform "
-            "sets AGENT_ALLOWED_TOOLS and AGENT_READ_ONLY_TOOLS from this file on deploy: don't set them elsewhere.")
+            f"{line['propose'] or []}. Nothing else in either list; a read tool is never a wildcard. "
+            + (f"Its domain is standard {d['standard']!r}, check {d['check']!r}. " if d else "Its domain is none. ")
+            + "Never write an ontology, taxonomy or domain model for the agent. The platform sets "
+            "AGENT_ALLOWED_TOOLS, AGENT_READ_ONLY_TOOLS and AGENT_FACT_CHECK_TOOL from this file on deploy: "
+            "don't set them elsewhere.")
 
 
 def _config(text: str) -> dict | None:
@@ -106,6 +138,13 @@ def _lists(raw: dict) -> tuple[list[str], list[str]]:
     read = [str(x) for x in tools.get("read_only") or [] if isinstance(x, str)]
     approval = [str(x) for x in tools.get("approval") or [] if isinstance(x, str)]
     return read, approval
+
+
+def _domain(raw: dict) -> dict | None:
+    d = raw.get("domain")
+    if not isinstance(d, dict):
+        return None  # none, missing or unusable: no fact check
+    return {"standard": str(d.get("standard") or ""), "check": str(d.get("check") or "")}
 
 
 def _covered(name: str, approved: list[str]) -> bool:
@@ -125,6 +164,9 @@ def config_findings(text: str, line: dict) -> list[str]:
     for name in approval:
         if not (_covered(name, line["propose"]) or name in line["read"]):
             out.append(f"{line['repo']}: {PATH} allows {name}, which the HLD doesn't name")
+    if _domain(raw) != line["domain"]:
+        out.append(f"{line['repo']}: {PATH}'s domain is {_domain(raw) or 'none'}; "
+                   f"the HLD's is {line['domain'] or 'none'}")
     return out
 
 
@@ -150,7 +192,9 @@ def binding_configs(text: str) -> dict:
     read, approval = _lists(raw)
     read = sorted({n for n in read if _TOOL.match(n)})  # a wildcard never reaches the read list
     allowed = sorted({n for n in [*read, *approval] if _TOOL.match(n) or _WILD.match(n)})
-    return {"allowedTools": json.dumps(allowed), "readOnlyTools": json.dumps(read)}
+    d = _domain(raw)
+    check = d["check"] if d and d["check"] in read else ""  # a check that isn't a named read runs nowhere
+    return {"allowedTools": json.dumps(allowed), "readOnlyTools": json.dumps(read), "factCheckTool": check}
 
 
 def read_configs(github, repo: str, ref: str) -> dict:

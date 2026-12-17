@@ -1185,6 +1185,10 @@ spec:
           type: string
           default: '[]'
           description: The tools it calls without a person, as a JSON list
+        factCheckTool:
+          type: string
+          default: ''
+          description: The domain service's check tool every proposed change goes through (agent.yaml domain), or none
         egressCIDRs:
           type: array
           items:
@@ -1267,7 +1271,8 @@ spec:
                 "value": metadata.componentName}, {"name": "OTEL_RESOURCE_ATTRIBUTES", "value": "service.version="
                 + workload.container.image + ",deployment.environment.name=" + metadata.environmentName + ",valxel.product="
                 + metadata.projectName + ",valxel.data_class=" + parameters.dataClass}] + [{"name": "AGENT_ALLOWED_TOOLS",
-                "value": environmentConfigs.allowedTools}, {"name": "AGENT_READ_ONLY_TOOLS", "value": environmentConfigs.readOnlyTools}]
+                "value": environmentConfigs.allowedTools}, {"name": "AGENT_READ_ONLY_TOOLS", "value": environmentConfigs.readOnlyTools},
+                {"name": "AGENT_FACT_CHECK_TOOL", "value": environmentConfigs.factCheckTool}]
                 + (environmentConfigs.evals ? [{"name": "EVALS_OTLP_ENDPOINT", "value": "http://" + metadata.componentName
                 + "-evals:8090"}] : [])}'
               envFrom: ${configurations.toContainerEnvFrom()}

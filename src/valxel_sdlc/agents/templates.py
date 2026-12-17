@@ -270,8 +270,8 @@ def architecture(ctx: dict, defective: bool) -> str:
         lines += ["", "## Channels"] + [f"- {r['name']}: {full}; sms notice" for r in chans]
     agents = [r for r in repos if r["role"] == "agent"]
     if agents:
-        lines += ["", "## Agent tools"] + [f"- {r['name']}: read care__find_patient; propose care__create_task"
-                                           for r in agents]
+        lines += ["", "## Agent tools"] + [
+            f"- {r['name']}: read care__find_patient; propose care__create_task; domain none" for r in agents]
     apis = [r for r in repos if r["role"] in ("provider", "bff", "mcp-server")]
     if apis:
         area = (re.findall(r"[a-z]+", ctx["title"].lower()) or ["record"])[0]
