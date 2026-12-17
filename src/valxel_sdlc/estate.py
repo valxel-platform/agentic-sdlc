@@ -339,7 +339,7 @@ def create(
     name: str,
     architects: list[str],
     by: str,
-    config_repo: str = "",
+    registry_repo: str = "",
     repo: str = DEFAULT_REPO,
     domains: list[dict] | None = None,
     catalogs: dict[str, dict] | None = None,
@@ -405,35 +405,34 @@ def create(
     step("estate_pr", estate_pr)
 
     def registry_pr() -> dict:
-        if not config_repo:
+        if not registry_repo:
             return {
                 "skipped": True,
-                "why": "VALXEL_CONFIG_REPO isn't set: add the workspace's estate entry to "
-                "config/registry.yaml yourself",
+                "why": "VALXEL_REGISTRY_REPO isn't set: add the workspace's estate entry to "
+                "the registry yourself",
                 "text": add_workspace("", workspace, org, repo, products=domains_in(settings, workspace)),
             }
-        current = gh.get_file(repo=config_repo, path="config/registry.yaml", ref="") or ""
+        current = gh.get_file(repo=registry_repo, path="registry.yaml", ref="") or ""
         rbranch = f"valxel/estate-{workspace}"
         gh.put_file(
-            repo=config_repo,
+            repo=registry_repo,
             branch=rbranch,
-            path="config/registry.yaml",
+            path="registry.yaml",
             content=add_workspace(current, workspace, org, repo, products=domains_in(settings, workspace)),
             message=f"The estate of {workspace}",
         )
         pr = gh.open_pr(
-            repo=config_repo,
+            repo=registry_repo,
             branch=rbranch,
             title=f"Register {workspace}'s estate",
-            files=["config/registry.yaml"],
+            files=["registry.yaml"],
             labels=["valxel", "estate"],
             body=(
                 f"Names {full} as {workspace}'s estate and links each of its products to its domain map "
-                "entry. Merge after the estate pull request; the tool picks it up when it next loads "
-                "its config."
+                "entry. Merge after the estate pull request; the tool picks it up within a minute."
             ),
         )
-        return {"url": pr["url"], "repo": config_repo}
+        return {"url": pr["url"], "repo": registry_repo}
 
     step("registry_pr", registry_pr)
     return {"workspace": workspace, "estate_repo": full, "steps": steps, "ok": all(s["ok"] for s in steps)}

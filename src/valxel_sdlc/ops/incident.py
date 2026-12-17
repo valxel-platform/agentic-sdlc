@@ -21,6 +21,7 @@ from __future__ import annotations
 import logging
 import operator
 import re
+from collections.abc import Mapping
 from datetime import datetime, timedelta, timezone
 from typing import Annotated, TypedDict
 
@@ -42,6 +43,7 @@ from .signals import resolves, still_firing
 ACTIONS = ("flag_off", "rollback", "hotfix", "intent_change", "monitor")
 DECISIONS = ("approve", "revise", "resolve", "merge")
 CLOSE_DECISIONS = ("approve", "revise")
+POSTMORTEM_SKILLS = ("engineering:incident-response",)
 TRIAGE_SKILLS = ("engineering:incident-response", "engineering:debug")
 RECOVERY_MINUTES = {"sev1": 30, "sev2": 60, "sev3": 240, "sev4": 1440}
 log = logging.getLogger(__name__)
@@ -69,6 +71,8 @@ class IncidentState(TypedDict, total=False):
     taken: Annotated[list[dict], operator.add]  # actions carried out, with results
     links: Annotated[dict, merge_dict]  # feature or initiative ids started from this incident
     postmortem: Annotated[str, last]
+    postmortem_review: Annotated[dict, last]  # its checks and critic: {findings, critic}
+    product_cause: Annotated[dict, last]  # what broke, tagged at the close gate: {cause, by, kept_guess}
     record_pr: Annotated[dict, last]
     alert_verdicts: Annotated[list, last]  # was each SLO alert useful or noise, and what none caught (ops/tuning.py)
     gate_decisions: Annotated[list[dict], operator.add]
@@ -104,6 +108,90 @@ def parse_actions(text: str) -> list[dict]:
                   "intent": what.strip() if scope in ("feature", "initiative") else rest}
         out.append(a)
     return out
+
+
+def analysis_lines(a: dict) -> list[str]:
+    body = remediation.report_body(a)
+    if not body:
+        return [f"OpenChoreo's analysis: {a.get('status', 'none')}{' (' + a['why'] + ')' if a.get('why') else ''}."]
+    if a.get("kind") == "cost":
+        o = body.get("overprovisioning") or {}
+        r = o.get("recommendation") or {}
+        out = [f"OpenChoreo's FinOps agent: {body.get('summary', '')} {o.get('analysis', '')}".strip()]
+        if r:
+            out.append(f"It recommends cpu {r.get('cpu_request')}/{r.get('cpu_limit')}, memory "
+                       f"{r.get('memory_request')}/{r.get('memory_limit')} (saves about "
+                       f"{r.get('estimated_savings')} {r.get('currency', 'USD')}): {r.get('rationale', '')}")
+        return out
+    res = body.get("result") or {}
+    out = [f"OpenChoreo's root-cause analysis: {body.get('summary', '')}"]
+    for rc in (res.get("root_causes") or [])[:3]:
+        out.append(f"- ({rc.get('confidence')}) {rc.get('summary')}: {rc.get('analysis', '')}")
+    for x in (res.get("excluded_causes") or [])[:3]:
+        out.append(f"- ruled out: {x.get('description')}")
+    for x in ((res.get("recommendations") or {}).get("recommended_actions") or [])[:3]:
+        out.append(f"- it recommends: {x.get('description')}")
+    return out
+
+
+# What triage_prompt reads from an incident's context(), kept with each triage case.
+INPUTS = ("incident_id", "product_id", "title", "severity", "component", "root_why", "signals", "suspects",
+          "observed", "may", "analysis")
+
+
+def triage_prompt(ctx: dict, traced: list[str], traced_logs: list[str]) -> tuple[str, str, str]:
+    """The triage agent's prompt from an incident's inputs (context(), the traces' evidence): (prompt, its
+    logs block, its trace-logs block or ""). The flow and the eval replay both build it here, so a
+    replayed case is asked what the current code asks (evals._replay_triage)."""
+    trace_logs = ""
+    tail = "\n".join([
+        f"Triage incident {ctx['incident_id']} in {ctx['product_id']} (severity {ctx['severity']}).",
+        "Signals (from monitoring, error trackers and reports):",
+        untrusted.lines("signals", [f"- [{s['source']} {s['status']} {s['severity']}] {s['title']}: "
+                                    f"{s.get('detail', '')[:300]}" for s in ctx["signals"][-20:]]),
+        *([f"Root cause candidate: {ctx['component']} ({ctx['root_why']})."] if ctx.get("root_why") else []),
+        *([untrusted.lines("openchoreo-analysis", analysis_lines(ctx["analysis"]))] if ctx.get("analysis") else []),
+        untrusted.lines("joined-signals", [f"Joined because {s['labels']['joined_by']}: {s['title']}"
+                                           for s in ctx["signals"] if (s.get("labels") or {}).get("joined_by")][-5:]),
+        *(["What the incident's own requests show (from their traces; structure only):",
+            untrusted.lines("traces", traced)] if traced else []),
+        *(["Log lines of those requests (by trace id):",
+           trace_logs := untrusted.lines("trace-logs", traced_logs)] if traced_logs else []),
+        "Recent changes to the component (most recent first):",
+        *[f"- {x['feature_id']} {x['title']}: released {x.get('released_at', '')}, flag "
+          f"{'on' if x.get('flag_on') else 'off' if x.get('flag') else 'none'}" for x in ctx["suspects"][:10]],
+        "Recent logs (may be partial):", logs := untrusted.lines("logs", (ctx["observed"].get("logs") or [])[-40:]),
+        "Metrics:", untrusted.wrap("metrics", str(ctx["observed"].get("metrics") or {})[:1500]),
+        *([f"Look again, because: {ctx['feedback']}"] if ctx.get("feedback") else []),
+        "When the requests' traces show where it failed and which change was running, base the likely cause on"
+        " them and say so; otherwise say what you inferred from."
+        " Write Markdown: ## Summary, ## Impact, ## Likely cause, ## Proposed actions with one bullet per action:"
+        " '- flag_off: <feature id>', '- rollback: <repo>', '- hotfix: <repo>: <what to change>',"
+        " '- intent_change: feature|initiative: <the new intent>' (when it works as built but not as users need),"
+        " '- monitor: <why no action>'. Undo the smallest thing that stops it: turn the suspect feature's"
+        " flag off (the tool also turns off the features that depend on it); roll back a component only"
+        " when no flag covers the failure; never roll back a whole release while one feature can be"
+        " found and turned off."
+        + (f" The tool may itself {' and '.join(a.replace('_', ' ') for a in ctx['may'])} for a change released"
+           " recently, at once, without waiting for on-call: when one of those fits, propose it first."
+           if ctx.get("may") else "")
+        + " For cost signals (spend above a budget or above what G4 approved): propose an intent_change to"
+        " right-size or cut usage, or monitor when the spend is expected; turn a flag off only when the"
+        " spend must stop now, and never roll back for cost alone."
+        " Never include patient data or identifiers.",
+    ])
+    return tail, logs, trace_logs
+
+
+def unverified(actions: list[dict], prompt: str, components: set[str]) -> list[str]:
+    """The flag offs and rollbacks whose target triage wasn't shown: a feature not in its prompt, a
+    component that is neither the incident's, one of the product's, nor in its prompt. The triage
+    version of a critic pointing at a heading the document lacks; the tool never acts on one alone
+    (remediation.choose wants a recent suspect), and on-call is told before deciding."""
+    from .remediation import mitigations
+
+    return [f"{m['type']} {m['target'] or '(no target)'}" for m in mitigations(actions)
+            if not m["target"] or (m["target"] not in prompt and (m["type"] == "flag_off" or m["target"] not in components))]
 
 
 def stub_triage(ctx: dict) -> str:
@@ -163,6 +251,58 @@ def stub_postmortem(ctx: dict) -> str:
     return "\n".join([f"# Postmortem: {ctx['title']}", "", f"Severity {ctx['severity']}. Blameless.", "",
                       "## Timeline", *timeline, "", "## Cause", section(ctx["triage"], "Likely cause") or "Unknown", "",
                       "## What we did", *taken, "", "## Follow-ups", *follow, ""])
+
+
+# What broke, as on-call tags it at the close gate: the product's cause, not the tool's (lessons.CAUSES).
+PRODUCT_CAUSES = ("deploy", "feature_flag", "dependency", "capacity", "config", "data", "cost", "unknown")
+
+
+def guess_product_cause(state: Mapping, signals: list[dict]) -> str:
+    """The tool's guess from the record alone, for on-call to keep or change: cost signals only, cost;
+    fixed by a flag off, the feature behind it; by a rollback, the deploy; otherwise unknown."""
+    if signals and all(s.get("category") == "cost" for s in signals):
+        return "cost"
+    fixed = {m["type"] for m in remediation.what_fixed_it(dict(state))["mitigations"]}
+    return "feature_flag" if "flag_off" in fixed else "deploy" if "rollback" in fixed else "unknown"
+
+
+def postmortem_record(state: Mapping) -> dict:
+    """What the incident's record shows, for the postmortem's prompt and its checks: the flag offs,
+    rollbacks and other actions taken, and every feature the incident named."""
+    import json
+
+    from ..evaluators.checks import FEATURE_ID
+
+    taken = [t for t in state.get("taken") or [] if t.get("ok")]
+    done = [f"{t['type']} {remediation.target_of(t, state.get('component', '')) or t.get('repo', '')}".strip()
+            + (" (by the tool)" if t.get("by") == remediation.AGENT else "") for t in taken]
+    seen = json.dumps([state.get("triage", ""), state.get("actions"), taken, state.get("links"),
+                       [e.get("detail", "") for e in state.get("events") or []]], default=str)
+    return {"done": [d for d in done if d.split()[0] in remediation.ACTIONS],
+            "taken": done, "known_features": sorted(set(FEATURE_ID.findall(seen)))}
+
+
+def postmortem_prompt(inp: dict) -> str:
+    """The postmortem's prompt from its inputs; the flow and the eval replay both build it here."""
+    taken = "\n".join(f"- {d}" for d in inp.get("taken") or []) or "- nothing (no flag off, rollback or fix)"
+    return (f"Write a blameless postmortem for {inp['incident_id']}, with these sections: ## Timeline, ## Cause, "
+            "## What we did, ## Follow-ups (one bullet each, naming the component or team that owns it). Say only what "
+            "the record shows was done; when the evidence doesn't show the cause, say it is unknown. No patient data "
+            "or identifiers.\n\nWhat the record shows was done:\n" + taken
+            + "\n\nTriage:\n" + untrusted.wrap("triage", inp.get("triage", ""))
+            + (f"\n\nOn-call notes: {inp['feedback']}" if inp.get("feedback") else "")
+            + ("\n\nThe last draft failed these checks; fix them: " + "; ".join(inp["findings"])
+               if inp.get("findings") else ""))
+
+
+def review_line(review: dict) -> str:
+    """One line on the postmortem's checks and critic, above it at the close gate."""
+    if review.get("findings"):
+        return "> Checks found: " + "; ".join(review["findings"])
+    items = (review.get("critic") or {}).get("items") or []
+    unmet = [i.get("id", "") + (f" ({i['why']})" if i.get("why") else "") for i in items
+             if i.get("must", True) and not i.get("met")]
+    return "> Checks passed; the critic found it " + ("meets its checklist" if not unmet else "short on: " + "; ".join(unmet))
 
 
 def build_incident_graph(services, checkpointer=None):
@@ -284,29 +424,6 @@ def build_incident_graph(services, checkpointer=None):
                                                              else "uncorroborated",
                                                              f"senders: {', '.join(got) or 'none'}")]})
 
-    def analysis_lines(a: dict) -> list[str]:
-        body = remediation.report_body(a)
-        if not body:
-            return [f"OpenChoreo's analysis: {a.get('status', 'none')}{' (' + a['why'] + ')' if a.get('why') else ''}."]
-        if a.get("kind") == "cost":
-            o = body.get("overprovisioning") or {}
-            r = o.get("recommendation") or {}
-            out = [f"OpenChoreo's FinOps agent: {body.get('summary', '')} {o.get('analysis', '')}".strip()]
-            if r:
-                out.append(f"It recommends cpu {r.get('cpu_request')}/{r.get('cpu_limit')}, memory "
-                           f"{r.get('memory_request')}/{r.get('memory_limit')} (saves about "
-                           f"{r.get('estimated_savings')} {r.get('currency', 'USD')}): {r.get('rationale', '')}")
-            return out
-        res = body.get("result") or {}
-        out = [f"OpenChoreo's root-cause analysis: {body.get('summary', '')}"]
-        for rc in (res.get("root_causes") or [])[:3]:
-            out.append(f"- ({rc.get('confidence')}) {rc.get('summary')}: {rc.get('analysis', '')}")
-        for x in (res.get("excluded_causes") or [])[:3]:
-            out.append(f"- ruled out: {x.get('description')}")
-        for x in ((res.get("recommendations") or {}).get("recommended_actions") or [])[:3]:
-            out.append(f"- it recommends: {x.get('description')}")
-        return out
-
     def evidence(state: IncidentState, ctx: dict) -> tuple[list[str], list[str]]:
         """What the incident's own requests show (ops/trace_evidence.py): their spans, the change
         running, their log lines and the errors' frames. Best effort; ([], []) when nothing names a trace."""
@@ -327,42 +444,7 @@ def build_incident_graph(services, checkpointer=None):
     def triage(state: IncidentState) -> dict:
         ctx = context(state)
         traced, traced_logs = evidence(state, ctx)
-        tail = "\n".join([
-            f"Triage incident {state['incident_id']} in {state['product_id']} (severity {state['severity']}).",
-            "Signals (from monitoring, error trackers and reports):",
-            untrusted.lines("signals", [f"- [{s['source']} {s['status']} {s['severity']}] {s['title']}: "
-                                        f"{s.get('detail', '')[:300]}" for s in ctx["signals"][-20:]]),
-            *([f"Root cause candidate: {ctx['component']} ({ctx['root_why']})."] if ctx.get("root_why") else []),
-            *([untrusted.lines("openchoreo-analysis", analysis_lines(state["analysis"]))] if state.get("analysis") else []),
-            untrusted.lines("joined-signals", [f"Joined because {s['labels']['joined_by']}: {s['title']}"
-                                               for s in ctx["signals"] if (s.get("labels") or {}).get("joined_by")][-5:]),
-            *(["What the incident's own requests show (from their traces; structure only):",
-                untrusted.lines("traces", traced)] if traced else []),
-            *(["Log lines of those requests (by trace id):",
-               trace_logs := untrusted.lines("trace-logs", traced_logs)] if traced_logs else []),
-            "Recent changes to the component (most recent first):",
-            *[f"- {x['feature_id']} {x['title']}: released {x.get('released_at', '')}, flag "
-              f"{'on' if x.get('flag_on') else 'off' if x.get('flag') else 'none'}" for x in ctx["suspects"][:10]],
-            "Recent logs (may be partial):", logs := untrusted.lines("logs", (ctx["observed"].get("logs") or [])[-40:]),
-            "Metrics:", untrusted.wrap("metrics", str(ctx["observed"].get("metrics") or {})[:1500]),
-            *([f"Look again, because: {state['feedback']}"] if state.get("feedback") else []),
-            "When the requests' traces show where it failed and which change was running, base the likely cause on"
-            " them and say so; otherwise say what you inferred from."
-            " Write Markdown: ## Summary, ## Impact, ## Likely cause, ## Proposed actions with one bullet per action:"
-            " '- flag_off: <feature id>', '- rollback: <repo>', '- hotfix: <repo>: <what to change>',"
-            " '- intent_change: feature|initiative: <the new intent>' (when it works as built but not as users need),"
-            " '- monitor: <why no action>'. Undo the smallest thing that stops it: turn the suspect feature's"
-            " flag off (the tool also turns off the features that depend on it); roll back a component only"
-            " when no flag covers the failure; never roll back a whole release while one feature can be"
-            " found and turned off."
-            + (f" The tool may itself {' and '.join(a.replace('_', ' ') for a in ctx['may'])} for a change released"
-               " recently, at once, without waiting for on-call: when one of those fits, propose it first."
-               if ctx.get("may") else "")
-            + " For cost signals (spend above a budget or above what G4 approved): propose an intent_change to"
-            " right-size or cut usage, or monitor when the spend is expected; turn a flag off only when the"
-            " spend must stop now, and never roll back for cost alone."
-            " Never include patient data or identifiers.",
-        ])
+        tail, logs, trace_logs = triage_prompt(ctx, traced, traced_logs)
         stub = stub_triage(ctx)
         # The triage session's span names the product traces it looked at (valxel.incident_trace_ids),
         # so the tool's Langfuse leads from the session to each request (GET /api/traces/{id}).
@@ -372,20 +454,39 @@ def build_incident_graph(services, checkpointer=None):
         with labels(incident_id=state["incident_id"], incident_trace_ids=",".join(seen[:MAX_LINKED])):
             res = run_agent(services, role="ops", product_id=state["product_id"], thread_id=state["incident_id"],
                             phase="incident", skills=TRIAGE_SKILLS, tail=tail, stub_text=stub)
-        keep_case(state, ctx, tail, [logs, *([trace_logs] if traced_logs else [])], stub, res.text)
         actions = parse_actions(res.text)
+        odd = unverified(actions, tail, components(state))
+        keep_case(state, ctx, tail, [logs, *([trace_logs] if traced_logs else [])], stub, res.text,
+                  {"traced": traced, "traced_logs": traced_logs}, odd)
         if callable(getattr(services, "undo_plan", None)):
             try:  # dependents' flags first; no rollback the data can't survive (ops/undo.py)
                 actions = services.undo_plan(state["product_id"], actions, ctx.get("component", ""))
             except Exception:  # triage's own proposals stand
                 log.exception("%s: undo plan failed", state["incident_id"])
-        return {"triage": res.text, "actions": actions, "status": "awaiting_decision",
+        note = (f"\n\n> Check before approving: {'; '.join(odd)}: not among the changes, components or signals"
+                " triage was shown.") if odd else ""
+        return {"triage": res.text + note, "actions": actions, "status": "awaiting_decision",
                 "cost_usd": res.cost_usd, "tokens_used": res.tokens,
-                "events": [event("triage", "triaged", f"{len(actions)} actions proposed")]}
+                "events": [event("triage", "triaged", f"{len(actions)} actions proposed"),
+                           *([event("triage", "unverified_target", "; ".join(odd))] if odd else [])]}
 
-    def keep_case(state: IncidentState, ctx: dict, tail: str, logs: list[str], stub: str, output: str) -> None:
+    def components(state: IncidentState) -> set[str]:
+        """The incident's component and the product's repos and runtime components."""
+        try:
+            p = services.snapshot(state["product_id"]).product
+            rt = p.runtime or {}
+            comps = rt.get("components") or {}
+            named = {r.name for r in p.repos or []} | set(comps) | set(comps.values())
+        except Exception:  # best effort: the check then knows only the incident's component; triage goes on
+            named = set()
+        return named | ({state["component"]} if state.get("component") else set())
+
+    def keep_case(state: IncidentState, ctx: dict, tail: str, logs: list[str], stub: str, output: str,
+                  evidence: dict, odd: list[str]) -> None:
         """Each triage is an eval case (valxel_sdlc.evals), labeled with what fixed the incident when it
-        closes. Logs are kept only for general data; for any other class the case says they're left out."""
+        closes: the prompt as sent, and the inputs it was built from, so a replay asks what the current
+        code would (triage_prompt). Logs are kept only for general data; for any other class the case
+        says they're left out."""
         store = getattr(services, "evals", None)
         if store is None:
             return
@@ -394,15 +495,21 @@ def build_incident_graph(services, checkpointer=None):
             from ..eval_case import now as at
 
             data_class = services.snapshot(state["product_id"]).product.data_class
-            for block in logs if data_class != "general" else []:
+            general = data_class == "general"
+            for block in logs if not general else []:
                 if block:
                     tail = tail.replace(block, "(logs not kept with the eval case for this data class)")
+            inputs = {k: ctx.get(k) for k in INPUTS} | {"traced": evidence["traced"],
+                                                         "traced_logs": evidence["traced_logs"] if general else []}
+            if not general:
+                inputs["observed"] = {**(inputs.get("observed") or {}), "logs": []}
             n = sum(1 for e in state.get("events") or [] if e.get("node") == "triage" and e.get("kind") == "triaged")
             store.capture(EvalCase(
                 id=f"{state['incident_id']}:triage:{n + 1}", product_id=state["product_id"],
                 feature_id=state["incident_id"], phase="triage", data_class=data_class, at=at(),
                 config_version=getattr(services.gateway, "config_version", ""),
-                ctx={"tail": tail, "stub": stub, "component": state.get("component", ""), "data_class": data_class},
+                ctx={"tail": tail, "stub": stub, "component": state.get("component", ""), "data_class": data_class,
+                     "incident": inputs, "unverified": odd},
                 output=output, status="passed"))
         except Exception:
             log.warning("%s: triage eval case not kept", state["incident_id"], exc_info=True)
@@ -733,14 +840,70 @@ def build_incident_graph(services, checkpointer=None):
             pager.resolve(state["incident_id"], state["product_id"], "mitigated")
         ctx = {**state, "events": state.get("events") or [], "taken": state.get("taken") or [],
                "links": state.get("links") or {}}
-        res = run_agent(services, role="ops", product_id=state["product_id"], thread_id=state["incident_id"],
-                        phase="postmortem", skills=("engineering:incident-response",),
-                        tail=(f"Write a blameless postmortem for {state['incident_id']}: timeline, cause, what was "
-                              "done, follow-ups. No patient data or identifiers.\n\nTriage:\n"
-                              + untrusted.wrap("triage", state.get("triage", ""))
-                              + (f"\n\nOn-call notes: {state['feedback']}" if state.get("feedback") else "")),
-                        stub_text=stub_postmortem(ctx))
-        return {"postmortem": res.text, "cost_usd": res.cost_usd, "tokens_used": res.tokens}
+        from ..evaluators import run_checks
+
+        record = postmortem_record(state)
+        inp = {"incident_id": state["incident_id"], "triage": state.get("triage", ""),
+               "feedback": state.get("feedback", ""), "taken": record["taken"]}
+        cost, tokens = 0.0, 0
+
+        def write(i: dict) -> str:
+            nonlocal cost, tokens
+            res = run_agent(services, role="ops", product_id=state["product_id"], thread_id=state["incident_id"],
+                            phase="postmortem", skills=POSTMORTEM_SKILLS, tail=postmortem_prompt(i),
+                            stub_text=stub_postmortem(ctx))
+            cost, tokens = cost + res.cost_usd, tokens + res.tokens
+            return res.text
+
+        # Like a document phase: checks first, one rewrite against them, then the critic (ADR 0018).
+        text = write(inp)
+        if findings := run_checks("postmortem", text, record):
+            text = write({**inp, "findings": findings})
+            findings = run_checks("postmortem", text, record)
+        review: dict = {"findings": findings}
+        if not findings:
+            try:
+                from ..evaluators.critic import critique
+
+                v = critique(services, phase="postmortem", rubric_skills=POSTMORTEM_SKILLS, content=text,
+                             ctx={"product_id": state["product_id"], "feature_id": state["incident_id"]})
+                cost, tokens = cost + v.cost_usd, tokens + v.tokens
+                review["critic"] = {"passed": v.passed, "items": v.items, "notes": v.notes[:5]}
+            except Exception:  # on-call reads it either way
+                log.warning("%s: postmortem critic failed", state["incident_id"], exc_info=True)
+        keep_postmortem_case(state, inp, record, text, review)
+        return {"postmortem": text, "postmortem_review": review, "cost_usd": cost, "tokens_used": tokens}
+
+    def label_postmortem(state: IncidentState, d: dict) -> None:
+        if getattr(services, "evals", None) is not None:
+            try:
+                services.evals.label(state["incident_id"], "postmortem",
+                                     {"decision": d["decision"], "reason": d.get("feedback", "")},
+                                     reference=state.get("postmortem", "") if d["decision"] == "approve" else "")
+            except Exception:
+                log.warning("%s: postmortem eval case not labeled", state["incident_id"], exc_info=True)
+
+    def keep_postmortem_case(state: IncidentState, inp: dict, record: dict, text: str, review: dict) -> None:
+        """The postmortem's eval case, labelled at the close gate with on-call's decision."""
+        store = getattr(services, "evals", None)
+        if store is None:
+            return
+        try:
+            from ..eval_case import EvalCase
+            from ..eval_case import now as at
+
+            data_class = services.snapshot(state["product_id"]).product.data_class
+            n = sum(1 for g in state.get("gate_decisions") or [] if g.get("gate") == "postmortem")
+            store.capture(EvalCase(
+                id=f"{state['incident_id']}:postmortem:{n + 1}", product_id=state["product_id"],
+                feature_id=state["incident_id"], phase="postmortem", data_class=data_class, at=at(),
+                config_version=getattr(services.gateway, "config_version", ""),
+                ctx={"inputs": inp, "record": record, "product_id": state["product_id"],
+                     "feature_id": state["incident_id"], "data_class": data_class},
+                output=text, critic=dict(review.get("critic") or {}),
+                status="passed" if not review["findings"] and (review.get("critic") or {}).get("passed") else "failed"))
+        except Exception:
+            log.warning("%s: postmortem eval case not kept", state["incident_id"], exc_info=True)
 
     def close(state: IncidentState) -> Command:
         from . import tuning
@@ -753,13 +916,22 @@ def build_incident_graph(services, checkpointer=None):
         d = _decide(interrupt({
             "type": "gate", "gate": "postmortem", "phase": "incident", "kind": "incident",
             "lane": state["product_id"], "feature_id": state["incident_id"], "product_id": state["product_id"],
-            "title": state["title"], "severity": state["severity"], "preview": state.get("postmortem", "")[:4000],
+            "title": state["title"], "severity": state["severity"],
+            "preview": (review_line(state.get("postmortem_review") or {}) + "\n\n" if state.get("postmortem_review")
+                        else "") + state.get("postmortem", "")[:4000],
             "approvers": oncall_approvers(snap.product), "allowed": list(CLOSE_DECISIONS),
-            "alert_review": alert_review}), CLOSE_DECISIONS)
+            "alert_review": alert_review,
+            "product_cause": {"guess": (guess := guess_product_cause(state, services.incident_signals(
+                state["incident_id"]))), "choices": list(PRODUCT_CAUSES)}}), CLOSE_DECISIONS)
         rec = {"gate": "postmortem", "lane": state["product_id"], "at": now(), **d}
+        label_postmortem(state, d)
         if d["decision"] == "revise":
             return Command(goto="postmortem", update={"gate_decisions": [rec], "feedback": d.get("feedback", "")})
-        events = [event("close", "closed", approver=d["approver"])]
+        chosen = str(d["product_cause"]) if d.get("product_cause") in PRODUCT_CAUSES else guess
+        cause = {"cause": chosen, "by": d["approver"], "kept_guess": chosen == guess}
+        kept = " (the tool's guess, kept by on-call)" if cause["kept_guess"] else ""
+        events = [event("close", "closed", approver=d["approver"]),
+                  event("close", "product_cause", chosen + kept, approver=d["approver"])]
         try:  # the API checked them; anything that still doesn't fit is said, not kept
             verdicts = [{**v, "incident_id": state["incident_id"], "at": now(), "by": d["approver"]}
                         for v in tuning.check_verdicts(alert_review, d.get("alert_verdicts"))]
@@ -772,7 +944,8 @@ def build_incident_graph(services, checkpointer=None):
                 approver=d["approver"]))
         try:
             pr = governance_pr(services, state["product_id"], branch=f"valxel/{state['incident_id']}",
-                               files={f"incidents/{state['incident_id']}.md": state.get("postmortem", "")},
+                               files={f"incidents/{state['incident_id']}.md":
+                                      f"Kind: {chosen}{kept}\n\n" + state.get("postmortem", "")},
                                title=f"{state['incident_id']}: postmortem", labels=["valxel", "incident"],
                                body=f"Postmortem for {state['incident_id']} ({state['severity']}), approved by {d['approver']}.")
             events.append(event("close", "postmortem_pr", pr["url"]))
@@ -798,10 +971,11 @@ def build_incident_graph(services, checkpointer=None):
                 end = remediation.what_fixed_it(state)
                 services.evals.label(state["incident_id"], "triage", {
                     "decision": "recovered" if end["recovered"] else "resolved" if end["resolved_by_person"] else "unresolved",
-                    **end})
+                    **end, "kind": chosen})
             except Exception:
                 log.warning("%s: triage eval case not labeled", state["incident_id"], exc_info=True)
         return Command(goto=END, update={"gate_decisions": [rec], "status": "closed", "record_pr": pr, "events": events,
+                                         "product_cause": cause,
                                          **({"alert_verdicts": verdicts} if verdicts else {})})
 
     g = StateGraph(IncidentState)

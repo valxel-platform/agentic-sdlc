@@ -2,26 +2,25 @@
 it, to catch what changes underneath the tool: a provider updating a model behind the same name,
 or prompts crowding as products' knowledge grows.
 
-The change gate (evals.ConfigGate) compares two configs on the same cases. Here the config stays
+The release evals compare two configs on the same cases. Here the config stays
 the same and time passes, so two sets are replayed, each answering one question:
 
   anchor  The same pinned cases every week (`cases_per_phase` per phase, labelled, of the data
           classes evals may send out), first run when the config last changed: that run is the
           baseline. Same inputs and same config, so a drop is the model or the provider moving.
-          A new config pins a new anchor and baseline: the change gate already judged it.
+          A new config pins a new anchor and baseline: the release evals already judged it.
   recent  The last week's labelled cases, compared with the anchor's baseline. Different cases,
           so it's a looser signal: a drop here and not on the anchor points at the work (bigger
           contexts, new kinds of product), not the model.
 
-Both use the change gate's scoring and thresholds (evals.compare: pass rate, must-have rate,
+Both use the release evals' scoring and thresholds (evals.compare: pass rate, must-have rate,
 critic agreement, wrong actions, injections followed). Cases are replayed with stand-ins for
 everything with side effects, within `VALXEL_DRIFT_BUDGET_USD` (default 10) per run; coder and
-reviewer cases run only in the eval runner, as for the change gate.
+reviewer cases run only in the eval runner.
 
-The watcher's `drift_evals` job runs it daily but replays only once `every_days` (7) have passed.
-The latest result and the last 12 are in the cluster's notes (`drift:latest`, `drift:runs`), shown
-at /api/evals/drift and in the tool's health; a drop goes to VALXEL_NOTIFY_WEBHOOK, and so does
-its recovery.
+It runs beside the tool, never in it (ADR 0018): weekly in an isolated install in the tools cluster,
+on the running release. The latest result and the last 12 are in the cluster's notes (`drift:latest`,
+`drift:runs`); a drop goes to VALXEL_NOTIFY_WEBHOOK, and so does its recovery.
 """
 
 from __future__ import annotations
@@ -77,7 +76,7 @@ def run(services: Any, cluster: Any, *, now: datetime | None = None, force: bool
     cfg = _env(env)
     if not force and not due(cluster, now=now, every_days=cfg["every_days"]):
         return None
-    replay = replay or (lambda cases: evals.run_cases(evals.services_for(services.settings), cases,
+    replay = replay or (lambda cases: evals.run(evals.services_for(services.settings), cases,
                                                       budget_usd=cfg["budget_usd"]))
     config = config_version(services.settings)
     anchor = cluster.get(ANCHOR) or {}
@@ -175,7 +174,7 @@ def replay_scoped(services: Any, cluster: Any, product_id: str, phases: list[str
 
     now = now or datetime.now(UTC)
     cfg = _env(env)
-    replay = replay or (lambda cases: evals.run_cases(evals.services_for(services.settings), cases,
+    replay = replay or (lambda cases: evals.run(evals.services_for(services.settings), cases,
                                                       budget_usd=cfg["budget_usd"]))
     sm = safe_mode.get(cluster, product_id)
     phases = list(phases or (sm or {}).get("phases") or [])

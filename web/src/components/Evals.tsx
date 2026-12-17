@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { api } from "../api";
-import type { EvalCase, EvalChoice, EvalCoverageRow, EvalRec } from "../api";
+import type { EvalCase, EvalChoice, EvalCoverageRow, EvalRec, ToolCaseProposal } from "../api";
 
 const CHOICE: Record<string, [string, string]> = {
   new: ["New", "run"],
@@ -318,8 +318,8 @@ export function EvalCaseInbox({ productId }: { productId: string }) {
     <section className="eval-inbox" aria-labelledby={`eval-inbox-${productId}`}>
       <h3 id={`eval-inbox-${productId}`}>Eval cases from production</h3>
       <p className="small muted">
-        What the agents' graders found. Accept to get a pull request with a draft case to complete; it runs once
-        a person writes its synthetic request.
+        What the agents' graders found. Accept to get a pull request with a draft case to complete; it runs
+        once a person writes its synthetic request.
       </p>
       {open.length === 0 && <p className="small">Nothing waiting.</p>}
       <ul className="plain-list">
@@ -328,8 +328,8 @@ export function EvalCaseInbox({ productId }: { productId: string }) {
             <strong>{KIND[c.kind]}</strong>: {c.rule}{" "}
             <span className="small muted">
               {c.agent}
-              {c.task_type ? `, ${c.task_type}` : ""}, {c.count} run{c.count === 1 ? "" : "s"} in {c.environment} (
-              {c.source})
+              {c.task_type ? `, ${c.task_type}` : ""}, {c.count} run{c.count === 1 ? "" : "s"} in{" "}
+              {c.environment} ({c.source})
             </span>
             <div className="row">
               <label className="small">
@@ -383,6 +383,156 @@ export function EvalCaseInbox({ productId }: { productId: string }) {
           {error}
         </p>
       )}
+    </section>
+  );
+}
+
+const WHY: Record<string, string> = {
+  critic_false_pass: "the critic passed it; people sent it back",
+  critic_false_fail: "the critic escalated it; people approved it",
+  invented_location: "the critic pointed at something the document doesn't have",
+  probe_miss: "the critic missed a section removed on purpose",
+  wrong_first_action: "triage's first flag off or rollback wasn't what fixed the incident",
+  needless_action: "triage proposed undoing a change, but it recovered without one",
+  missed_action: "triage proposed nothing to undo, but undoing a change fixed it",
+  unverified_target: "triage named a feature or component it wasn't shown",
+};
+
+/** What a failure was about (ADR 0018). Only the agents' instructions become lessons; the rest need a
+ * fix in the tool, so a tracker item. */
+const CAUSES: Record<string, string> = {
+  prompt: "the agents' instructions",
+  context: "information the agents lacked",
+  tool: "a tool or integration",
+  control: "the flow, its retries or limits",
+  model: "the model",
+  grader: "a check or the critic",
+};
+
+/** The tool's own case inbox (ADR 0018): cases of the tool's agents its grader flagged. Accept keeps the
+ * case as labelled, relabel says what people should have decided, reject keeps it out of the evals. */
+export function ToolCaseInbox() {
+  const [cases, setCases] = useState<ToolCaseProposal[] | null>(null);
+  const [reasons, setReasons] = useState<Record<string, string>>({});
+  const [causes, setCauses] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const load = useCallback(() => {
+    Promise.resolve()
+      .then(() => api.toolCaseProposals())
+      .then((c) => setCases(c ?? null))
+      .catch(() => setCases(null));
+  }, []);
+  useEffect(load, [load]);
+  if (!cases || cases.length === 0) return null;
+
+  async function curate(c: ToolCaseProposal, decision: "accept" | "relabel" | "reject") {
+    const reason = (reasons[c.id] || "").trim();
+    if (decision !== "accept" && !reason) {
+      setError("Say why.");
+      return;
+    }
+    const people = c.label?.decision === "approve" ? "revise" : "approve";
+    setBusy(c.id);
+    setError("");
+    try {
+      const cause = decision === "reject" ? "" : causes[c.id] || c.cause;
+      await api.curateToolCase(c.id, decision, reason, decision === "relabel" ? people : "", cause);
+      load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy("");
+    }
+  }
+
+  return (
+    <section className="eval-inbox panel" aria-labelledby="tool-case-inbox" style={{ marginBottom: 20 }}>
+      <h2 id="tool-case-inbox" className="section-title">
+        The tool's eval cases to check
+      </h2>
+      <p className="small muted">
+        Cases the grader flagged in the tool's own agents' work. Accept keeps a case as people labelled it;
+        relabel flips what they decided; reject keeps it out of the evals. Say what each failure was about:
+        only the agents' instructions become lessons; anything else needs a fix in the tool, so open a tracker
+        item.
+      </p>
+      <p className="small">
+        By cause:{" "}
+        {Object.entries(
+          cases.reduce<Record<string, number>>((n, c) => {
+            const k = causes[c.id] || c.cause || "not yet known";
+            return { ...n, [k]: (n[k] || 0) + 1 };
+          }, {}),
+        )
+          .map(([k, n]) => `${CAUSES[k] || k} ${n}`)
+          .join(", ")}
+      </p>
+      {error && (
+        <p className="error-note" role="alert">
+          {error}
+        </p>
+      )}
+      <ul className="plain-list">
+        {cases.map((c) => (
+          <li key={c.id}>
+            <strong>
+              {c.product_id} {c.phase}
+            </strong>{" "}
+            {c.feature_id}: {c.why.map((w) => WHY[w] || w).join("; ")}{" "}
+            <span className="small muted">(people: {c.label?.decision || "no decision"})</span>
+            <div className="row">
+              <label className="small">
+                Reason
+                <input
+                  value={reasons[c.id] || ""}
+                  onChange={(e) => setReasons({ ...reasons, [c.id]: e.target.value })}
+                  aria-label={`Reason for ${c.feature_id} ${c.phase}`}
+                />
+              </label>
+              <label className="small">
+                About
+                <select
+                  value={causes[c.id] || c.cause}
+                  onChange={(e) => setCauses({ ...causes, [c.id]: e.target.value })}
+                  aria-label={`What ${c.feature_id} ${c.phase} was about`}
+                >
+                  {!c.cause && <option value="">not yet known</option>}
+                  {Object.entries(CAUSES).map(([k, label]) => (
+                    <option key={k} value={k}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button
+                type="button"
+                className="btn"
+                disabled={busy === c.id}
+                onClick={() => curate(c, "accept")}
+              >
+                Accept
+              </button>
+              <button
+                type="button"
+                className="btn secondary"
+                disabled={busy === c.id}
+                onClick={() => curate(c, "relabel")}
+              >
+                Relabel
+              </button>
+              <button
+                type="button"
+                className="btn secondary"
+                disabled={busy === c.id}
+                onClick={() => curate(c, "reject")}
+              >
+                Reject
+              </button>
+            </div>
+          </li>
+        ))}
+      </ul>
     </section>
   );
 }

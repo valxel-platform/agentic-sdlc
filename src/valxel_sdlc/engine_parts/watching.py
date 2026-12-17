@@ -118,6 +118,21 @@ class WatchingMixin:
             log.info("Deleted %d session folders and checkouts left behind", gone)
         return gone
 
+    def reload_registry(self) -> bool:
+        """The registry, if it changed: in these settings, and the product-to-workspace map that row-level
+        security reads (tenancy.refresh), so a new product's rows are its workspace's from the start."""
+        from .. import registry_reload, tenancy
+
+        services = getattr(self, "services")  # noqa: B009 - the engine's, as prune_eval_cases reads it
+        settings = services.settings
+        if not registry_reload.reload(settings):
+            return False
+        pool = getattr(services, "db_pool", None)
+        if pool is not None:
+            with tenancy.bound(tenancy.PLATFORM), pool.connection() as conn:
+                tenancy.refresh(conn, settings.registry)
+        return True
+
     def prune_eval_cases(self) -> int:
         """Eval cases keep agents' output (documents, a PR's title and body): kept for their window only."""
         store = getattr(getattr(self, "services", None), "evals", None)
@@ -215,6 +230,7 @@ class WatchingMixin:
 
         return [
             Job("recover_stranded", self.recover_stranded, 60),  # threads a replica dropped (recovery.py)
+            Job("reload_registry", self.reload_registry, 60),  # a merged registration, live (registry_reload.py)
             Job("scale_estate_mapper", self.scale_estate_mapper, 300, stale_hours=1),  # type: ignore[attr-defined]  # (roadmap.py)
             Job("publish_audit", self.services.audit.relay, 0, stale_hours=1),  # the outbox, to the audit sink
             Job("check_tool_metrics", self._metrics_checker().run, 300, stale_hours=1),  # alerts (metrics.py)
@@ -253,7 +269,6 @@ class WatchingMixin:
             Job("check_connections", self.check_connections, 3600),
             Job("catch_up_receipts", self.catch_up_receipts, 3600),
             Job("tool_health", self.tool_health, 3600),  # the tool's own agents against their baseline
-            Job("drift_evals", self.drift_evals, DAILY),  # replays weekly (drift.py decides when it's due)
         ]
 
     ESTATES_NOTE = "estate-check"
@@ -274,14 +289,6 @@ class WatchingMixin:
                 resolved=True, severity="warning")
         self.cluster.put(self.ESTATES_NOTE, len(findings))
         return findings
-
-    def drift_evals(self) -> dict | None:
-        """The live config replayed on real cases, weekly, with no config change (valxel_sdlc.drift)."""
-        from .. import drift
-
-        if self.services.evals is None:
-            return None
-        return drift.run(self.services, self.cluster)
 
     def _audit_anchorer(self):
         if getattr(self, "_anchorer", None) is None:

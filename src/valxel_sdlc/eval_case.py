@@ -28,6 +28,10 @@ class EvalCase:
     # What people decided: {"decision", "reason", "feedback", "first_time"}; None until a gate decides.
     label: dict | None = None
     reference: str = ""  # the version people approved (artifact text), once there is one
+    # The grader's flag (ADR 0018, T-207): {"why": [...], "at"}; a person then curates it:
+    # {"decision": accept | relabel | reject, "by", "at", "reason"}. A rejected case isn't replayed.
+    proposal: dict = field(default_factory=dict)
+    curation: dict = field(default_factory=dict)
 
     def as_dict(self) -> dict:
         return asdict(self)

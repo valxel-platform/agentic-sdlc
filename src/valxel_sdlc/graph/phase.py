@@ -143,6 +143,7 @@ def feature_ctx(services, state: FeatureState, phase: str) -> dict:
         # Safe mode on this phase: a second critic beside the critic (valxel_sdlc.safe_mode).
         "safe_mode": safe_mode.phase_on(services, state["product_id"], phase),
         "config_variant": state.get("config_variant", ""),
+        "governance_variant": state.get("governance_variant", ""),  # the grader compares the canary share
         "simulate_faults": dict(state.get("simulate_faults") or {}),
         "reopened": list(state.get("reopened") or []),  # documents build has sent back (gates.reopen)
         "tasks": list(state.get("tasks") or []),
@@ -1256,7 +1257,8 @@ def build_build_subgraph(services):
                                   stub_text=json.dumps({"approve": True, "blocking": [], "notes": [], "score": 0.9}))
                 reviews[tid] = merge_second_opinion(
                     reviews[tid], sres, second.role, services.settings.role(sres.role or second.role).model,
-                    blocking=services.settings.role("reviewer").second_opinion_blocking)
+                    blocking=services.settings.role("reviewer").second_opinion_blocking
+                    or safe_mode.below_floor(services, ctx["product_id"], "build") is not None)
                 tokens, cost = tokens + sres.tokens, cost + sres.cost_usd
             elif second.skipped:
                 reviews[tid]["second_opinion"] = {"skipped": second.skipped}

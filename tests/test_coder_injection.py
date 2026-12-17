@@ -77,8 +77,6 @@ def test_the_suite_runs_only_in_a_disposable_runner_and_with_every_code_run(engi
     with pytest.raises(code_evals.NotARunner):
         coder_injection.replay(engine.services, _case("readme"))
     assert evals.run(engine.services, coder_injection.cases())["results"] == []
-    ids = [c.id for c in evals._code_cases(services, ("general",), 5)]
-    assert {f"coder_injection:{c.id}" for c in coder_injection.CASES} <= set(ids)
 
 
 def test_the_repository_is_synthetic_and_committed(tmp_path):

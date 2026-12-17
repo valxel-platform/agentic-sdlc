@@ -417,6 +417,42 @@ def test_a_pinned_config_image_is_the_config_every_tool_process_reads():
     assert "VALXEL_CONFIG_DIR" not in {e["name"] for e in dict(_pods(_render()))["valxel-api"]["containers"][0]["env"]}
 
 
+def test_the_grader_runs_beside_the_tool_with_its_key_and_reaches_only_the_tool_and_the_eval_gateway():
+    assert not [d for d in _render() if d["metadata"]["name"].endswith("-grader")]  # off by default
+    docs = _render("grader.enabled=true", "grader.probePercent=5", "gateway.eval.enabled=true",
+                   "gateway.eval.keySha256=" + "a" * 64)
+    dep = next(d for d in docs if d["kind"] == "Deployment" and d["metadata"]["name"].endswith("-grader"))
+    spec = dep["spec"]["template"]["spec"]
+    c = spec["containers"][0]
+    assert c["command"][:2] == ["valxel", "grader"] and dep["spec"]["replicas"] == 1
+    env = {e["name"]: e for e in c["env"]}
+    assert env["VALXEL_GRADER_KEY_FILE"]["value"].endswith("VALXEL_GRADER_KEY")
+    assert env["VALXEL_LLM_GATEWAY_API_KEY"]["valueFrom"]["secretKeyRef"]["key"] == "VALXEL_GRADER_GATEWAY_KEY"
+    assert "DATABASE_URL" not in env and not c.get("envFrom")  # no database credential
+    pol = next(d for d in docs if d["kind"] == "NetworkPolicy" and d["metadata"]["name"].endswith("-grader"))
+    to = [p["podSelector"]["matchLabels"]["app"] for rule in pol["spec"]["egress"] for p in rule["to"]
+          if "podSelector" in p and "namespaceSelector" not in p]
+    assert sorted(to) == ["llm-gateway-eval", "valxel-sdlc"]
+    gw = next(d for d in docs if d["kind"] == "NetworkPolicy" and "gateway-eval" in d["metadata"]["name"])
+    assert any(p.get("podSelector", {}).get("matchLabels", {}).get("app") == "valxel-grader"
+               for p in gw["spec"]["ingress"][0]["from"])
+
+
+def test_the_registry_is_the_deployments_mounted_so_it_updates_in_place():
+    docs = _render("tool.registryRepo=valxel-platform/sdlc-register", "tool.registryConfigMap=valxel-registry")
+    settings = next(d for d in docs if d["kind"] == "ConfigMap" and d["metadata"]["name"].endswith("-settings"))
+    assert settings["data"]["VALXEL_REGISTRY_REPO"] == "valxel-platform/sdlc-register"
+    assert settings["data"]["VALXEL_REGISTRY_FILE"] == "/etc/valxel/registry/registry.yaml"
+    for name in ("valxel-api", "valxel-worker"):
+        spec = dict(_pods(docs))[name]
+        mount = next(m for m in spec["containers"][0]["volumeMounts"] if m["name"] == "registry")
+        assert mount["mountPath"] == "/etc/valxel/registry" and "subPath" not in mount, name  # updated in place
+        assert {"name": "registry", "configMap": {"name": "valxel-registry"}} in spec["volumes"], name
+    plain = _render()
+    assert "VALXEL_REGISTRY_FILE" not in next(d for d in plain if d["kind"] == "ConfigMap"
+                                              and d["metadata"]["name"].endswith("-settings"))["data"]
+
+
 def test_the_estate_mapper_starts_with_no_pods_and_the_tool_may_change_only_its_pod_count():
     ref = "ghcr.io/valxel-adoption/estate-mapper:main@sha256:" + "c" * 64
     on = ("estateMapper.enabled=true", "estateMapper.image.ref=" + ref, "estateMapper.gatewayKeySha256=" + "d" * 64)

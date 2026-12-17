@@ -31,6 +31,8 @@ def _check_observability(item: dict, body: DecisionIn) -> None:
     """G4's observability choices and a postmortem's alert verdicts (ADR 0013): only where the
     question is asked, and checked against it, so a bad answer is a 422 here rather than a surprise
     in the pipeline."""
+    if body.product_cause is not None and item.get("gate") != "postmortem":
+        raise HTTPException(422, "Only an incident's postmortem takes what broke (product_cause)")
     if body.alert_verdicts is not None:
         from ...ops import tuning
 

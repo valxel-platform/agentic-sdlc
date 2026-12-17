@@ -92,24 +92,6 @@ def test_a_new_config_pins_a_new_anchor(setup, monkeypatch):
     assert notes[drift.ANCHOR]["config"] == "cfg-B"
 
 
-def test_only_the_tools_owners_see_or_start_it(engine, monkeypatch):
-    from fastapi.testclient import TestClient
-    from test_api import SECRET, sign_in
-
-    from valxel_sdlc.api.app import create_app
-    from valxel_sdlc.web.auth import AuthConfig
-
-    monkeypatch.setenv("VALXEL_EVAL_APPROVERS", "maya")
-    started = []
-    monkeypatch.setattr("valxel_sdlc.drift.run", lambda *a, **kw: started.append(kw))
-    with TestClient(create_app(engine, auth=AuthConfig(mode="dev", secret=SECRET), web_dist=None)) as c:
-        sign_in(c, "maya")
-        assert c.get("/api/evals/drift").json() == {"latest": None, "runs": [], "anchor": {}}
-        assert c.post("/api/evals/drift", json={}).status_code == 202
-        sign_in(c, "someone")
-        assert c.get("/api/evals/drift").status_code == 403
-
-
 def test_a_real_replay_on_cases_the_pipeline_left(engine, monkeypatch):
     from conftest import approve
 

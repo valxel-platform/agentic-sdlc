@@ -24,6 +24,8 @@ services:
       VALXEL_TRACE_URL: ${VALXEL_TRACE_URL:-}           # e.g. https://langfuse.example.com/project/valxel/traces/{trace_id}
       VALXEL_TRACE_ENVIRONMENT: ${VALXEL_TRACE_ENVIRONMENT:-test}   # a dev install's traces are trials (ADR 0011)
       VALXEL_CONFIG_REPO: ${VALXEL_CONFIG_REPO:-}       # config PRs are evaluated against past work (valxel / evals)
+      VALXEL_REGISTRY_REPO: ${VALXEL_REGISTRY_REPO:-}   # where new products are proposed (ADR 0018)
+      VALXEL_REGISTRY_FILE: ${VALXEL_REGISTRY_FILE:-}   # the deployment's registry; unset, the examples
       VALXEL_CANARY_CONFIG_DIR: ${VALXEL_CANARY_CONFIG_DIR:-}   # a candidate config a share of new features runs with
       VALXEL_CANARY_PERCENT: ${VALXEL_CANARY_PERCENT:-0}
       VALXEL_EVAL_APPROVERS: ${VALXEL_EVAL_APPROVERS:-}

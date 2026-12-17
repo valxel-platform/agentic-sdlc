@@ -9,7 +9,7 @@ RUN npm run build
 
 # Stage 2: the plugins whose skills the agents follow: Anthropic's Product Management, Engineering
 # and Design plugins (Apache 2.0) at a pinned commit, and ours (plugins/valxel). The pin is config
-# (config/plugins.yaml), so moving it goes through the config repo's evals; this default must name
+# (sdlc-config's config/plugins.yaml), so moving it goes through the release evals; this default must name
 # the same commit (tests/test_plugins.py checks), and CI builds with the config's. CI also checks
 # that every skill the phases name is in them.
 FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS plugins
@@ -56,6 +56,9 @@ RUN pip install --no-cache-dir --require-hashes --no-deps -r requirements.lock
 COPY src ./src
 RUN pip install --no-cache-dir --no-deps .
 COPY config ./config
+# What steers the agents, at the sdlc-config commit this code is pinned to (the submodule): the
+# image's default, as the plugins above are. Deployments run the pinned config image (configImage).
+COPY sdlc-config/config ./sdlc-config/config
 # Sample governance repos, used only when VALXEL_GOVERNANCE_SOURCE=local.
 COPY examples ./examples
 # The committed eval corpus (valxel_sdlc.release_evals), replayed in the tools staging plane.

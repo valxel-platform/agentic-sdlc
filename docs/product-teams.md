@@ -108,9 +108,16 @@ dependency's code:
 A feature started in the shared lane itself runs the same pipeline, but its release only
 publishes packages. Consuming products adopt the new version through their own features.
 
-**What the tool keeps** (`config/registry.yaml`): for each product, the org and governance repo
-to read, its data class (which decides the model providers that may see its data) and its API
-workspace. It also keeps the platform limits a product may tighten but never loosen.
+**What the deployment's registry keeps** (`registry.yaml` in its registry repo, `VALXEL_REGISTRY_REPO`;
+reread within a minute of a change): for each product, the org and governance repo to read and the
+ref new features pin, its data class (which decides the model providers that may see its data) and
+its API workspace. It also keeps the platform limits a product may tighten but never loosen.
+
+A governance change is the product's release: its pull request gets a `valxel / product evals`
+check, and once merged it can reach a share of new features first. Set `canary_ref` (the new commit)
+and `canary_percent` (0-100) on the product's entry; that share pins it, and the tool's grader shows
+their results beside the rest (`<product>/<phase>@canary`). When they hold up, set `ref` to the new
+commit and remove the canary. Hotfixes always pin `ref`.
 
 **What each product org keeps** (its `governance` repo):
 
@@ -560,7 +567,7 @@ approved, versioned with the code. The tools around them are views:
 Reading design from a wiki, a tracker or a diagram tool through MCP gives agents text that may be
 stale, unreviewed or out of step with the code; reading it from Git ties every decision to a
 commit G4 can cite. To use another store (Confluence, Backstage TechDocs), add a source class and
-name it in `config/knowledge.yaml`; the pipeline only sees the pack each source returns.
+name it in `sdlc-config/config/knowledge.yaml`; the pipeline only sees the pack each source returns.
 
 **The architecture record**, in each product's governance repo:
 
@@ -848,7 +855,7 @@ The tool only ever holds aggregates. A query is checked when it is defined: one 
 statement timeout, and a result with more than one row or any column but `value` and `n` is
 refused. PHI products follow the CMS cell-size convention: no count from 1 to 10 is shown (zero
 is); other products can switch suppression on with `min_cell`. Credentials are platform secrets, never product.yaml; PostHog isn't approved for PHI or
-payments data (config/tools.yaml). Inception writes every goal with a `manual` metric from its
+payments data (sdlc-config/config/tools.yaml). Inception writes every goal with a `manual` metric from its
 brief's measure, so a new product is measurable from day one.
 
 ```
@@ -1403,7 +1410,7 @@ approver's name, and OpenChoreo's own authorization is the backstop.
 runtime:
   openchoreo_project: farm
   pipeline: [dev, staging, production]   # OpenChoreo environment names, first to last
-  namespace: valxel                      # optional; defaults to config/tools.yaml
+  namespace: valxel                      # optional; defaults to sdlc-config/config/tools.yaml
   components:                            # optional; defaults to the repo name
     acme-farm/farm-mobile: field-app
 ```
@@ -1714,6 +1721,16 @@ pick). A latency budget is one of the bucket boundaries every component template
 worker's its outcomes and dead letters, and every row the product events its goals count. A
 platform whose metrics are named otherwise sets `queries` on its dashboard templates.
 
+**The postmortem.** The ops agent drafts it once the incident is quiet, with four sections:
+Timeline, Cause, What we did, Follow-ups. It's checked like a design: first against the incident's
+record (no feature the incident didn't name, no rollback or flag off the record doesn't show), once
+rewritten if that fails, then by a critic for being blameless, a cause the evidence supports (or
+"unknown"), and follow-ups that address the cause. On-call sees the result above the draft at the
+close gate. On-call also says what broke: a deploy, a feature behind a flag, a dependency, capacity,
+configuration, data, cost, or not known. The tool preselects its guess from what fixed it. The tag
+heads the postmortem file (`Kind: ...`, marked when it's the tool's guess left unchanged), and the
+incidents page counts closed incidents by it, so a product's recurring kind of failure shows.
+
 **Tuning from production.** The targets are a starting point. When on-call closes an incident,
 the postmortem asks about the alerts: was each SLO alert that fired useful or noise, and should an
 alert have caught it on a component that raised none? Once a month (sooner after a noise or missed
@@ -1940,7 +1957,7 @@ environment (`GET /api/inventory/<product>/history`) to show the trend.
 ### Agent context: how full it gets
 
 Every ledger record also carries the agent session it belongs to (Claude Code's session id, Codex's
-thread) and how it started, the model's context window (`context_windows` in `config/models.yaml`),
+thread) and how it started, the model's context window (`context_windows` in `sdlc-config/config/models.yaml`),
 how full the context got (the largest prompt any one call in the session sent, by the vendor's
 count) and an estimate of each prompt layer's size. `valxel usage context [--product P] [--weeks N]`
 and `GET /api/usage/context?product_id=P` group them by week, role and model: average, 90th
@@ -1949,7 +1966,7 @@ These numbers set the caps on prompt layers and the rule for resuming sessions (
 agent context and session management"). A model with no window in config shows as unknown, and
 strict mode warns about it. Codex reports usage per turn, so its fill is an upper bound.
 
-**Caps per prompt layer.** `context_caps` in `config/models.yaml` caps the role's skills (L2,
+**Caps per prompt layer.** `context_caps` in `sdlc-config/config/models.yaml` caps the role's skills (L2,
 15k tokens), the constitutions (L3, 8k), the product context (L4, 10k) and the feature context (L5,
 25k). A layer over its cap is cut at a heading, keeping what comes first, and ends with a note
 naming what was left out: nothing is cut silently, and the cut is the same every time, so the
@@ -2217,7 +2234,7 @@ which Backstage doesn't model (`valxel_sdlc/catalog_info.py`).
 ## Diagrams and work tracking
 
 Each product chooses its tools in `<product>-governance/product.yaml`. The tools org runs the connections
-and holds the credentials (`config/tools.yaml`), and limits which tools may receive content from
+and holds the credentials (`sdlc-config/config/tools.yaml`), and limits which tools may receive content from
 each data class:
 
 ```yaml

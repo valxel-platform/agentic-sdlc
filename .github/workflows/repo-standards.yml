@@ -35,6 +35,8 @@ jobs:
       VALXEL_GOVERNANCE_SOURCE: github
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true  # sdlc-config: what steers the agents (ADR 0018)
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
@@ -50,19 +52,19 @@ jobs:
           key_file="$RUNNER_TEMP/app.pem"
           (umask 077 && printf '%s\n' "$KEY" > "$key_file")
           echo "VALXEL_GITHUB_APP_PRIVATE_KEY_FILE=$key_file" >> "$GITHUB_ENV"
-      # The deployment's config: a token from the App for that one repo, read-only, never cached.
-      - name: Deployment config
+      # The deployment's registry (private): a token from the App for that one repo, read-only, never cached.
+      - name: Deployment registry
         run: |
           token=$(python3 -c "
           from valxel_sdlc.signing import github_app_tokens
-          print(github_app_tokens(api='https://api.github.com').scoped('valxel-platform', ['sdlc-config'], {'contents': 'read'}))
+          print(github_app_tokens(api='https://api.github.com').scoped('valxel-platform', ['sdlc-register'], {'contents': 'read'}))
           ")
           echo "::add-mask::$token"
-          git clone --quiet --depth 1 "https://x-access-token:${token}@github.com/valxel-platform/sdlc-config.git" \
-            "$RUNNER_TEMP/sdlc-config"
-          git -C "$RUNNER_TEMP/sdlc-config" remote set-url origin https://github.com/valxel-platform/sdlc-config.git
-          test -f "$RUNNER_TEMP/sdlc-config/config/registry.yaml"
-          echo "VALXEL_CONFIG_DIR=$RUNNER_TEMP/sdlc-config/config" >> "$GITHUB_ENV"
+          git clone --quiet --depth 1 "https://x-access-token:${token}@github.com/valxel-platform/sdlc-register.git" \
+            "$RUNNER_TEMP/sdlc-register"
+          git -C "$RUNNER_TEMP/sdlc-register" remote set-url origin https://github.com/valxel-platform/sdlc-register.git
+          test -f "$RUNNER_TEMP/sdlc-register/registry.yaml"
+          echo "VALXEL_REGISTRY_FILE=$RUNNER_TEMP/sdlc-register/registry.yaml" >> "$GITHUB_ENV"
       - name: ${{ inputs.action || 'check' }}
         env:
           ACTION: ${{ inputs.action || 'check' }}

@@ -493,9 +493,12 @@ class FeatureEngine(WatchingMixin, RoadmapMixin, OperationsMixin, CostsMixin, Re
                simulate_faults: dict[str, int] | None = None, budget_usd: float | None = None,
                background: bool = False, not_duplicate_reason: str = "", initiative_id: str = "",
                track: str = "standard", hotfix: dict | None = None, pilot: bool = False,
-               profile: str = "", attachments: tuple[str, list[dict]] | None = None, ui: bool | None = None) -> str:
+               profile: str = "", attachments: tuple[str, list[dict]] | None = None, ui: bool | None = None,
+               eval_seed: dict | None = None) -> str:
         from . import profiles
         from .duplicates import DuplicateIntent
+
+        seeded = _seed(eval_seed)  # an eval install's seeded case only (ADR 0018); the seed node checks again
 
         # Read and validate the product's governance from its own org, and pin the commits.
         snap = self.services.snapshot(product_id)
@@ -522,8 +525,11 @@ class FeatureEngine(WatchingMixin, RoadmapMixin, OperationsMixin, CostsMixin, Re
             seq = self.index.next_number(product_id)
             feature_id = f"{product_id}-FEAT-{seq}"
             self.index.add(feature_id, product_id, title, seq, workspace=self.workspace_of_product(product_id))
+        gov_variant, pins = self._governance_pins(feature_id, product_id, track, snap.pins)
         inp = {"feature_id": feature_id, "product_id": product_id, "title": title, "description": description,
-               "created_by": created_by, "simulate_faults": dict(simulate_faults or {}), "governance": snap.pins,
+               "created_by": created_by, "simulate_faults": dict(simulate_faults or {}), "governance": pins,
+               # A share of a product's new features pins its merged governance change first (canary_ref).
+               "governance_variant": gov_variant,
                "related_features": similar, "not_duplicate_reason": not_duplicate_reason.strip(),
                "initiative_id": initiative_id, "track": track, "hotfix": dict(hotfix or {}), "pilot": bool(pilot),
                "profile": profile, "profile_note": safe_note, "ship": ship,
@@ -531,6 +537,7 @@ class FeatureEngine(WatchingMixin, RoadmapMixin, OperationsMixin, CostsMixin, Re
                **self._ui(product_id, title, description, ui),
                # A share of new features runs on the candidate config, when one is set (VALXEL_CANARY_*).
                "config_variant": self.services.canary_variant(feature_id, snap.product.data_class, track)}
+        inp |= seeded
         if budget_usd:
             inp["token_budget_usd"] = float(budget_usd)
         if attachments and attachments[1]:  # (intake conversation, files): moved under the feature first
@@ -644,6 +651,13 @@ class FeatureEngine(WatchingMixin, RoadmapMixin, OperationsMixin, CostsMixin, Re
 
             raise InvalidDecision(f"{product_id} has no on-call to page for its incidents: add its PagerDuty "
                                   "service's Events API v2 key to VALXEL_PAGERDUTY_ROUTING_KEYS, then approve G6")
+
+    def _governance_pins(self, feature_id: str, product_id: str, track: str, pins: dict) -> tuple[str, dict]:
+        """("canary", the canary commit's pins) for the product's canary share (ADR 0018); ("", pins) else."""
+        if self.services.governance_variant(feature_id, product_id, track) != "canary":
+            return "", pins
+        canary = self.services.governance.current_pins(product_id, canary=True)
+        return "canary", self.services.snapshot(product_id, canary).pins
 
     def decide(self, feature_id: str, interrupt_id: str, decision: dict, *, background: bool = False,
                update: dict | None = None) -> dict:
@@ -942,6 +956,16 @@ class FeatureEngine(WatchingMixin, RoadmapMixin, OperationsMixin, CostsMixin, Re
                 d = {"decision": "resolved", "feedback": "resolved by a human"}
             self.decide(feature_id, p["interrupt_id"], {"approver": approver, "active_minutes": 5, **d})
         return self.view(feature_id)
+
+
+def _seed(eval_seed: dict | None) -> dict:
+    """{'eval_seed': ...} for a seeded case in an eval install, {} for any other feature; refused elsewhere."""
+    from . import eval_install
+
+    why = eval_install.why_not() if eval_seed else ""
+    if why:
+        raise PermissionError(f"A feature can't be seeded here: {why}")
+    return {"eval_seed": dict(eval_seed)} if eval_seed else {}
 
 
 def _safe_banner(cluster, product_id: str) -> dict | None:

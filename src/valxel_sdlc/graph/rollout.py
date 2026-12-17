@@ -219,6 +219,8 @@ def acceptance_targets(services, state: FeatureState, stage: str, deployed: list
 
 
 def first_step(state: FeatureState) -> str:
+    if state.get("eval_seed"):  # an eval install's seeded case (graph/briefs.make_eval_seed)
+        return "eval_seed"
     if state.get("track") == "hotfix":
         return "hotfix_brief"
     return "discovery" if profiles.get(state.get("profile")).starts_at == "discovery" else "profile_brief"

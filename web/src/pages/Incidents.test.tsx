@@ -226,6 +226,26 @@ describe("IncidentsPage", () => {
     expect(screen.getByText("Minor glitch")).toBeInTheDocument();
   });
 
+  it("counts what broke across the closed incidents", async () => {
+    const closed = (n: number, cause: string) =>
+      row({
+        feature_id: `CLN-INC-${n}`,
+        title: `Done ${n}`,
+        status: "closed",
+        firing: 0,
+        links: {},
+        product_cause: { cause, by: "oncall", kept_guess: false },
+      });
+    vi.mocked(api.incidents).mockResolvedValue([
+      closed(4, "dependency"),
+      closed(5, "dependency"),
+      closed(6, "deploy"),
+    ]);
+    renderList();
+    expect(await screen.findByText("What broke: a dependency 2, a deploy 1")).toBeInTheDocument();
+    expect(screen.getByText(/CLN-INC-6, triage, a deploy broke/)).toBeInTheDocument();
+  });
+
   it("shows the empty-open message and an error alert", async () => {
     vi.mocked(api.incidents).mockResolvedValue([]);
     renderList();

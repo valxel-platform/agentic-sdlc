@@ -69,9 +69,13 @@ class GovernanceLoader:
         return {"org": pointer.org, "repo": pointer.repo, "ref": pointer.ref,
                 "sha": self.source.resolve(pointer.org, pointer.repo, pointer.ref)}
 
-    def current_pins(self, product_id: str) -> dict:
+    def current_pins(self, product_id: str, canary: bool = False) -> dict:
+        """The commits to pin now; `canary` pins the product's canary_ref instead of its ref (ADR 0018)."""
+        import dataclasses
+
         entry = self.settings.entry(product_id)
-        product_pin = self._pin(entry.governance)
+        g = entry.governance
+        product_pin = self._pin(dataclasses.replace(g, ref=g.canary_ref) if canary and g.canary_ref else g)
         manifest = self.source.read(product_pin["org"], product_pin["repo"], MANIFEST, product_pin["sha"])
         product, _ = parse_manifest(manifest, entry, self.settings.limits, self.settings.registry,
                                     self.settings.tools, self.settings.quality, self.settings.repos)

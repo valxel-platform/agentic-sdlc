@@ -97,3 +97,31 @@ def test_canary_sessions_are_traced_under_the_candidates_config_version(settings
     assert got == fid and eng.view(fid)["config_variant"] == "canary"
     versions = {s.attributes["valxel.config_version"] for s in exporter.get_finished_spans()}
     assert versions == {eng.services.canary.gateway.config_version}
+
+
+def test_a_share_of_a_products_new_features_pins_its_governance_canary(engine, monkeypatch):
+    """ADR 0018: a merged governance change, pinned by a share of new features first (canary_ref)."""
+    import dataclasses
+
+    svc = engine.services
+    e = svc.settings.registry["FARM"]
+    gov = dataclasses.replace(e.governance, canary_ref="lessons-l-007", canary_percent=50)
+    monkeypatch.setitem(svc.settings.registry, "FARM", dataclasses.replace(e, governance=gov))
+    resolved = []
+    real = svc.governance.source.resolve
+    monkeypatch.setattr(svc.governance.source, "resolve", lambda o, r, ref: resolved.append(ref) or real(o, r, ref))
+    fids = [engine.create(product_id="FARM", title=t) for t in ("Crop log", "Soil import", "Harvest export",
+                                                                 "Weather alerts", "Field notes", "Seed orders")]
+    variants = {f: svc.governance_variant(f, "FARM") for f in fids}
+    assert set(variants.values()) == {"canary", ""}  # some of each, by a stable hash of the feature id
+    assert resolved.count("lessons-l-007") == sum(v == "canary" for v in variants.values())
+    assert svc.governance_variant(fids[0], "FARM", track="hotfix") == ""  # a hotfix pins what everyone runs
+
+
+@pytest.mark.parametrize("bad", [{"canary_percent": 101, "canary_ref": "x"}, {"canary_percent": 10},
+                                 {"canary_percent": "10", "canary_ref": "x"}])
+def test_a_registry_canary_needs_a_ref_and_a_whole_percent(bad):
+    from valxel_sdlc.config import registry_parts
+
+    with pytest.raises(ValueError, match="canary_percent"):
+        registry_parts({"products": {"FARM": {"org": "o", "data_class": "general", "workspace": "w", **bad}}})

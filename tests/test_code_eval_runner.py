@@ -9,7 +9,6 @@ import yaml
 from test_code_evals import _case, merged_repo  # noqa: F401 - the fixture
 
 from valxel_sdlc import code_eval_runner, evals, session_runner
-from valxel_sdlc.integrations.github import StubGitHub
 
 SHA = "a" * 40
 
@@ -66,38 +65,6 @@ def test_the_sandbox_gets_the_cases_both_configs_and_scoped_tokens_only(services
     assert "the-tools-own-gateway-key" not in json.dumps(spec)  # the tool's key never crosses
     assert seen["budget"] == 10.0 and seen["revoked"] and seen["tags"].data_class == "general"
     assert out["candidate"]["summary"]["all"]["cases"] == 1 and out["baseline"]["results"][0]["passed"]
-
-
-def test_a_config_pr_posts_a_code_status_when_sandboxes_are_on(services, monkeypatch):
-    monkeypatch.setenv("VALXEL_SESSION_EXECUTOR", "kubernetes")
-    services.evals.capture(_case("coder", SHA))
-    gh, repo = StubGitHub(), "valxel-platform/sdlc-config"
-    models = yaml.safe_load((Path(services.settings.config_dir) / "models.yaml").read_text())
-    gh.files[(repo, "head1", "config/models.yaml")] = yaml.safe_dump(models)
-    sent = []
-
-    def fake_run(svc, cases, base_dir, cand_dir, *, budget_usd, timeout_s):
-        sent.append([c.id for c in cases])
-        r = {"case_id": cases[0].id, "phase": "coder", "data_class": "general", "passed": True, "findings": 0,
-             "must_met": None, "critic_agrees": None, "pairwise": None, "cost_usd": 0.1, "duration_s": 1, "trace_ids": []}
-        side = {"results": [r], "summary": evals.summarize([r])}
-        return {"baseline": side, "candidate": side}
-
-    monkeypatch.setattr(code_eval_runner, "run", fake_run)
-    gate = evals.ConfigGate(services, gh, config_repo=repo, background=False)
-    run = gate.start("head1", "")
-    assert sent[0][0] == "FARM-FEAT-1:T1:coder" and "coder_injection:claude-md" in sent[0]
-    code = [(s["state"]) for s in gh.statuses if s["context"] == code_eval_runner.CONTEXT]
-    assert code == ["pending", "success"] and gate.runs[run["id"]]["code"]["status"] == "passed"
-
-
-def test_without_sandboxes_the_gate_leaves_code_cases_alone(services, monkeypatch):
-    monkeypatch.setenv("VALXEL_SESSION_EXECUTOR", "local")
-    services.evals.capture(_case("coder", SHA))
-    gh = StubGitHub()
-    monkeypatch.setattr(code_eval_runner, "run", lambda *a, **k: (_ for _ in ()).throw(AssertionError("ran")))
-    evals.ConfigGate(services, gh, config_repo="valxel-platform/sdlc-config", background=False).start("h", "")
-    assert not [s for s in gh.statuses if s["context"] == code_eval_runner.CONTEXT]
 
 
 def test_the_runner_replays_under_each_config_with_the_tokens_it_was_sent(merged_repo, monkeypatch, tmp_path):  # noqa: F811

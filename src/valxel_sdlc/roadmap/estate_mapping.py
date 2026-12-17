@@ -466,7 +466,7 @@ def _record(services, state: MappingState) -> dict:
             name=f"{ws} estate",
             architects=architecture(ws),
             by=approver,
-            config_repo=_config_repo(),
+            registry_repo=_registry_repo(),
             domains=_entries(state),
             catalogs=state.get("catalogs") or {},
             backed_by=state["mapping_id"],
@@ -499,10 +499,10 @@ def _merge(services, ws: str, entry: dict) -> dict:
     return {**entry, **keep}
 
 
-def _config_repo() -> str:
+def _registry_repo() -> str:
     import os
 
-    return os.environ.get("VALXEL_CONFIG_REPO", "")
+    return os.environ.get("VALXEL_REGISTRY_REPO", "")
 
 
 def _failed(exc: Exception) -> dict:

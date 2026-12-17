@@ -26,7 +26,7 @@ def _entry(pid, org, ws, domain=""):
 
 
 def _registry_text(services) -> str:
-    return (services.settings.config_dir / "registry.yaml").read_text()
+    return services.settings.registry_file.read_text()
 
 
 def test_the_registry_names_a_workspace_estate_and_each_products_domain(settings):
@@ -96,9 +96,9 @@ def test_add_workspace_adds_the_estate_entry_and_each_products_domain():
 
 def test_creating_an_estate_opens_the_repo_and_both_pull_requests(services):
     gh = services.github = StubGitHub()
-    gh.files[("acme/config", "main", "config/registry.yaml")] = _registry_text(services)
+    gh.files[("acme/config", "main", "registry.yaml")] = _registry_text(services)
     res = estate.create(services, "wrkspc-clinic", "acme-estate", name="Clinic estate",
-                        architects=["acme-estate/architects"], by="ops", config_repo="acme/config")
+                        architects=["acme-estate/architects"], by="ops", registry_repo="acme/config")
     assert res["ok"], res
     assert gh.repos["acme-estate/estate-governance"]["created"]["private"] is True
     prs = sorted(p["repo"] for p in gh.prs.values())
@@ -147,10 +147,10 @@ def test_inception_in_an_estate_adds_the_domain_map_entry_and_names_it_in_the_re
     assert line.endswith("workspace: wrkspc-shared, domain: gdn }")
     assert setup.registry_line(brief, "wrkspc-new").endswith("workspace: wrkspc-new }")
     gh = services.github = StubGitHub()
-    gh.files[("acme/config", "main", "config/registry.yaml")] = _registry_text(services)
+    gh.files[("acme/config", "main", "registry.yaml")] = _registry_text(services)
     res = setup.run(services, Vision(name="Garden", org="acme-garden", vision="Plants", workspace="wrkspc-shared"),
                     brief=brief, architecture="", roadmap="", approved_by="council", thread_id="INCEPTION-PRD-9",
-                    config_repo="acme/config")
+                    registry_repo="acme/config")
     steps = {s["step"]: s for s in res["steps"]}
     assert steps["domain_map_pr"]["ok"] and steps["domain_map_pr"]["domain"] == "gdn"
     assert gh.files[("acme-estate/estate-governance", "valxel/domain-gdn", "domains/gdn.yaml")].startswith("id: gdn")
@@ -187,7 +187,7 @@ def test_the_cli_creates_an_estate_with_the_github_it_is_given(tmp_path, monkeyp
     cfg = tmp_path / "config"
     shutil.copytree(load_settings(mode="stub", database_url="").config_dir, cfg)
     monkeypatch.setenv("VALXEL_CONFIG_DIR", str(cfg))
-    monkeypatch.delenv("VALXEL_CONFIG_REPO", raising=False)
+    monkeypatch.delenv("VALXEL_REGISTRY_REPO", raising=False)
     gh = StubGitHub()
     rc = cli.main(["estate", "create", "--workspace", "wrkspc-pay", "--org", "acme-estate",
                    "--architects", "acme-estate/architects"], github=gh)
@@ -200,8 +200,9 @@ def test_the_cli_creates_an_estate_with_the_github_it_is_given(tmp_path, monkeyp
 
 def test_build_services_reads_an_estate_from_a_registry_copy(tmp_path):
     cfg = tmp_path / "config"
-    shutil.copytree(load_settings(mode="stub", database_url="").config_dir, cfg)
-    text = (cfg / "registry.yaml").read_text().replace("workspaces:\n", "workspaces:\n  wrkspc-pay: {}\n", 1)
+    base = load_settings(mode="stub", database_url="")
+    shutil.copytree(base.config_dir, cfg)
+    text = base.registry_file.read_text().replace("workspaces:\n", "workspaces:\n  wrkspc-pay: {}\n", 1)
     (cfg / "registry.yaml").write_text(text)
     s = load_settings(mode="stub", database_url="", config_dir=cfg)
     assert s.workspaces["wrkspc-pay"].estate is None  # named, no estate yet

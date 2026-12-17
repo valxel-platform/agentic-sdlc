@@ -219,3 +219,7 @@ class MemoryReports:
     def put(self, key: str, data: bytes, content_type: str = "application/json") -> None:
         self.objects[key] = (data, content_type)
 
+    def get(self, key: str) -> bytes | None:
+        got = self.objects.get(key)
+        return got[0] if got else None
+

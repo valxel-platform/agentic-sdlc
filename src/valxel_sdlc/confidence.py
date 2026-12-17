@@ -196,13 +196,18 @@ def assess(services: Any, state: dict, gate: str, phase: str) -> dict | None:
     out = {**s, "level": level, "category_level": s["level"], "checks": checks,
            "skippable": False,  # step 3 (T-82); never at G1, G4, G6 nor for PHI or payments
            "says": says(gate, phase, {**s, "level": level}, checks)}
-    from .safe_mode import active
+    from .safe_mode import active, below_floor
 
-    if active(services, state["product_id"]):  # the history was made by agents now in doubt: no quick reads
+    recall = below_floor(services, state["product_id"], phase)
+    if recall is not None:  # the grader's probes: this phase's critic misses planted defects
+        out["says"] = (out["says"] + f" The critic for this phase caught {recall:.0%} of planted defects in "
+                       "production, below its floor: it may have missed something here; read it in full.")
+    safe = active(services, state["product_id"])
+    if safe or recall is not None:  # the history was made by agents now in doubt: no quick reads
         out["quick_read"] = False
         out["says"] = (out["says"].replace(" You still decide here, but this one can be a quick read.", "")
                        .replace(" A candidate for a quick approval.", "")
-                       + " Safe mode is on: read it in full whatever the history says.")
+                       + (" Safe mode is on: read it in full whatever the history says." if safe else ""))
     else:
         out["quick_read"] = level == "high"
     return out

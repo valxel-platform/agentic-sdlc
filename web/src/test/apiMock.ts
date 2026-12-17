@@ -139,6 +139,7 @@ function applyDefaults() {
   apiMock.lessons.mockResolvedValue(undefined);
   apiMock.observabilityStatus.mockResolvedValue(undefined);
   apiMock.evalCases.mockResolvedValue([]);
+  apiMock.toolCaseProposals.mockResolvedValue([]);
   apiMock.decideEvalCase.mockResolvedValue(undefined);
   apiMock.reviewObservability.mockResolvedValue(undefined);
   apiMock.pilotReport.mockResolvedValue(undefined);
@@ -230,6 +231,8 @@ export const apiMock = {
   lessons: vi.fn(),
   observabilityStatus: vi.fn(),
   evalCases: vi.fn(),
+  toolCaseProposals: vi.fn(),
+  curateToolCase: vi.fn(),
   decideEvalCase: vi.fn(),
   reviewObservability: vi.fn(),
   pilotReport: vi.fn(),

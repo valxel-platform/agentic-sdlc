@@ -1,0 +1,104 @@
+{{- if .Values.grader.enabled }}
+# The grader (ADR 0018): the tool's own evals, beside the tool, from the same image. It reads the
+# tool's feed of eval cases after the fact (never in the flow), counts each product's pair metrics,
+# flags cases for the owners, and does what the tool asks (safe-mode replays, governance pull
+# requests). Its model calls (critic probes, the sampled judge, replays) go only to the eval gateway,
+# under a daily cap. It holds no GitHub write credential and no database credential.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "valxel.name" . }}-grader
+  labels: {{- include "valxel.labels" . | nindent 4 }}
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "valxel.name" . }}-grader
+  labels: {{- include "valxel.labels" . | nindent 4 }}
+    app: valxel-grader
+spec:
+  replicas: 1   # one cursor; a second would count every case twice
+  strategy: {type: Recreate}
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app: valxel-grader
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/instance: {{ .Release.Name }}
+        app: valxel-grader
+    spec:
+      serviceAccountName: {{ include "valxel.name" . }}-grader
+      automountServiceAccountToken: false
+      securityContext: {{- include "valxel.podSecurity" . | nindent 8 }}
+      containers:
+        - name: grader
+          image: {{ include "valxel.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["valxel", "grader", "--tool-url", "http://{{ include "valxel.apiHost" . }}:8080",
+                    "--state-dir", "/var/lib/valxel-grader", "--every", "{{ .Values.grader.everySeconds }}"]
+          env:
+            - name: HOME
+              value: /tmp
+            # The feed's key: the same secret the tool checks the grader's bearer with.
+            - name: VALXEL_GRADER_KEY_FILE
+              value: /var/run/valxel-grader/VALXEL_GRADER_KEY
+            - name: VALXEL_GRADER_PROBE_PERCENT
+              value: {{ .Values.grader.probePercent | toString | quote }}
+            - name: VALXEL_GRADER_CALLS_PER_DAY
+              value: {{ .Values.grader.callsPerDay | toString | quote }}
+            {{- if .Values.grader.probePercent }}
+            - name: VALXEL_LLM_GATEWAY_URL
+              value: http://{{ include "valxel.gateway" . }}-eval:8080
+            - name: VALXEL_LLM_GATEWAY_API_KEY
+              valueFrom:
+                secretKeyRef: {name: {{ .Values.secrets.tool }}, key: VALXEL_GRADER_GATEWAY_KEY}
+            {{- end }}
+          securityContext: {{- include "valxel.containerSecurity" . | nindent 12 }}
+          resources: {{- toYaml .Values.grader.resources | nindent 12 }}
+          volumeMounts:
+            - {name: key, mountPath: /var/run/valxel-grader, readOnly: true}
+            # shortcut: state (cursor, cases, scores) in an emptyDir is lost on restart and the grader
+            # catches up from the start; move it to the report bucket (ADR 0018 limits).
+            - {name: state, mountPath: /var/lib/valxel-grader}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: key
+          secret:
+            secretName: {{ .Values.secrets.tool }}
+            defaultMode: 0440
+            items: [{key: VALXEL_GRADER_KEY, path: VALXEL_GRADER_KEY}]
+        - {name: state, emptyDir: {}}
+        - {name: tmp, emptyDir: {}}
+---
+# The grader reaches the tool (its feed and requests) and the eval gateway, and nothing else.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "valxel.name" . }}-grader
+  labels: {{- include "valxel.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app: valxel-grader
+  policyTypes: [Ingress, Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: {{ .Values.networkPolicy.dnsNamespace }}}
+          podSelector:
+            matchLabels: {{- toYaml .Values.networkPolicy.dnsSelector | nindent 14 }}
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    - to:
+        - podSelector:
+            matchLabels: {app: valxel-sdlc, app.kubernetes.io/instance: {{ .Release.Name }}}
+        - podSelector:
+            matchLabels: {app: llm-gateway-eval, app.kubernetes.io/instance: {{ .Release.Name }}}
+      ports:
+        - {port: 8080, protocol: TCP}
+{{- end }}

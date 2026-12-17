@@ -61,9 +61,9 @@ REPOS = ["acme-orders/orders", "acme-orders/orders-web", "acme-pay/ledger"]
 def test_a_mapping_reads_only_approved_repos_with_a_read_only_token_per_org(tmp_path, gov_root, monkeypatch):
     eng, svc = make(tmp_path, gov_root)
     svc.github.tokens = Tokens()
-    monkeypatch.setenv("VALXEL_CONFIG_REPO", "acme/config")
-    svc.github.files[("acme/config", "main", "config/registry.yaml")] = (
-        svc.settings.config_dir / "registry.yaml"
+    monkeypatch.setenv("VALXEL_REGISTRY_REPO", "acme/config")
+    svc.github.files[("acme/config", "main", "registry.yaml")] = (
+        svc.settings.registry_file
     ).read_text()
     rid = eng.create_mapping(
         workspace="wrkspc-clinic", repos=REPOS, prefix="acme-", estate_org="acme-estate", created_by="asha"
@@ -137,9 +137,9 @@ def test_nothing_is_read_when_the_repos_are_refused(tmp_path, gov_root):
 
 def test_the_domain_map_gate_can_name_the_estate_org_when_the_mapping_didnt(tmp_path, gov_root, monkeypatch):
     eng, svc = make(tmp_path, gov_root)
-    monkeypatch.setenv("VALXEL_CONFIG_REPO", "acme/config")
-    svc.github.files[("acme/config", "main", "config/registry.yaml")] = (
-        svc.settings.config_dir / "registry.yaml"
+    monkeypatch.setenv("VALXEL_REGISTRY_REPO", "acme/config")
+    svc.github.files[("acme/config", "main", "registry.yaml")] = (
+        svc.settings.registry_file
     ).read_text()
     rid = eng.create_mapping(workspace="wrkspc-new", repos=REPOS, prefix="acme-", created_by="asha")
     approve(eng, rid, "repos")
@@ -363,7 +363,7 @@ def test_an_inception_naming_the_estate_org_creates_the_estate_with_its_product(
         roadmap="",
         approved_by="council",
         thread_id="INCEPTION-PRD-1",
-        config_repo="",
+        registry_repo="",
     )
     steps = {s["step"]: s for s in res["steps"]}
     assert steps["estate"]["ok"], steps["estate"]
@@ -675,7 +675,7 @@ def test_a_raised_domain_is_set_up_by_an_inception_that_keeps_its_map_entry(tmp_
     )
     svc.github = StubGitHub()
     res = setup.run(svc, v, brief=brief, architecture="", roadmap="", approved_by="council",
-                    thread_id="INCEPTION-PRD-9", config_repo="")
+                    thread_id="INCEPTION-PRD-9", registry_repo="")
     steps = {s["step"]: s for s in res["steps"]}
     files = {p: c for (r, b, p), c in svc.github.files.items() if r == "acme-estate/estate-governance"}
     d = estate.parse_domain(files["domains/legacy.yaml"])

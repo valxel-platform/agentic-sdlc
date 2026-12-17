@@ -1,3 +1,13 @@
 # The platform team owns the tool. Changes to standards, the constitution checks and the
 # governance loader decide what every product may do, so they need the platform owners.
 * @valxel-platform/platform-owners
+
+# What grades the agents (ADR 0018): reviewed apart from what steers them (sdlc-config, the agents'
+# code); CI refuses a pull request that changes both without a reason (scripts/eval_split_check.py).
+/src/valxel_sdlc/evals.py @valxel-platform/platform-owners
+/src/valxel_sdlc/release_evals.py @valxel-platform/platform-owners
+/src/valxel_sdlc/drift.py @valxel-platform/platform-owners
+/src/valxel_sdlc/code_evals.py @valxel-platform/platform-owners
+/src/valxel_sdlc/eval_case.py @valxel-platform/platform-owners
+/src/valxel_sdlc/grader/ @valxel-platform/platform-owners
+/evals/ @valxel-platform/platform-owners

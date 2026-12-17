@@ -651,25 +651,32 @@ def test_must_pass_cases_fail_the_status_whatever_the_pass_rate(tmp_path):
 
 
 def test_repos_never_checks_the_example_products_on_github(monkeypatch, tmp_path):
-    """The tool's own registry lists fictional products: on GitHub, the deployment's config is required."""
-    monkeypatch.delenv("VALXEL_CONFIG_DIR", raising=False)
+    """The tool's own registry lists fictional products: on GitHub, the deployment's registry is required."""
+    monkeypatch.delenv("VALXEL_REGISTRY_FILE", raising=False)
     monkeypatch.setenv("VALXEL_GOVERNANCE_SOURCE", "github")
-    with pytest.raises(SystemExit, match="VALXEL_CONFIG_DIR"):
+    with pytest.raises(SystemExit, match="VALXEL_REGISTRY_FILE"):
         main(["repos", "check"], github=StubGitHub())
 
 
-def test_a_deployment_config_keeps_only_what_it_changes(tmp_path):
-    """Files a deployment doesn't carry come from the tool: no stale copies of the golden path."""
+def test_the_config_holds_what_steers_the_agents_and_the_tool_keeps_the_rest(tmp_path, monkeypatch):
+    """ADR 0018: the config image (sdlc-config) is the one copy of what steers the agents; the golden
+    path and the files checked against the code stay with the tool; the registry is the deployment's."""
     import shutil
 
-    from valxel_sdlc.config import _repo_root, config_file, load_settings
+    from valxel_sdlc.config import _repo_root, config_file, default_config_dir, load_settings
 
-    for name in ("registry.yaml", "models.yaml"):
-        shutil.copy(_repo_root() / "config" / name, tmp_path / name)
-    settings = load_settings(mode="stub", database_url="", config_dir=tmp_path)
-    assert config_file(tmp_path, "repos.yaml") == _repo_root() / "config" / "repos.yaml"
-    assert config_file(tmp_path, "registry.yaml") == tmp_path / "registry.yaml"
-    assert "channel" in settings.repos.roles and settings.config_dir == tmp_path
+    shutil.copytree(default_config_dir(), tmp_path / "config")
+    (tmp_path / "registry.yaml").write_text((_repo_root() / "config" / "registry.yaml").read_text())
+    monkeypatch.setenv("VALXEL_REGISTRY_FILE", str(tmp_path / "registry.yaml"))
+    settings = load_settings(mode="stub", database_url="", config_dir=tmp_path / "config")
+    assert config_file(tmp_path / "config", "repos.yaml") == _repo_root() / "config" / "repos.yaml"
+    assert settings.registry_file == tmp_path / "registry.yaml" and settings.config_dir == tmp_path / "config"
+    assert "channel" in settings.repos.roles
+    for name in ("models.yaml", "tools.yaml", "evals.yaml", "personas/critic.md"):
+        assert not (_repo_root() / "config" / name).exists(), name  # no second copy in the tool
+    (tmp_path / "config" / "tools.yaml").unlink()  # a config without one doesn't fall back to a stale copy
+    with pytest.raises(FileNotFoundError):
+        load_settings(mode="stub", database_url="", config_dir=tmp_path / "config")
 
 
 def test_a_products_lanes_keep_its_contracts_and_the_platforms_repos_keep_the_platforms(svc):

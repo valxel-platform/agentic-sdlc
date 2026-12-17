@@ -53,7 +53,11 @@ describe("EvalCaseInbox", () => {
 
   it("lists decided cases with their pull request", async () => {
     apiMock.evalCases.mockResolvedValue([
-      evalCase({ status: "accepted", decided_by: "ann", pr: "https://github.com/acme-emr/emr-triage/pull/9" }),
+      evalCase({
+        status: "accepted",
+        decided_by: "ann",
+        pr: "https://github.com/acme-emr/emr-triage/pull/9",
+      }),
     ]);
     render(<EvalCaseInbox productId="EMR" />);
     expect(await screen.findByRole("link", { name: "its pull request" })).toHaveAttribute(
