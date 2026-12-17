@@ -443,7 +443,7 @@ def _flowchart(ctx: dict, repos: list[dict]) -> str:
             out.append(f'  {_node_id(r["name"])} -->|"models"| llm_gateway["LLM gateway"]')
         elif r["role"] == "mcp-server":
             out += [f'  {_node_id(r["name"])} -->|"versioned API"| {_node_id(p["name"])}' for p in providers]
-        elif r["role"] == "event-worker":
+        elif r["role"] in ("event-worker", "notifications"):
             out += [f'  {_node_id(p["name"])} -->|"events (Kafka)"| {_node_id(r["name"])}' for p in providers]
         elif r["role"] == "knowledge":
             out += [f'  {_node_id(p["name"])} -->|"events (Kafka)"| {_node_id(r["name"])}' for p in providers]
@@ -478,6 +478,7 @@ def plan(ctx: dict, defective: bool) -> str:
             "knowledge": ["knowledge.yaml", "evals/questions.yaml"],
             "reporting": ["reporting.yaml"],
             "job": ["job.yaml", "src/job/work.py", "tests/test_work.py"],
+            "workflow": ["src/workflow/workflows.py", "src/workflow/activities.py", "tests/test_workflows.py"],
             "transform": ["transform.yaml", "dbt/models/sources.yml", "dbt/models/marts/marts.yml"],
             "connector": ["integration.yaml", "src/integration/mapping.py", "tests/test_mapping.py"],
             "code-sandbox": ["workload.yaml", "tests/test_server.py"],
@@ -486,6 +487,8 @@ def plan(ctx: dict, defective: bool) -> str:
             "agent": [f"src/agent/prompts/{slug}.md", f"evals/cases/{slug}.jsonl"],
             "event-worker": [f"src/main/java/com/valxel/worker/{slug.replace('-', '')}/Handler.java",
                              f"src/main/resources/db/migration/V2__{slug.replace('-', '_')}.sql"],
+            "notifications": [f"src/main/resources/notifications/{slug}.txt",
+                              "src/main/java/com/valxel/worker/notify/Sender.java"],
             "acceptance": [f"tests/{slug}.spec.ts", "catalog.json"],
         }.get(repo["role"], [f"src/{slug}.py"])
         if risky and repo["role"] == "provider":
@@ -570,7 +573,8 @@ def _endpoint_lines(repos: list[dict]) -> list[str]:
     for r in repos:
         if r["role"] in ("library", "acceptance"):
             continue
-        vis = {"bff": "external", "event-worker": "none", "mobile": "none", "job": "none", "transform": "none",
+        vis = {"bff": "external", "event-worker": "none", "notifications": "none", "mobile": "none", "job": "none",
+               "transform": "none",
                "connector": "external", "channel": "external"}.get(r["role"], "project")
         targets = calls.get(r["role"], [])
         out.append(f"- {r['name']}: {vis}" + (f"; calls {', '.join(targets)}" if targets else ""))

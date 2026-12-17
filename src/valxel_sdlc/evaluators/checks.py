@@ -297,7 +297,7 @@ def _architecture(text: str, ctx: dict) -> list[str]:
 
 
 RUNTIME_ROLES = ("provider", "event-worker", "consumer", "agent", "mcp-server", "knowledge", "reporting", "transform",
-                 "job",
+                 "job", "workflow",
                  "connector", "code-sandbox", "document-intake",
                  "channel")
 

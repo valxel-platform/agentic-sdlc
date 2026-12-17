@@ -113,6 +113,7 @@ defaults:
 platform_repos:
   valxel-platform/agentic-sdlc: { kind: tool, product: platform, required_checks: [test, web] }
   valxel-platform/valxel-py: { kind: tool, product: platform, required_checks: [unit] }   # the platform's Python library
+  valxel-platform/valxel-ui: { kind: tool, product: platform, required_checks: [unit] }   # the platform's design system (web and mobile)
   valxel-platform/sdlc-governance: { kind: governance, product: platform }
   valxel-platform/template-service: { kind: template, role: provider }
   valxel-platform/template-web: { kind: template, role: consumer }
@@ -123,11 +124,13 @@ platform_repos:
   valxel-platform/template-reporting: { kind: template, role: reporting }
   valxel-platform/template-transform: { kind: template, role: transform }
   valxel-platform/template-job: { kind: template, role: job }
+  valxel-platform/template-workflow: { kind: template, role: workflow }
   valxel-platform/template-integration: { kind: template, role: connector }
   valxel-platform/template-code-sandbox: { kind: template, role: code-sandbox }
   valxel-platform/template-document-intake: { kind: template, role: document-intake }
   valxel-platform/template-channel: { kind: template, role: channel }
   valxel-platform/template-event-worker: { kind: template, role: event-worker }
+  valxel-platform/template-notifications: { kind: template, role: notifications }
   valxel-platform/template-acceptance: { kind: template, role: acceptance }
   valxel-platform/template-bff: { kind: template, role: bff }
   valxel-platform/template-mobile: { kind: template, role: mobile }
@@ -173,6 +176,10 @@ roles:
     # No public endpoint, only health and metrics. If your OpenChoreo has no worker type, define one
     # (a Deployment with no Endpoint) or use deployment/service.
     openchoreo: { component_type: deployment/worker, workflow: docker, metrics: { path: /actuator/prometheus } }
+  notifications:
+    template: valxel-platform/template-notifications
+    required_checks: [unit, CodeQL]          # unit runs the integration tests (Postgres and Kafka in containers)
+    openchoreo: { component_type: deployment/worker, workflow: docker, metrics: { path: /actuator/prometheus } }
   mcp-server:
     managed_files: { src/mcp_server/flags.py: python/flags.py, src/mcp_server/errors.py: python/errors.py }
     template: valxel-platform/template-mcp-server
@@ -214,6 +221,13 @@ roles:
     template: valxel-platform/template-job
     required_checks: [unit, CodeQL]  # unit checks job.yaml for every environment and tests the lock
     openchoreo: { component_type: cronjob/scheduled-task, workflow: docker }
+  # A durable business process on Temporal: steps, timers and compensation that survive restarts,
+  # and a person's decision as a signal. No endpoint; the worker polls the product's namespace.
+  workflow:
+    managed_files: { src/workflow/flags.py: python/flags.py, src/workflow/errors.py: python/errors.py }
+    template: valxel-platform/template-workflow
+    required_checks: [unit, CodeQL]  # unit runs the workflows in Temporal's time-skipping test server
+    openchoreo: { component_type: deployment/worker, workflow: docker }
   # The only component that talks to a third party (a lab, a payer, a CRM): signed webhooks in,
   # allowlisted vendor calls out, both as data contracts on Kafka. The HLD's Integrations section
   # approves the vendor, data class, BAA, webhooks, hosts and auth at G4; integration.yaml on the

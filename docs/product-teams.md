@@ -248,6 +248,7 @@ keep the data stores from those events, and any store can be rebuilt by replayin
 | --- | --- | --- | --- |
 | `provider` | `valxel-platform/template-service` | `unit`, `contract`, `CodeQL` | Versioned API; commands publish CloudEvents with `Events.publish` (idempotent producer, acks=all, keyed by record id); 503 and no change when Kafka doesn't confirm |
 | `event-worker` | `valxel-platform/template-event-worker` | `unit`, `CodeQL` | Applies events to Postgres (or an index) once and in order: event ids recorded in the same transaction, rows keep their Kafka position, retries then a dead-letter topic; integration tests against real Postgres and Kafka |
+| `notifications` | `valxel-platform/template-notifications` | `unit`, `CodeQL` | Emails people through Amazon SES, by their preferences: requests and preferences arrive as events; a sender checks the product's email flag, the person's opt-in and their quiet hours (in their own time zone), then sends with retries, and records every outcome. Plain-text templates, no PHI; at-least-once delivery |
 
 An HLD with event workers has an `## Events` section, one line per event type
 (`- valxel.<entity>.<what happened>.v1: <who publishes it, who applies it>`). Coders are told to
@@ -264,6 +265,7 @@ in an event worker.
 | Role | Template | Required checks | What it is |
 | --- | --- | --- | --- |
 | `job` | `valxel-platform/template-job` | `unit`, `CodeQL` | One run, then exit, as an OpenChoreo `cronjob/scheduled-task`. A Postgres lock keeps runs from overlapping. Each run covers the time since the last success, so a run after an outage makes up for the missed ones. A time limit stops runs cleanly, and every run is recorded in `job_runs` |
+| `workflow` | `valxel-platform/template-workflow` | `unit`, `CodeQL` | A durable business process on Temporal, as an OpenChoreo `deployment/worker` polling the product's own namespace on the plane's Temporal (platform-foundation `docs/temporal.md`) over the mesh's mTLS. Steps are activities with timeouts and retries; a step that changed something has its compensation; a person's decision arrives as a signal from the product's API, carrying who decided, and is audited as theirs. CI runs the workflows in Temporal's time-skipping test server, and conformance runs one request to the end against a dev server |
 
 The design names each job's schedule under `## Schedules`:
 `- <org>/<repo>: <minute> <hour> <day of month> <month> <day of week> <time zone>; <what it does>`.
