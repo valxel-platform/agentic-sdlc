@@ -155,7 +155,9 @@ for _tag in ("!Ref", "!Sub", "!GetAtt", "!If", "!Equals", "!Not", "!Join"):
 
 
 def _stack() -> dict:
-    return yaml.load((Path(__file__).parent.parent / "deploy" / "customer-stack.yaml").read_text(), Loader=_CfnLoader)
+    from valxel_sdlc.cloud_access import load
+
+    return load((Path(__file__).parent.parent / "deploy" / "customer-stack.yaml").read_text())
 
 
 def test_every_role_trusts_only_valxel_with_the_external_id_and_acts_only_on_tagged_resources():
@@ -163,8 +165,9 @@ def test_every_role_trusts_only_valxel_with_the_external_id_and_acts_only_on_tag
     roles = {k: v["Properties"] for k, v in t["Resources"].items() if v["Type"] == "AWS::IAM::Role"}
     assumed_by_valxel = {k for k, p in roles.items()
                          if any("AWS" in s["Principal"] for s in p["AssumeRolePolicyDocument"]["Statement"])}
-    assert assumed_by_valxel == {"AgentsRole", "DeployRoleLite", "DeployRoleFull", "GrafanaReaderRole"}
-    for k in assumed_by_valxel - {"GrafanaReaderRole"}:
+    # The updater (version 6) applies approved versions only: tests/test_cloud_access.py.
+    assert assumed_by_valxel == {"AgentsRole", "DeployRoleLite", "DeployRoleFull", "GrafanaReaderRole", "UpdaterRole"}
+    for k in assumed_by_valxel - {"GrafanaReaderRole", "UpdaterRole"}:
         [stmt] = roles[k]["AssumeRolePolicyDocument"]["Statement"]
         assert stmt["Principal"]["AWS"].endswith(":iam::${ValxelAccountId}:root")
         # Fix 3 (ADR 0008): the external ID alone isn't enough; only the tool's own role may assume.
@@ -268,8 +271,10 @@ def test_a_full_mode_stack_without_the_data_plane_roles_is_asked_to_update(conns
     sts.version = 2
     [c] = conns.check(WS)
     assert c["status"] == "needs_attention" and "build your data planes" in c["last_error"]
+    # Lite builds no planes, but every stack takes version 6 once (later versions arrive by approval).
     conns.aws_check(WS, account=ACCOUNT, mode="lite", actor="asha")
-    assert conns.check(WS) == []
+    [c] = conns.check(WS)
+    assert "once more" in c["last_error"] and "approval in GitHub" in c["last_error"]
 
 
 def test_the_tools_role_must_be_named_and_in_valxels_account():

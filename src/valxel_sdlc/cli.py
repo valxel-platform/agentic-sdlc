@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import os
 import json
+from typing import Any
 from pathlib import Path
 import sys
 import tempfile
@@ -717,6 +718,21 @@ def _main(argv: list[str] | None = None, *, github=None) -> int:
     rh = sub.add_parser("rehearse", help="A step of the release rehearsal: a release against a copy of the tool's "
                                          "database (valxel_sdlc.rehearsal)")
     rh.add_argument("step", nargs=argparse.REMAINDER, help="serve | install | sql LABEL | copy | smoke LABEL | done")
+    cx = sub.add_parser("cloud-access", help="A workspace's connect stack after the first click: render an "
+                        "account's copy, review a change, or apply an approved version (the provisioning worker)")
+    cx.add_argument("action", choices=["render", "review", "apply"])
+    cx.add_argument("--template", default="deploy/customer-stack.yaml", help="render: the connect template")
+    cx.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", help="render: a locked setting")
+    cx.add_argument("--old", help="review: the version now applied")
+    cx.add_argument("--new", help="review: the proposed version")
+    cx.add_argument("--repo", help="apply: the cloud-access repository (owner/repo)")
+    cx.add_argument("--run", type=int, help="apply: the GitHub Actions run that uploaded the version")
+    cx.add_argument("--path", default="aws/customer-stack.yaml", help="apply: the file in that repository")
+    cx.add_argument("--environment", choices=["cloud-access-nonprod", "cloud-access-prod"])
+    cx.add_argument("--workspace")
+    cx.add_argument("--account")
+    cx.add_argument("--region")
+    cx.add_argument("--product", help="apply: the product whose design asked for the change")
     g = sub.add_parser("glitchtip-token", help="The token for a product's GlitchTip webhook URL")
     g.add_argument("product")
     st = sub.add_parser("signals-token", help="A sender's signals token: a product's (Alertmanager, OpenChoreo, "
@@ -977,6 +993,8 @@ def _main(argv: list[str] | None = None, *, github=None) -> int:
         for row in table():
             print(f"{row['action']}\n  {row['says']}\n  today: {row['today']}")
         return 0
+    if args.cmd == "cloud-access":
+        return _cloud_access(args)
     if args.cmd == "glitchtip-token":
         from .ops.error_tracking import token_for
 
@@ -1105,3 +1123,38 @@ def _provisioner(args) -> int:
         if args.once:
             return 0
         _time.sleep(args.interval)
+
+
+def _cloud_access(args) -> int:
+    from pathlib import Path
+
+    from . import cloud_access as ca
+
+    try:
+        if args.action == "render":
+            values = dict(kv.split("=", 1) for kv in args.set)
+            print(ca.render(Path(args.template).read_text(), values), end="")
+            return 0
+        if args.action == "review":
+            print(ca.summary(ca.review(Path(args.old).read_text(), Path(args.new).read_text())))
+            return 0
+        services: Any = build_services(load_settings())
+        v = ca.from_run(services.github, repo=args.repo, run_id=args.run, path=args.path, environment=args.environment,
+                        workspace=args.workspace, account=args.account, region=args.region)
+        ok = ca.allowed(services, v, args.product)
+        ext = services.connections.external_id(args.workspace)
+        client = ca.AwsStackClient(workspace=args.workspace, account=args.account, region=args.region, external_id=ext)
+        detail = {"account": args.account, "environment": v.environment, "commit": v.commit, "allowed": ok}
+        # Recorded before anything changes: a change that can't be recorded doesn't happen.
+        services.workspaces.store.audit(args.workspace, f"github:{v.approved_by}", "cloud_access.apply", detail)
+        got = ca.apply(client, v, approver_allowed=ok)
+        services.workspaces.store.audit(args.workspace, f"github:{v.approved_by}", "cloud_access.applied",
+                                        {**detail, "status": got["status"]})
+        if v.environment == "cloud-access-nonprod":  # what the prod job waits for (deploy/cloud-access/workflow.yml)
+            services.github.set_status(repo=args.repo, sha=v.commit, context="cloud-access / nonprod", state="success",
+                                       description="Applied to the non-prod account")
+        print(json.dumps({k: got[k] for k in ("status", "change_set") if k in got}))
+        return 0
+    except ca.CloudAccessError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1

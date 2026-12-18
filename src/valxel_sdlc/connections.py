@@ -127,6 +127,13 @@ class GitHubInstalls:
             raise ConnectionError_(f"{TOOL[tool].name} isn't set up on this Valxel: its GitHub App settings are missing")
         return f"{self.web}/apps/{quote(app.slug)}/installations/new?{urlencode({'state': state})}"
 
+    def _user_token(self, app: GitHubAppSettings, code: str) -> str:
+        """The person's short-lived token for the code GitHub returned: used at once, never kept."""
+        body = urlencode({"client_id": app.client_id, "client_secret": app.client_secret, "code": code}).encode()
+        tok = self._json(Request(f"{self.web}/login/oauth/access_token", data=body, method="POST",
+                                 headers={"Accept": "application/json", "User-Agent": "valxel-sdlc"}))
+        return tok.get("access_token") or ""
+
     def _json(self, req: Request):
         try:
             with self.opener.open(req, timeout=15) as resp:
@@ -139,6 +146,27 @@ class GitHubInstalls:
             "Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
             "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "valxel-sdlc"}))
 
+    def link_url(self, state: str, redirect_uri: str) -> str:
+        """GitHub's consent page, as the Delivery App's OAuth client, for linking a person's own account
+        (valxel_sdlc.workspaces.link_github). Its redirect must be one of the App's callback URLs."""
+        app = self.apps.get("delivery")
+        if app is None:
+            raise ConnectionError_("Linking GitHub isn't set up on this Valxel: the Delivery App's settings are "
+                                   "missing")
+        return f"{self.web}/login/oauth/authorize?" + urlencode(
+            {"client_id": app.client_id, "state": state, "redirect_uri": redirect_uri, "allow_signup": "false"})
+
+    def who(self, code: str) -> dict:
+        """The GitHub account that just consented: {login, id}. Its token is used for this one read and dropped."""
+        app = self.apps.get("delivery")
+        if app is None or not code:
+            raise ConnectionError_("GitHub didn't confirm the account; link it again")
+        token = self._user_token(app, code)
+        if not token:
+            raise ConnectionError_("GitHub didn't accept the link's confirmation; link it again")
+        me = self._get("/user", token)
+        return {"login": me.get("login", ""), "id": int(me.get("id") or 0)}
+
     def verify(self, tool: str, *, code: str, installation_id: int) -> dict:
         """The installation, as the person who made it sees it: account, repos and permissions.
         Raises when they can't see it (it isn't theirs) or it belongs to another App."""
@@ -148,10 +176,7 @@ class GitHubInstalls:
         if not code:
             raise ConnectionError_("GitHub didn't confirm who installed the App. Turn on \"Request user authorization "
                                    "(OAuth) during installation\" in the App's settings, then install again")
-        body = urlencode({"client_id": app.client_id, "client_secret": app.client_secret, "code": code}).encode()
-        tok = self._json(Request(f"{self.web}/login/oauth/access_token", data=body, method="POST",
-                                 headers={"Accept": "application/json", "User-Agent": "valxel-sdlc"}))
-        user_token = tok.get("access_token") or ""
+        user_token = self._user_token(app, code)
         if not user_token:
             raise ConnectionError_("GitHub didn't accept the install's confirmation; install again")
         inst = None
@@ -182,8 +207,9 @@ class GitHubInstalls:
 
 
 # deploy/customer-stack.yaml's valxel:stack-version tag: 2 = trusts only the tool's role; 3 = data planes;
-# 4 = the catalog's alarms and the plane's alarm routing; 5 = the platform's heartbeat alarms on planes.
-STACK_VERSION = 5
+# 4 = the catalog's alarms and the plane's alarm routing; 5 = the platform's heartbeat alarms on planes;
+# 6 = later versions applied by Valxel after the customer's approval in GitHub (valxel_sdlc.cloud_access).
+STACK_VERSION = 6
 
 
 class AwsConnect:
@@ -285,9 +311,13 @@ def aws_health(conns: Connections) -> Callable[[dict], str]:
         if version < 2:
             return ("Connect stack out of date: it lets any role in Valxel's account use your external ID. Update the "
                     f"valxel-{c['workspace']} stack from the connections page; until then it keeps working")
-        if version < STACK_VERSION and (c.get("reach") or {}).get("mode") == "full":
+        if version < 5 and (c.get("reach") or {}).get("mode") == "full":
             return (f"Connect stack out of date: update the valxel-{c['workspace']} stack from the connections page "
                     "so Valxel can build your data planes in this account; everything else keeps working")
+        if version < STACK_VERSION:
+            return (f"Connect stack out of date: update the valxel-{c['workspace']} stack once more from the "
+                    "connections page. From version 6, later versions arrive after your approval in GitHub, with no "
+                    "update to run by hand; everything keeps working until then")
         return ""
 
     return check

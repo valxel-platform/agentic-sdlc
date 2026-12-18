@@ -494,6 +494,31 @@ class Workspaces:
 
     # ------------------------------------------------------------------ who someone is
 
+    def link_github(self, *, login: str, email: str, github_login: str, github_id: int) -> list[dict]:
+        """The signed-in person's own GitHub account, as GitHub confirmed it (never typed in), on each
+        of their memberships: what lets their approvals in GitHub count (valxel_sdlc.cloud_access).
+        Refused when that GitHub account is already another member's in a workspace."""
+        if not github_login or not github_id:
+            raise WorkspaceError("GitHub didn't say which account this is; link it again")
+        mine = self.memberships(login, email)
+        if not mine:
+            raise WorkspaceError("You aren't a member of a workspace yet")
+        for m in mine:
+            for other in self.store.list("member", m["workspace"]):
+                if other["id"] != m["id"] and (other.get("github_login", "").lower() == github_login.lower()
+                                               or other.get("github_id") == int(github_id)):
+                    raise WorkspaceError(f"{github_login} is already another member's GitHub account in "
+                                         f"{m['workspace']}; ask an admin")
+        out = []
+        for m in mine:
+            cur = self.store.get("member", m["workspace"], m["id"]) or m
+            linked = {**cur, "github_login": github_login, "github_id": int(github_id), "updated": now()}
+            self.store.put("member", m["workspace"], m["id"], linked)
+            self.store.audit(m["workspace"], login, "member.link_github",
+                             {"member": m["id"], "github_login": github_login, "was": cur.get("github_login", "")})
+            out.append(self._public(linked))
+        return out
+
     def memberships(self, login: str, email: str = "") -> list[dict]:
         """The person's active memberships, in every workspace (by GitHub login or verified email)."""
         login, email = login.lower(), email.lower()

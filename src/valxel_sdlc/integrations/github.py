@@ -175,6 +175,8 @@ class GitHub(Protocol):
     # For the cost ledger: Actions runs with their jobs (started_at, completed_at, labels).
     def workflow_runs(self, *, repo: str, branch: str | None = None, head_sha: str | None = None,
                       event: str | None = None) -> list[dict]: ...
+    # A run and who approved its environments, as GitHub recorded it (valxel_sdlc.cloud_access).
+    def run_approvals(self, *, repo: str, run_id: int) -> dict: ...
 
 
 class StubGitHub:
@@ -194,6 +196,7 @@ class StubGitHub:
         self.fail_steps: set[str] = set()  # tests: provisioning calls that should fail
         self.ci_fail_once: set[str] = set()  # tests: repos whose first PR commit fails CI
         self.dispatches: list[dict] = []
+        self.approvals: dict[tuple[str, int], dict] = {}  # (repo, run id) -> {head_sha, approvals}
         # Performance tests the tool asks for: the template's job reports this result.
         self.perf_contexts = ("perf-smoke / report", "performance / report")
         self.perf_result = "success"
@@ -379,6 +382,9 @@ class StubGitHub:
                  "event": "pull_request", "status": "completed", "created_at": at,
                  "updated_at": "2026-11-02T15:05:00+00:00",
                  "jobs": [{"started_at": at, "completed_at": "2026-11-02T15:04:30+00:00", "labels": ["ubuntu-latest"]}]}]
+
+    def run_approvals(self, *, repo, run_id) -> dict:
+        return dict(self.approvals.get((repo, int(run_id))) or {"head_sha": "", "approvals": []})
 
     def dispatch(self, *, repo, event_type, payload) -> None:
         with self._lock:
@@ -673,6 +679,16 @@ class GitHubRest:
                         "jobs": [{"started_at": j.get("started_at"), "completed_at": j.get("completed_at"),
                                   "labels": j.get("labels") or []} for j in jobs]})
         return out
+
+    def run_approvals(self, *, repo, run_id) -> dict:
+        """The run's commit and its environment approvals: [{login, state, environments}]."""
+        run = self._call("GET", repo, f"/actions/runs/{int(run_id)}") or {}
+        got = self._call("GET", repo, f"/actions/runs/{int(run_id)}/approvals") or []
+        return {"head_sha": run.get("head_sha", ""), "head_branch": run.get("head_branch", ""),
+                "display_title": run.get("display_title", ""),
+                "approvals": [{"login": (a.get("user") or {}).get("login", ""), "state": a.get("state", ""),
+                               "environments": [e.get("name", "") for e in a.get("environments") or []]}
+                              for a in got]}
 
     def set_status(self, *, repo, sha, context, state, description, url="") -> None:
         body = {"state": state, "context": context, "description": description[:140]}

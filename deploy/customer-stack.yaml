@@ -37,11 +37,38 @@ Parameters:
       Optional: the tools cluster's Grafana role (from Valxel's connections page). With it, that role
       may read your products' CloudWatch metrics and nothing else, for their dashboards.
     AllowedPattern: "^(arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+)?$"
+  CloudAccessRepo:
+    Type: String
+    Default: ""
+    Description: >-
+      Optional: the GitHub repository (owner/repo) that keeps this account's copy of this template.
+      With it, one GitHub Actions environment of that repository may upload new versions to this
+      stack's cloud-access bucket, after the approval that environment requires; Valxel applies only
+      versions found there.
+    AllowedPattern: "^([A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+)?$"
+  CloudAccessEnvironment:
+    Type: String
+    Default: cloud-access-nonprod
+    Description: The GitHub Actions environment that uploads to this account (one per account)
+    AllowedPattern: "^[A-Za-z0-9._-]{1,100}$"
+  GitHubOidcProviderArn:
+    Type: String
+    Default: ""
+    Description: Optional, with CloudAccessRepo; GitHub Actions' OIDC provider if this account has one already
+    AllowedPattern: "^(arn:aws[a-z-]*:iam::[0-9]{12}:oidc-provider/token\\.actions\\.githubusercontent\\.com)?$"
+  AccessAnalyzerArn:
+    Type: String
+    Default: ""
+    Description: Optional; your account's IAM Access Analyzer in this region, if you have one (otherwise this stack makes one)
+    AllowedPattern: "^(arn:aws[a-z-]*:access-analyzer:[a-z0-9-]+:[0-9]{12}:analyzer/.+)?$"
 
 Conditions:
   Lite: !Equals [!Ref Mode, lite]
   Full: !Equals [!Ref Mode, full]
   Grafana: !Not [!Equals [!Ref GrafanaPrincipalArn, ""]]
+  CloudAccess: !Not [!Equals [!Ref CloudAccessRepo, ""]]
+  MakeOidcProvider: !And [!Condition CloudAccess, !Equals [!Ref GitHubOidcProviderArn, ""]]
+  MakeAnalyzer: !Equals [!Ref AccessAnalyzerArn, ""]
 
 Resources:
   # What agents read: resource metadata (never data in buckets, tables or queues), tags and costs.
@@ -74,9 +101,14 @@ Resources:
               - Effect: Allow
                 Action: iam:ListRoleTags
                 Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/valxel/valxel-${WorkspaceId}-*"
+              # ... and the Access Analyzer's findings: any role someone outside this account can use.
+              - Sid: AnalyzerFindings
+                Effect: Allow
+                Action: [access-analyzer:ListFindings, access-analyzer:GetFinding]
+                Resource: !If [MakeAnalyzer, !Ref AccessAnalyzer, !Ref AccessAnalyzerArn]
       Tags:
         - { Key: "valxel:workspace", Value: !Ref WorkspaceId }
-        - { Key: "valxel:stack-version", Value: "5" }  # connections.py STACK_VERSION
+        - { Key: "valxel:stack-version", Value: "6" }  # connections.py STACK_VERSION
 
   # Lite: the VMs the products run on, created and managed only with the workspace's tag, reached
   # over SSH with a key EC2 Instance Connect accepts for 60 seconds (no key is stored anywhere).
@@ -154,7 +186,7 @@ Resources:
                     "ec2:osuser": valxel
       Tags:
         - { Key: "valxel:workspace", Value: !Ref WorkspaceId }
-        - { Key: "valxel:stack-version", Value: "5" }  # connections.py STACK_VERSION
+        - { Key: "valxel:stack-version", Value: "6" }  # connections.py STACK_VERSION
 
   # Full: EKS clusters with the workspace's tag, and only the roles this stack makes for them.
   DeployRoleFull:
@@ -217,6 +249,7 @@ Resources:
                   - !GetAtt ExternalSecretsRole.Arn
                   - !GetAtt ObservabilityRole.Arn
                   - !GetAtt TelemetryRole.Arn
+                  - !GetAtt ProductInfraRole.Arn
               # The planes' network: made only with the workspace's tag, changed only when tagged.
               - Sid: NetworkCreateTagged
                 Effect: Allow
@@ -372,7 +405,7 @@ Resources:
                 Condition: { StringEquals: { "aws:ResourceTag/valxel:workspace": !Ref WorkspaceId } }
       Tags:
         - { Key: "valxel:workspace", Value: !Ref WorkspaceId }
-        - { Key: "valxel:stack-version", Value: "5" }  # connections.py STACK_VERSION
+        - { Key: "valxel:stack-version", Value: "6" }  # connections.py STACK_VERSION
 
   ClusterRole:
     Type: AWS::IAM::Role
@@ -810,6 +843,226 @@ Resources:
       Tags:
         - { Key: "valxel:workspace", Value: !Ref WorkspaceId }
 
+  # Later versions of this stack (version 6 on). Each is a file in your cloud-access repository,
+  # uploaded here only by that repository's GitHub environment after its approval, and applied by
+  # Valxel only from here, through CloudFormation, as the execution role below. Valxel can't write
+  # a template itself, and can't apply one from anywhere else.
+  CloudAccessBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      # No fixed name: CloudFormation names it, so connecting again after deleting this stack works
+      # (the bucket is kept, with every version, when the stack goes).
+      VersioningConfiguration: { Status: Enabled }
+      BucketEncryption:
+        ServerSideEncryptionConfiguration: [{ ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 } }]
+      PublicAccessBlockConfiguration:
+        { BlockPublicAcls: true, IgnorePublicAcls: true, BlockPublicPolicy: true, RestrictPublicBuckets: true }
+      Tags:
+        - { Key: "valxel:workspace", Value: !Ref WorkspaceId }
+
+  CloudAccessBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref CloudAccessBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: TLSOnly
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource: [!GetAtt CloudAccessBucket.Arn, !Sub "${CloudAccessBucket.Arn}/*"]
+            Condition: { Bool: { "aws:SecureTransport": "false" } }
+          # Only the upload role writes versions, and nobody rewrites or deletes one.
+          - Sid: OnlyTheUploadRoleWrites
+            Effect: Deny
+            Principal: "*"
+            Action: [s3:PutObject, s3:PutObjectAcl, s3:RestoreObject]
+            Resource: !Sub "${CloudAccessBucket.Arn}/*"
+            Condition:
+              ArnNotEquals:
+                "aws:PrincipalArn": !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/valxel/valxel-${WorkspaceId}-upload"
+          - Sid: VersionsAreKept
+            Effect: Deny
+            Principal: "*"
+            Action: [s3:DeleteObject, s3:DeleteObjectVersion]
+            Resource: !Sub "${CloudAccessBucket.Arn}/*"
+
+  GitHubOidcProvider:
+    Type: AWS::IAM::OIDCProvider
+    Condition: MakeOidcProvider
+    Properties:
+      Url: https://token.actions.githubusercontent.com
+      ClientIdList: [sts.amazonaws.com]
+      Tags:
+        - { Key: "valxel:workspace", Value: !Ref WorkspaceId }
+
+  UploadRole:
+    Type: AWS::IAM::Role
+    Condition: CloudAccess
+    Properties:
+      RoleName: !Sub "valxel-${WorkspaceId}-upload"
+      Path: /valxel/
+      Description: Your cloud-access repository's one GitHub environment uploads new versions of this stack; nothing else
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Federated: !If [MakeOidcProvider, !Ref GitHubOidcProvider, !Ref GitHubOidcProviderArn] }
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                "token.actions.githubusercontent.com:aud": sts.amazonaws.com
+                "token.actions.githubusercontent.com:sub": !Sub "repo:${CloudAccessRepo}:environment:${CloudAccessEnvironment}"
+      Policies:
+        - PolicyName: upload-versions
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: VersionsOnly
+                Effect: Allow
+                Action: s3:PutObject
+                Resource: !Sub "${CloudAccessBucket.Arn}/stacks/*"
+      Tags:
+        - { Key: "valxel:workspace", Value: !Ref WorkspaceId }
+
+  # Only CloudFormation uses it, and only for this workspace's own roles, policies, buckets and
+  # analyzer: even an approved version can't make anything else.
+  ExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "valxel-${WorkspaceId}-cloudformation"
+      Path: /valxel/
+      Description: CloudFormation applies new versions of this stack as this role; only this workspace's Valxel resources
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: cloudformation.amazonaws.com }
+            Action: sts:AssumeRole
+            Condition: { StringEquals: { "aws:SourceAccount": !Ref "AWS::AccountId" } }
+      Policies:
+        - PolicyName: this-stacks-resources
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ThisWorkspacesRolesAndPolicies
+                Effect: Allow
+                Action: "iam:*"
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/valxel/valxel-${WorkspaceId}-*"
+                  - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/valxel/valxel-${WorkspaceId}-*"
+              - Sid: GitHubsOidcProvider
+                Effect: Allow
+                Action: [iam:CreateOpenIDConnectProvider, iam:DeleteOpenIDConnectProvider, iam:GetOpenIDConnectProvider,
+                         iam:TagOpenIDConnectProvider, iam:UntagOpenIDConnectProvider,
+                         iam:AddClientIDToOpenIDConnectProvider, iam:UpdateOpenIDConnectProviderThumbprint]
+                Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com"
+              - Sid: AnalyzersServiceRole
+                Effect: Allow
+                Action: iam:CreateServiceLinkedRole
+                Resource: "*"
+                Condition: { StringEquals: { "iam:AWSServiceName": access-analyzer.amazonaws.com } }
+              - Sid: ThisWorkspacesBuckets
+                Effect: Allow
+                Action: "s3:*"
+                Resource:
+                  - !GetAtt CloudAccessBucket.Arn
+                  - !Sub "arn:${AWS::Partition}:s3:::valxel-${WorkspaceId}-state-${AWS::AccountId}"
+              - Sid: ThisWorkspacesAnalyzer
+                Effect: Allow
+                Action: "access-analyzer:*"
+                Resource: !Sub "arn:${AWS::Partition}:access-analyzer:${AWS::Region}:${AWS::AccountId}:analyzer/valxel-${WorkspaceId}"
+      Tags:
+        - { Key: "valxel:workspace", Value: !Ref WorkspaceId }
+
+  # Valxel applies a version: a change set from the cloud-access bucket only, run as the execution
+  # role only, on this stack only. A template sent inline has no TemplateUrl, so it is refused.
+  UpdaterRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "valxel-${WorkspaceId}-updater"
+      Path: /valxel/
+      Description: Valxel applies versions of this stack uploaded to its cloud-access bucket; nothing else
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { AWS: !Sub "arn:${AWS::Partition}:iam::${ValxelAccountId}:root" }
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals: { "sts:ExternalId": !Ref ExternalId, "aws:PrincipalArn": !Ref ValxelPrincipalArn }
+      Policies:
+        - PolicyName: versions-from-the-bucket
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ChangeSetsFromTheBucketOnly
+                Effect: Allow
+                Action: cloudformation:CreateChangeSet
+                Resource: !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}/*"
+                Condition:
+                  StringLike:
+                    "cloudformation:TemplateUrl": !Sub "https://${CloudAccessBucket}.s3.${AWS::Region}.amazonaws.com/stacks/*"
+                  StringEquals: { "cloudformation:RoleArn": !GetAtt ExecutionRole.Arn }
+              - Sid: RunAndWatchThisStack
+                Effect: Allow
+                Action: [cloudformation:DescribeChangeSet, cloudformation:ExecuteChangeSet, cloudformation:DeleteChangeSet,
+                         cloudformation:ListChangeSets, cloudformation:DescribeStacks, cloudformation:DescribeStackEvents,
+                         cloudformation:GetTemplate]
+                Resource: !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}/*"
+              - Sid: PassOnlyTheExecutionRole
+                Effect: Allow
+                Action: iam:PassRole
+                Resource: !GetAtt ExecutionRole.Arn
+                Condition: { StringEquals: { "iam:PassedToService": cloudformation.amazonaws.com } }
+              - Sid: ReadVersions
+                Effect: Allow
+                Action: [s3:GetObject, s3:GetObjectVersion, s3:GetObjectAttributes]
+                Resource: !Sub "${CloudAccessBucket.Arn}/stacks/*"
+      Tags:
+        - { Key: "valxel:workspace", Value: !Ref WorkspaceId }
+        - { Key: "valxel:stack-version", Value: "6" }  # connections.py STACK_VERSION
+
+  # Flags any role or bucket someone outside this account can use; Valxel's hourly check reads it.
+  AccessAnalyzer:
+    Type: AWS::AccessAnalyzer::Analyzer
+    Condition: MakeAnalyzer
+    Properties:
+      AnalyzerName: !Sub "valxel-${WorkspaceId}"
+      Type: ACCOUNT
+      Tags:
+        - { Key: "valxel:workspace", Value: !Ref WorkspaceId }
+
+  # Products' own OpenTofu (their infra/ folders) runs as this, on your data planes. It starts with
+  # no service of its own: each service it may create arrives in a later, approved version.
+  ProductInfraRole:
+    Type: AWS::IAM::Role
+    Condition: Full
+    Properties:
+      RoleName: !Sub "valxel-${WorkspaceId}-product-infra"
+      Path: /valxel/
+      Description: Products' own OpenTofu runs as this; each service it may create comes in an approved version of this stack
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - { Effect: Allow, Principal: { Service: pods.eks.amazonaws.com }, Action: ["sts:AssumeRole", "sts:TagSession"] }
+      Policies:
+        - PolicyName: product-services
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: Look
+                Effect: Allow
+                Action: [ec2:Describe*, tag:GetResources]
+                Resource: "*"
+      Tags:
+        - { Key: "valxel:workspace", Value: !Ref WorkspaceId }
+
 Outputs:
   DeployRoleArn:
     Value: !If [Lite, !GetAtt DeployRoleLite.Arn, !GetAtt DeployRoleFull.Arn]
@@ -825,3 +1078,13 @@ Outputs:
   WorkloadBoundaryArn:
     Condition: Full
     Value: !Ref WorkloadBoundary
+  UpdaterRoleArn:
+    Value: !GetAtt UpdaterRole.Arn
+  CloudAccessBucketName:
+    Value: !Ref CloudAccessBucket
+  UploadRoleArn:
+    Condition: CloudAccess
+    Value: !GetAtt UploadRole.Arn
+  ProductInfraRoleArn:
+    Condition: Full
+    Value: !GetAtt ProductInfraRole.Arn
