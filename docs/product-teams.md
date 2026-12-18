@@ -229,7 +229,11 @@ service. Once the same kind has been approved in three features:
   or "Catalog service: <service>" in the platform's own product (`VALXEL_PLATFORM_PRODUCT`), for
   everyone.
 
-Each runs with people at its gates like any feature. The platform can also add templates and
+Each runs with people at its gates like any feature. When a "Product template" or "Product
+service" feature is released, the tool opens a pull request on the product's governance repo adding
+it to `offerings.yaml` (kind, base role, repo, use for, data classes; or the module and its
+guarantees). The product's architects review it and merge it: merging is what offers it to the
+workspace, so people decide what other teams build on. The platform can also add templates and
 catalog services of its own accord: repeats are one signal, its roadmap is another.
 
 Not yet: the pipeline doesn't apply a product's own OpenTofu (`infra/`). Until it does, a person

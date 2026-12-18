@@ -125,3 +125,68 @@ def test_repeats_in_one_product_become_its_own_offering_across_products_the_plat
     catalog.register(design("DNT", "DNT-FEAT-1", "intake-router"))  # another product adopts it
     [req] = patterns.repeating(catalog, [mine], "DNT", {"intake-router"})
     assert req["scope"] == "platform"
+
+
+class Github:
+    def __init__(self):
+        self.files, self.prs = {}, []
+
+    def put_file(self, *, repo, branch, path, content, message):
+        self.files[path] = content
+
+    def open_pr(self, **pr):
+        self.prs.append(pr)
+        return {"url": f"https://github.com/{pr['repo']}/pull/1"}
+
+
+TEMPLATE_HLD = """## New repos
+- acme-health/dnt-template-scheduler (new: event-worker as appointment-scheduler): books chairs against \
+clinic hours [ADR-DNT-7-1]
+"""
+SERVICE_HLD = """## New repos
+- acme-health/dnt-search (event-worker): indexes visits [ADR-DNT-8-1]
+
+## Resources
+- visits-index: new elasticache-valkey
+    reads, writes: dnt-search
+    security: KMS at rest, TLS, access by pod identity
+    audit: CloudTrail data events to the platform's sink
+    observability: engine metrics with alarms
+    metrics: the worker counts cache hits
+    cost: dev $15, production $90 a month
+"""
+
+
+def released(title, fid="DNT-7"):
+    return {"feature_id": fid, "product_id": "DNT", "title": title, "description": "Three features built one."}
+
+
+def test_a_released_product_template_is_proposed_for_its_architects_to_merge():
+    services = Services(SERVICES.settings.registry.values(), {})
+    services.github = Github()
+    pr = offerings.propose_offering(services, released("Product template: appointment-scheduler"), TEMPLATE_HLD)
+    assert pr["entry"] == {"kind": "appointment-scheduler", "base": "event-worker",
+                           "repo": "acme-health/dnt-template-scheduler", "use_for": "books chairs against clinic hours",
+                           "data_classes": ["phi"]}
+    [opened] = services.github.prs
+    assert opened["repo"] == "acme-health/dnt-governance" and opened["files"] == ["offerings.yaml"]
+    assert offerings.load(services.github.files["offerings.yaml"])["templates"][0]["kind"] == "appointment-scheduler"
+
+
+def test_a_released_product_service_brings_its_module_and_guarantees():
+    services = Services(SERVICES.settings.registry.values(), {})
+    services.github = Github()
+    pr = offerings.propose_offering(services, released("Product service: elasticache-valkey", "DNT-8"), SERVICE_HLD)
+    assert pr["entry"]["module"] == "acme-health/dnt-search//infra/visits-index"
+    assert pr["entry"]["metrics"] == "the worker counts cache hits"
+
+
+def test_other_features_and_what_is_already_offered_propose_nothing():
+    services = Services(SERVICES.settings.registry.values(), {"acme-health/cln-governance/offerings.yaml": CLINIC})
+    services.github = Github()
+    assert offerings.propose_offering(services, released("Book a chair"), TEMPLATE_HLD) is None
+    cln = {**released("Product template: claims-adjudicator"), "product_id": "CLN"}
+    hld = ("## New repos\n"
+           "- acme-health/cln-template-adjudicator (new: event-worker as claims-adjudicator): x [ADR-CLN-1-1]\n")
+    assert offerings.propose_offering(services, cln, hld) is None
+    assert services.github.prs == []

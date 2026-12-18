@@ -1673,6 +1673,7 @@ def _knowledge_writeback(services, state: FeatureState, ctx: dict) -> list[dict]
                 events.append(event("operate", "architecture_record_pr", pr["url"], files=pr["files"]))
         except Exception as exc:  # the record update is a proposal; never fail a released feature on it
             events.append(event("operate", "architecture_record_failed", f"{type(exc).__name__}: {exc}"))
+    events += _offer(services, state, hld_ref)
     try:
         pr = _propose_capacity(services, state)
         if pr:
@@ -1783,6 +1784,19 @@ def publish_diagram(services, state: FeatureState, content: str) -> tuple[str, d
     ref = {**ref, "at": now()}
     return (content.rstrip() + "\n\n## Diagrams\n" + "\n".join(links) + "\n", ref,
             event("architecture", "diagram_published", ref["url"], provider=provider, version=version))
+
+
+def _offer(services, state, hld_ref) -> list[dict]:
+    """A released product template or service: offered by a governance pull request people merge."""
+    from ..offerings import propose_offering
+
+    if not hld_ref:
+        return []
+    try:
+        offered = propose_offering(services, dict(state), services.artifacts.load(hld_ref))
+        return [event("operate", "offering_pr", offered["url"])] if offered else []
+    except Exception as exc:  # noqa: BLE001 - a proposal; never fail a released feature on it
+        return [event("operate", "offering_failed", f"{type(exc).__name__}: {exc}")]
 
 
 def _governance_repo(services, state) -> str:
