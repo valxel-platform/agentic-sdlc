@@ -1143,7 +1143,9 @@ def _cloud_access(args) -> int:
                         workspace=args.workspace, account=args.account, region=args.region)
         ok = ca.allowed(services, v, args.product)
         ext = services.connections.external_id(args.workspace)
-        client = ca.AwsStackClient(workspace=args.workspace, account=args.account, region=args.region, external_id=ext)
+        from .cloud.aws.stacks import AwsStackClient
+
+        client = AwsStackClient(workspace=args.workspace, account=args.account, region=args.region, external_id=ext)
         detail = {"account": args.account, "environment": v.environment, "commit": v.commit, "allowed": ok}
         # Recorded before anything changes: a change that can't be recorded doesn't happen.
         services.workspaces.store.audit(args.workspace, f"github:{v.approved_by}", "cloud_access.apply", detail)
