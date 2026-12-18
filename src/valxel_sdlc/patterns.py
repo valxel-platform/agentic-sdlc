@@ -4,10 +4,15 @@ Templates exist so a component doesn't re-plumb the platform's security, audit, 
 business metrics each time. When a design needs something no template or catalog service covers,
 it proposes it: a new kind of component ('(new: <role> as <kind>)' under New repos) or a service the
 product provisions itself ('new <service>' under Resources). G4 approval records each in the
-design catalog (`patterns` on the design's entry). When the same kind has been approved in
-THRESHOLD features, across any products, the tool files a feature in the platform's own product
-(VALXEL_PLATFORM_PRODUCT) to build it once for everyone: a template for a kind of component, a
-catalog type for a service. That feature runs like any other, with people at its gates.
+design catalog (`patterns` on the design's entry). Once the same kind has been approved in
+THRESHOLD features, the tool files a feature to build it once:
+
+- in one product only: in that product, for its own offerings (offerings.py), unless it already
+  offers it (or its workspace does);
+- in two or more products (one adopting another's offering counts): in the platform's own product
+  (VALXEL_PLATFORM_PRODUCT), a template or a catalog type for everyone.
+
+That feature runs like any other, with people at its gates.
 """
 
 from __future__ import annotations
@@ -33,21 +38,38 @@ def of_design(hld: str) -> list[dict]:
     return out
 
 
-def repeating(catalog, patterns: list[dict]) -> list[dict]:
-    """The design's patterns now approved in THRESHOLD features or more: each with where it's used."""
+def repeating(catalog, patterns: list[dict], product_id: str = "",
+              offered: set[str] | frozenset = frozenset()) -> list[dict]:
+    """The design's patterns now approved in THRESHOLD features or more, each with where it's used and
+    where to build it: 'platform' across products, 'product' (this one) within one, unless offered."""
     out = []
     for p in patterns:
         uses = [{"product_id": d["product_id"], "feature": d.get("feature", ""),
                  "repo": next((x.get("repo", "") for x in d.get("patterns") or [] if x.get("kind") == p["kind"]), "")}
                 for d in catalog.with_pattern(p["kind"]) if d.get("status") != "abandoned"]
-        if len({u["feature"] for u in uses}) >= THRESHOLD:
-            out.append({**p, "uses": uses})
+        if len({u["feature"] for u in uses}) < THRESHOLD:
+            continue
+        if len({u["product_id"] for u in uses}) >= 2:
+            out.append({**p, "uses": uses, "scope": "platform"})
+        elif p["kind"] not in offered and product_id:
+            out.append({**p, "uses": uses, "scope": "product", "product_id": product_id})
     return out
 
 
 def request(p: dict) -> dict:
-    """The platform feature that builds it: its title and description."""
+    """The feature that builds it: its title and description."""
     where = "\n".join(f"- {u['product_id']} {u['feature']}: {u['repo']}" for u in p["uses"])
+    if p.get("scope") == "product":
+        if p["type"] == "component":
+            return {"title": f"Product template: {p['kind']}", "description": (
+                f"This product has designed the '{p['kind']}' kind of component in {len(p['uses'])} features:\n"
+                f"{where}\n\nBuild one template repo for it, on the {p['base']} template, from what those repos "
+                f"share, keeping every capability the platform asks of the {p['base']} role; then offer it in the "
+                "governance repo's offerings.yaml (a pull request people approve), so the next design uses it.")}
+        return {"title": f"Product service: {p['kind']}", "description": (
+            f"This product provisions {p['kind']} itself in {len(p['uses'])} features:\n{where}\n\nWrite one "
+            "OpenTofu module for it, keeping the guarantees those designs state, and offer it in the governance "
+            "repo's offerings.yaml (a pull request people approve), so the next design uses the module.")}
     if p["type"] == "component":
         what = (f"Build a template for the '{p['kind']}' kind of component, designed in {len(p['uses'])} features "
                 f"so far, each on the {p['base']} template and beyond it:\n{where}\n\n"
@@ -64,22 +86,24 @@ def request(p: dict) -> dict:
 
 
 def promote(engine, requests: list[dict]) -> list[str]:
-    """File each request once in the platform's product; without one configured, only log it."""
+    """File each request once: in the product for a product offering, in the platform's product for
+    the platform (without one configured, only logged)."""
     platform = os.environ.get("VALXEL_PLATFORM_PRODUCT", "")
     started = []
     for p in requests:
-        key = f"template-request:{p['type']}:{p['kind']}"
+        target = p.get("product_id", "") if p.get("scope") == "product" else platform
+        key = f"template-request:{p.get('scope', 'platform')}:{target}:{p['type']}:{p['kind']}"
         if not engine.cluster.claim(key):  # shortcut: claims are pruned after 30 days; a repeat then asks again
             continue
         r = request(p)
-        if not platform:
+        if not target:
             log.warning("%s repeats in %d features; set VALXEL_PLATFORM_PRODUCT for the tool to build it",
                         p["kind"], len(p["uses"]))
             continue
         try:
-            started.append(engine.create(product_id=platform, title=r["title"], description=r["description"],
+            started.append(engine.create(product_id=target, title=r["title"], description=r["description"],
                                          created_by="valxel", background=True))
         except Exception as exc:  # noqa: BLE001 - asked again on the next repeat
             engine.cluster.unclaim(key)
-            log.warning("couldn't file %s in %s: %s", r["title"], platform, exc)
+            log.warning("couldn't file %s in %s: %s", r["title"], target, exc)
     return started

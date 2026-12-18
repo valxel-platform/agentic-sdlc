@@ -272,9 +272,22 @@ def _access_line(entry: dict, line: str) -> None:
                 entry["access"].setdefault(comp, set()).update(access)
 
 
-def self_provisioned(hld: str) -> list[dict]:
-    """The services the product provisions itself ('new <service>'): not the catalog's, so not the pipeline's."""
-    return [e for e in parse_resources(hld) if e.get("new")]
+def self_provisioned(hld: str, offers: dict | None = None) -> list[dict]:
+    """The services the product provisions itself ('new <service>'): not the catalog's, so not the pipeline's.
+    One its workspace offers (offerings.py) brings its module and guarantees; the design's lines win."""
+    from .offerings import GUARANTEES as KEYS
+    from .offerings import service_for
+
+    out = []
+    for e in parse_resources(hld):
+        if not e.get("new"):
+            continue
+        offered = service_for(offers or {}, e["type"])
+        if offered:
+            e["guarantees"] = {**{k: offered[k] for k in KEYS}, **(e.get("guarantees") or {})}
+            e["module"], e["module_owner"] = offered["module"], offered["owner"]
+        out.append(e)
+    return out
 
 
 def resolved(hld: str, catalog: dict) -> list[dict]:
@@ -300,9 +313,9 @@ def _check_self_provisioned(hld: str, repos: list[dict], ctx: dict) -> list[str]
              [*repos, *(ctx.get("repos") or []), *(ctx.get("dependency_repos") or [])]}
     adrs = section(hld, "ADRs").lower()
     out = []
-    for e in self_provisioned(hld):
+    for e in self_provisioned(hld, ctx.get("offerings")):
         name = e["name"]
-        if name.lower() not in adrs:
+        if name.lower() not in adrs and not e.get("module"):
             out.append(f"{name}: new {e['type']} isn't in the platform catalog: add an ADR naming it, why it serves "
                        "better than the catalog's services and the templates, and who provisions it (VX-19)")
         missing = [g for g in GUARANTEES if not (e.get("guarantees") or {}).get(g)]
@@ -456,14 +469,16 @@ def size_for(entry: dict, env: str, catalog: dict) -> str:
     return size if size in t["sizes"] else sorted(t["sizes"])[0]
 
 
-def summary(hld: str, catalog: dict, pipeline: list[str], aws: dict | None) -> dict | None:
+def summary(hld: str, catalog: dict, pipeline: list[str], aws: dict | None, offers: dict | None = None) -> dict | None:
     """What G4 approves: the services on the installation's cloud, each component's access, the cost
     per environment. `aws`: the product's runtime.cloud (or runtime.aws)."""
     entries = [e for e in resolved(hld, catalog) if e["type"] in (catalog.get("types") or {})]
     own = [{"name": e["name"], "service": e["type"],
             "provisioned_by": next((c for c, a in sorted(e["access"].items()) if "write" in a), ""),
             "access": {c: sorted(a) for c, a in sorted(e["access"].items())},
-            "guarantees": dict(e.get("guarantees") or {})} for e in self_provisioned(hld)]
+            "guarantees": dict(e.get("guarantees") or {}),
+            "module": e.get("module", ""), "module_owner": e.get("module_owner", "")}
+           for e in self_provisioned(hld, offers)]
     if not entries and not own:
         return None
     rows, totals = [], {env: 0.0 for env in pipeline}
@@ -674,22 +689,27 @@ def instruction(ctx: dict, task: dict) -> str:
     """The coder's VX-19 rules for this task's component."""
     hld, catalog = ctx.get("hld_text") or "", ctx.get("aws_catalog") or {}
     comp = task.get("repo", "").split("/", 1)[-1]
-    own = _self_provisioned_instruction(hld, comp)
+    own = _self_provisioned_instruction(hld, comp, ctx.get("offerings"))
     snippet = workload_snippet(hld, catalog, comp) if hld and catalog else ""
     if not snippet:
         return own
     return own + _catalog_instruction(hld, catalog, comp, snippet)
 
 
-def _self_provisioned_instruction(hld: str, comp: str) -> str:
+def _self_provisioned_instruction(hld: str, comp: str, offers: dict | None = None) -> str:
     """A service the catalog doesn't offer: its writer provisions it as OpenTofu, keeping each guarantee."""
     out = []
-    for e in self_provisioned(hld):
+    for e in self_provisioned(hld, offers):
         access = e["access"].get(comp)
         if not access:
             continue
         g = e.get("guarantees") or {}
-        if "write" in access:
+        if "write" in access and e.get("module"):
+            out.append(f" {e['name']} ({e['type']}) is provisioned with {e['module_owner']}'s module ({e['module']}):"
+                       f" call it from infra/{e['name']}/ with this environment's values, rather than writing another."
+                       f" It keeps security: {g.get('security', '')}; audit: {g.get('audit', '')}; observability:"
+                       f" {g.get('observability', '')}.")
+        elif "write" in access:
             out.append(
                 f" {e['name']} ({e['type']}) isn't in the platform catalog: this component provisions it, as an"
                 f" OpenTofu module in infra/{e['name']}/ (variables for the environment and the components' workload"

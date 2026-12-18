@@ -87,6 +87,16 @@ def access_record(services, product_id: str) -> dict:
         return {"apis": {}, "roles": {}}
 
 
+def _offerings(services, product_id: str) -> dict:
+    from ..offerings import available
+
+    try:
+        return available(services, product_id)
+    except Exception as exc:  # noqa: BLE001 - the design goes on with the platform's templates and catalog
+        log.warning("offerings for %s: %s", product_id, exc)
+        return {}
+
+
 def feature_ctx(services, state: FeatureState, phase: str) -> dict:
     """Read-only snapshot a phase needs; artifact bodies are loaded from the store."""
     spec = PHASE_SPECS[phase]
@@ -105,6 +115,8 @@ def feature_ctx(services, state: FeatureState, phase: str) -> dict:
         "knowledge_text": knowledge_text,
         # The data contracts already released (governance datasets/): the design builds on them.
         "datasets": released_datasets(services, state["product_id"]) if phase in KNOWLEDGE_PHASES else [],
+        # The templates and services this product and its workspace offer (offerings.py).
+        "offerings": _offerings(services, state["product_id"]) if phase in KNOWLEDGE_PHASES else {},
         "access_record": access_record(services, state["product_id"]) if phase in KNOWLEDGE_PHASES else {},
         "feature_id": state["feature_id"],
         "product_id": state["product_id"],
@@ -433,14 +445,26 @@ def document_tail(phase: str, ctx: dict, previous: str = "") -> str:
         tail.append("Revise your previous draft (below) to fix the findings. Reply with only the sections you "
                     "change, each starting with its '## ' heading line; sections you leave out are kept as they "
                     "are.\n\n<previous_draft>\n" + previous + "\n</previous_draft>")
-    if phase == "architecture" and ctx.get("aws_catalog"):
+    if phase == "architecture":
+        tail += _building_blocks(ctx)
+    return "\n".join(t for t in tail if t)
+
+
+def _building_blocks(ctx: dict) -> list[str]:
+    """What the architect can build on besides the templates: the catalog, what exists, what's offered."""
+    out = []
+    if ctx.get("aws_catalog"):
         from ..resources import catalog_guide
 
-        tail.append(catalog_guide(ctx["aws_catalog"], ctx.get("data_class", "")))
+        out.append(catalog_guide(ctx["aws_catalog"], ctx.get("data_class", "")))
         if ctx.get("aws_existing"):
-            tail.append("AWS resources the product already has (reuse them; never change their keys): " + ", ".join(
+            out.append("AWS resources the product already has (reuse them; never change their keys): " + ", ".join(
                 f"{r['name']} ({r.get('type', '')})" for r in ctx["aws_existing"]))
-    return "\n".join(t for t in tail if t)
+    if ctx.get("offerings"):
+        from ..offerings import render
+
+        out.append(render(ctx["offerings"], ctx.get("product_id", "")))
+    return out
 
 
 def build_phase_subgraph(phase: str, services):
@@ -653,6 +677,14 @@ def new_component_instruction(ctx: dict, task: dict) -> str:
     if not mine:
         return ""
     caps = required(mine["role"])
+    from ..offerings import template_for
+
+    offered = template_for(ctx.get("offerings") or {}, mine["kind"], mine["role"])
+    if offered:
+        return (f" {mine['name']} starts from {offered['owner']}'s '{offered['kind']}' template ({offered['repo']},"
+                f" on the {mine['role']} role): build on it rather than beside it, and keep each capability the role"
+                " needs working: " + "; ".join(f"{n} ({c['says'] or c['area']})" for n, c in sorted(caps.items()))
+                + ".")
     return (f" {mine['name']} is a new kind of component: no template fits it, so it starts from the {mine['role']}"
             f" template and goes beyond it ({mine['adr']}: {mine['why'] or mine['purpose']}). Build what the design"
             " needs, and replace what doesn't fit, the language or a framework included; but keep each platform"

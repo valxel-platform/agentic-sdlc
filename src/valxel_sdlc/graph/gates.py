@@ -431,7 +431,15 @@ def make_gate(gate: str, services):
             design["patterns"] = patterns.of_design(services.artifacts.load(ref))
             services.catalog.register({**_design_entry(state, design), "status": "in_design"})
             update["design"] = design
-            update["template_requests"] = patterns.repeating(services.catalog, design["patterns"])
+            offered: set[str] = set()
+            if design["patterns"]:
+                from .phase import _offerings
+
+                offers = _offerings(services, state["product_id"])
+                offered = {t["kind"] for t in offers.get("templates", [])} | {
+                    s["service"] for s in offers.get("services", [])}
+            update["template_requests"] = patterns.repeating(services.catalog, design["patterns"],
+                                                             state["product_id"], offered)
             update["capacity_change"] = _capacity_change(services, state, snap) or []
             update["resources"] = aws_plan(services, state, snap, ref)
             # The approved cost is what the feature is held to after release (ops.cost).
