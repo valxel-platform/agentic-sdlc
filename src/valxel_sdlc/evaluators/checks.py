@@ -296,7 +296,8 @@ def _architecture(text: str, ctx: dict) -> list[str]:
     return out
 
 
-RUNTIME_ROLES = ("provider", "event-worker", "consumer", "agent", "mcp-server", "knowledge", "reporting", "transform",
+RUNTIME_ROLES = ("provider", "event-worker", "notifications", "ledger", "search", "realtime", "api-edge", "site",
+                 "consumer", "agent", "mcp-server", "knowledge", "reporting", "transform",
                  "job", "workflow",
                  "connector", "code-sandbox", "document-intake",
                  "channel")
@@ -356,8 +357,11 @@ def _endpoints(text: str, repos: list[dict], ctx: dict) -> list[str]:
         bad = [v for v in e["visibility"] if v not in VISIBILITIES]
         if bad:
             out.append(f"{repo}: unknown visibility {', '.join(bad)} (use {', '.join(VISIBILITIES)})")
-        # A connector is external exactly when the vendor calls its webhooks (connectors.endpoint_findings).
-        if "external" in e["visibility"] and roles.get(repo) not in ("bff", "connector", "channel"):
+        # A connector is external exactly when the vendor calls its webhooks (connectors.endpoint_findings);
+        # the API edge is the partners' entry and a public site the search engines', each with no sign-in of
+        # people (template-api-edge, template-site).
+        public = ("bff", "connector", "channel", "api-edge", "site")
+        if "external" in e["visibility"] and roles.get(repo) not in public:
             if roles.get(repo) == "consumer":
                 out.append(f"{repo} is a web app: it reaches the internet through the product's BFF, not directly (VX-17)")
             elif not external_adr:

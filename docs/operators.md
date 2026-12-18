@@ -682,11 +682,15 @@ policies from one spec.
 | Service (`provider`) | `template-service` | Issuer, keys, expiry and the product audience; `@PreAuthorize` on every endpoint (the build fails otherwise); record-level `AccessPolicy`; forward inside the product, token exchange across trust boundaries |
 | Agent (`agent`) | `template-agent` | Token exchange per MCP server for the person behind each step (the approver for approved changes); no fixed tokens; people's tokens never stored. Deployed as the platform's `agent` component type: no Kubernetes token in the pod, read-only file system, non-root with no capabilities, network only to the LLM gateway, MCP servers, database and event brokers, and gVisor for PHI and payments products (`isolation` in config/repos.yaml) |
 | MCP server (`mcp-server`) | `template-mcp-server` | Audience and a scope per tool; audit on behalf of the person |
+| API edge (`api-edge`) | `template-api-edge` (Spring Cloud Gateway) | The partners' only entry: client-credentials tokens for the edge's audience, a scope per route, quotas by plan, every refusal audited; routes only to the services the design names |
+| Realtime gateway (`realtime`) | `template-realtime` | Streams only through the BFF; tenant and principals from the token; a message goes only to callers holding one of its readers; streams end when the token expires |
+| Public site (`site`) | `template-site` (Next.js) | No sign-in or personal data; a CSP with a nonce per request; reads the API as its own partner client, through the edge |
 | Mobile app (`mobile`) | `template-mobile` (React Native, Expo) | A public client (PKCE in the system browser), tokens in the Keychain or Keystore, calls only through the BFF's `/mobile/api` route (bearer token, audience and minimum version checked there); PHI builds encrypt local data and block screenshots (VX-18) |
 
 Designs declare exposure in an `## Endpoints` section, one line per component:
-`- <org>/<repo>: <project|namespace|internal|external|none>[; calls <component>, ...]`. Only the BFF
-may be `external` (anything else needs an ADR that says so), a web app never is, and every call
+`- <org>/<repo>: <project|namespace|internal|external|none>[; calls <component>, ...]`. Only the BFF,
+the API edge (partners, client credentials), a public site (no sign-in, no personal data) and a
+connector or channel's webhooks may be `external` (anything else needs an ADR that says so), a web app never is, and every call
 must name a component of the design or the product. A mobile app is `none` and calls only the
 product's BFF. G4 approves it; the components' `workload.yaml`
 and the product's mesh policies follow it. Coders and reviewers get their role's rules. A web app's

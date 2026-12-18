@@ -608,6 +608,23 @@ SECURITY = {
                  " compensation, run when a later step fails; a person's decision arrives as a signal from"
                  " the product's API, carrying who decided, and is audited by id; the worker calls Temporal"
                  " as its own identity (VX-17)."),
+    "ledger": (" Money is whole minor units in a long; a transfer posts whole or not at all, balanced per"
+               " currency; the ledger is append-only (a mistake is fixed by a reversal); every outcome is"
+               " audited by transfer id; no names, amounts or account ids in logs, spans or errors (VX-16, VX-17)."),
+    "search": (" Every query goes through search_documents_for() with the caller's tenant and principals from"
+               " their token; a document with no readers is refused; no document text or queries in logs, spans"
+               " or errors (VX-16, VX-17)."),
+    "realtime": (" A message reaches only streams in its tenant whose caller holds one of its readers; tenant and"
+                 " principals come from the token, never the request; streams end when the token expires;"
+                 " reached only through the BFF (VX-17)."),
+    "api-edge": (" Partners sign in with client credentials only (no API keys); every route names its scope;"
+                 " quotas by the token's plan; refusals audited by client id; it routes only to the services"
+                 " the design names (VX-17)."),
+    "site": (" Public and signed-out: no sessions or personal data; a CSP with a per-request nonce, never"
+             " 'unsafe-inline'; content checked before it reaches a page; its API client secret from the"
+             " secret store (VX-17)."),
+    "sdk": (" The client secret goes only to the token endpoint; only calls safe to repeat are retried;"
+            " releases by trusted publishing, approved by a person, never a stored registry token."),
     "code-sandbox": (" run_code takes calls only from the agents the design names, with the sandbox:run scope;"
                      " every run gets a fresh sandbox, deleted after; the runner keeps no network, mounts,"
                      " secrets or service account (VX-17)."),

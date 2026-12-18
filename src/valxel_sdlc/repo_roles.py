@@ -6,6 +6,10 @@ guard it and in which order a feature's changes to it merge and deploy (dependen
   event-worker  applies a product's events to a data store (Postgres, a search index), once and in order
   notifications  emails people through Amazon SES, by their preferences and quiet hours
               (template-notifications)
+  ledger      the product's money: double-entry postings applied from events, append-only, balances
+              as views; a transfer posts whole or not at all (template-ledger)
+  search      a full-text index (Postgres) kept from the product's events; every query filtered by
+              the caller's tenant and readers (template-search)
   knowledge   retrieval over the product's own records for its agents: an index kept from the
               product's events, searched as MCP tools, filtered by who is asking (valxel_sdlc.retrieval)
   reporting   the product's data contracts into reporting tables and filtered topics (template-reporting)
@@ -27,9 +31,17 @@ guard it and in which order a feature's changes to it merge and deploy (dependen
   code-sandbox  runs code agents write, one fresh isolated sandbox per run, as the MCP tool run_code
               (valxel_sdlc.sandboxes)
   agent       a workflow agent: uses MCP tools, models through the LLM gateway, people approve changes
+  realtime    live updates: the product's Kafka messages to browsers as Server-Sent Events, through
+              the BFF, only to callers who may read them (template-realtime)
   consumer    a web app or other client of the APIs and agents
   bff         the product's backend-for-frontend: browser sign-in, server-side tokens, its only
               external endpoint for the web app and its mobile apps
+  api-edge    the product's public API for partners: OAuth client credentials, scopes per route,
+              quotas per plan, usage for billing; its one external endpoint (template-api-edge)
+  site        a public, server-rendered site search engines index: storefront, marketing, docs
+              (template-site, Next.js)
+  sdk         the public API's client libraries (TypeScript, Python), generated from the edge's
+              contract and published by tag (template-sdk)
   mobile      an iOS and Android app (React Native, Expo): released through the stores in stages,
               not deployed (valxel_sdlc.store)
   acceptance  the product's end-to-end tests across repos (one per product); runs after each deploy
@@ -37,6 +49,6 @@ guard it and in which order a feature's changes to it merge and deploy (dependen
 
 from __future__ import annotations
 
-ROLES = ("library", "provider", "event-worker", "notifications", "knowledge", "reporting", "transform", "job", "workflow", "connector", "document-intake", "channel", "mcp-server", "code-sandbox", "agent", "consumer", "bff", "mobile", "acceptance")
+ROLES = ("library", "provider", "event-worker", "notifications", "ledger", "search", "knowledge", "reporting", "transform", "job", "workflow", "connector", "document-intake", "channel", "mcp-server", "code-sandbox", "agent", "realtime", "consumer", "bff", "api-edge", "site", "sdk", "mobile", "acceptance")
 REPO_ORDER = {role: i for i, role in enumerate(ROLES)}
 ROLE_PATTERN = "|".join(ROLES)

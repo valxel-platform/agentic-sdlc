@@ -131,6 +131,12 @@ platform_repos:
   valxel-platform/template-channel: { kind: template, role: channel }
   valxel-platform/template-event-worker: { kind: template, role: event-worker }
   valxel-platform/template-notifications: { kind: template, role: notifications }
+  valxel-platform/template-ledger: { kind: template, role: ledger }
+  valxel-platform/template-search: { kind: template, role: search }
+  valxel-platform/template-realtime: { kind: template, role: realtime }
+  valxel-platform/template-api-edge: { kind: template, role: api-edge }
+  valxel-platform/template-site: { kind: template, role: site }
+  valxel-platform/template-sdk: { kind: template, role: sdk }
   valxel-platform/template-acceptance: { kind: template, role: acceptance }
   valxel-platform/template-bff: { kind: template, role: bff }
   valxel-platform/template-mobile: { kind: template, role: mobile }
@@ -180,6 +186,20 @@ roles:
     template: valxel-platform/template-notifications
     required_checks: [unit, CodeQL]          # unit runs the integration tests (Postgres and Kafka in containers)
     openchoreo: { component_type: deployment/worker, workflow: docker, metrics: { path: /actuator/prometheus } }
+  # Event workers for money and search (VX-16): they apply events; services read their views.
+  ledger:
+    template: valxel-platform/template-ledger
+    required_checks: [unit, CodeQL]          # unit runs the integration tests (Postgres and Kafka in containers)
+    openchoreo: { component_type: deployment/worker, workflow: docker }
+  search:
+    template: valxel-platform/template-search
+    required_checks: [unit, CodeQL]          # unit runs the integration tests (Postgres and Kafka in containers)
+    openchoreo: { component_type: deployment/worker, workflow: docker }
+  # Live updates as Server-Sent Events, reached only through the BFF.
+  realtime:
+    template: valxel-platform/template-realtime
+    required_checks: [unit, contract, CodeQL]
+    openchoreo: { component_type: deployment/service, workflow: docker, metrics: { path: /actuator/prometheus } }
   mcp-server:
     managed_files: { src/mcp_server/flags.py: python/flags.py, src/mcp_server/errors.py: python/errors.py }
     template: valxel-platform/template-mcp-server
@@ -284,6 +304,21 @@ roles:
   # Play's internal track in staging, the stores in production), then the Play rollout widens
   # step by step, each step after min_hours and a crash-free check (valxel_sdlc.store). It calls
   # the product's API through the BFF's /mobile route.
+  # The partners' public API (client credentials), its one external endpoint for them.
+  api-edge:
+    template: valxel-platform/template-api-edge
+    required_checks: [unit, CodeQL]          # unit runs the gateway against a fake realm and Redis
+    openchoreo: { component_type: deployment/service, workflow: docker, metrics: { path: /actuator/prometheus } }
+  # A public site search engines index: no sign-in, content through the API edge.
+  site:
+    template: valxel-platform/template-site
+    required_checks: [unit, CodeQL]
+    openchoreo: { component_type: deployment/web-app, workflow: docker }
+  # The public API's clients, generated from the edge's contract and published by tag.
+  sdk:
+    template: valxel-platform/template-sdk
+    required_checks: [unit, CodeQL]
+    openchoreo: null
   mobile:
     template: valxel-platform/template-mobile
     required_checks: [unit, contract, CodeQL]
