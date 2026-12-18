@@ -69,7 +69,7 @@ spec:
       readinessProbe:
         httpGet: {path: /healthz, port: runner}
         periodSeconds: 5
-      resources: {{- toYaml .Values.sessions.resources | nindent 12 }}
+      resources: {{- toYaml $root.Values.sessions.resources | nindent 12 }}
       securityContext: {{- include "valxel.containerSecurity" $root | nindent 12 }}
       volumeMounts:
         - name: work
