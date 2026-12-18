@@ -115,7 +115,7 @@ Claims here are meant to be verified in the code, not taken on faith:
 - **Audit trail.** Gate decisions are recorded in a hash-chained log, so the record of who
   approved what, and on what evidence, is tamper-evident.
 - **Evals with zero bars.** The tool's own agents are evaluated against fixed bars in
-  `evals/`; [docs/contributors.md](docs/contributors.md) explains the harness and the pilot
+  `evals/`; [docs/evals.md](docs/evals.md) shows how a release is tested, and [docs/contributors.md](docs/contributors.md) explains the harness and the pilot
   that measures human effort per feature.
 - **Offline determinism.** The same pipeline runs offline with canned agents, so behavior
   is testable without model keys: `valxel demo` above, and the test suite (`pytest -n auto`).
@@ -127,6 +127,7 @@ Claims here are meant to be verified in the code, not taken on faith:
 | Running the tool: installing it, sign-in, workspaces, security, models | [docs/operators.md](docs/operators.md) |
 | A product team delivering with it: governance, inception, roadmap, delivery, operations, cost | [docs/product-teams.md](docs/product-teams.md) |
 | Changing the tool itself: agents, evals, the pilot, how the code is laid out | [docs/contributors.md](docs/contributors.md) |
+| Anyone: how the tool's own agents are eval-tested before a release and graded in production | [docs/evals.md](docs/evals.md) |
 | Anyone: how the parts fit together | [docs/architecture.md](docs/architecture.md), [ADRs](docs/adr/README.md) |
 | Setting up where it runs: production, staging and local, and how changes move | [docs/environments](docs/environments/README.md) |
 | Watching it run: agents' traces, products' metrics and logs, MLflow | platform-foundation: [agent observability](https://github.com/valxel-platform/platform-foundation/blob/main/docs/agent-observability.md), [products' telemetry](https://github.com/valxel-platform/platform-foundation/blob/main/docs/product-telemetry.md), [Grafana](https://github.com/valxel-platform/platform-foundation/blob/main/docs/grafana.md), [MLflow](https://github.com/valxel-platform/platform-foundation/blob/main/docs/mlflow.md) |
