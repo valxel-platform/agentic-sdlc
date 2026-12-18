@@ -7,6 +7,7 @@ import time
 import pytest
 from test_rehearsal import CANDIDATE, CURRENT
 
+from valxel_sdlc import evals
 from valxel_sdlc import rehearsal as R
 from valxel_sdlc import release_evals as E
 
@@ -110,9 +111,10 @@ def test_the_corpus_is_replayed_by_both_images_and_judged(work, monkeypatch):
     R.eval_run("current")
     R.record("evals-candidate", True, time.time(), source="corpus", changed=["config:models.yaml"])
     got = R.report()["evals"]
-    assert got["source"] == "corpus" and got["cases"] == len(cases)
+    here = [c for c in cases if c["phase"] not in evals.CODE_PHASES]  # coder and reviewer run in a sandbox
+    assert got["source"] == "corpus" and got["cases"] == len(here)
     assert got["state"] in ("passed", "below_bar") and "**Evals:" in got["markdown"]
-    assert got["comparison"]["cases"] == len(cases)
+    assert got["comparison"]["cases"] == len(here)
 
 
 def test_below_a_floor_or_a_drop_from_the_running_release_is_below_the_bar():
@@ -142,8 +144,9 @@ def test_the_committed_corpus_is_sample_products_only():
 
     cases = E.corpus(Path(__file__).resolve().parents[1])
     assert cases and all(c.product_id in ("FARM", "SHOP", "DNT") for c in cases)
-    org = {c.id: c.ctx["vision"]["org"] if "vision" in c.ctx else c.ctx["component"] for c in cases}
-    assert all(org[c.id].startswith("acme-") and c.data_class == "general" for c in cases)
+    org = {c.id: c.ctx["vision"]["org"] if "vision" in c.ctx else c.ctx["component"]
+           for c in cases if not c.ctx.get("sandbox_task")}  # eval-sandbox's are synthetic code (test_code_evals)
+    assert all(org.get(c.id, "acme-").startswith("acme-") and c.data_class == "general" for c in cases)
     assert {c.phase for c in cases} >= {"triage"}  # synthetic incidents too (staging and weekly drift)
     from valxel_sdlc.ops.incident import PRODUCT_CAUSES
 

@@ -64,11 +64,11 @@ def _repo_tokens(services, cases) -> dict[str, str]:
 
     tokens = getattr(services.github, "tokens", None)
     scoped = getattr(tokens, "scoped", None)
-    if not callable(scoped) and any(c.phase in ("coder", "reviewer") for c in cases):
+    if not callable(scoped) and any(c.phase in ("coder", "reviewer") and not c.ctx.get("sandbox_task") for c in cases):
         raise RuntimeError("code evals need the GitHub App, to read the repositories the cases name")
     out = {}
     for c in cases:
-        if c.phase not in ("coder", "reviewer"):  # the injection suite makes its own repository
+        if c.phase not in ("coder", "reviewer") or c.ctx.get("sandbox_task"):  # no repository of theirs to read
             continue
         repo = _need(c)["repo"]
         if repo not in out:
@@ -81,7 +81,7 @@ def run(services, cases, base_dir, cand_dir, *, budget_usd: float, executor=None
         timeout_s: int = 3600) -> dict:
     """Replay `cases` under both configs in sandboxes, one per data class: {"baseline", "candidate"},
     each {"results", "summary"} as `evals.run` returns them."""
-    from . import gateway_sessions, session_runner
+    from . import code_evals, gateway_sessions, session_runner
     from .evals import services_for, summarize
 
     executor = executor or session_runner.executor()
@@ -102,6 +102,9 @@ def run(services, cases, base_dir, cand_dir, *, budget_usd: float, executor=None
                     "cases": [c.as_dict() for c in group],
                     "configs": {"baseline": _config_files(base_dir), "candidate": _config_files(cand_dir)},
                     "repo_tokens": _repo_tokens(services, group),
+                    # eval-sandbox's tasks travel with the spec: the sandbox may run another image.
+                    **({"sandbox": code_evals.sandbox_files()}
+                       if any(c.ctx.get("sandbox_task") for c in group) else {}),
                     "env": {"ANTHROPIC_BASE_URL": url, "ANTHROPIC_API_KEY": token,
                             **dict.fromkeys(gateway_sessions.CLEARED, "")},
                     "budget_usd": budget_usd, "timeout_s": timeout_s}
@@ -148,6 +151,11 @@ def run_spec(spec: dict, root: Path) -> dict:
                        **{k: str(v) for k, v in (spec.get("env") or {}).items()}})
     for k in ("VALXEL_LLM_GATEWAY_URL", "VALXEL_LLM_GATEWAY_API_KEY", "OPENAI_API_KEY"):
         os.environ.pop(k, None)
+    if spec.get("sandbox"):  # the synthetic tasks, as the tool sent them
+        from .code_evals import SANDBOX_ENV, write_sandbox
+
+        where = Path(tempfile.mkdtemp(prefix="valxel-sandbox-", dir=root))
+        os.environ[SANDBOX_ENV] = str(write_sandbox(spec["sandbox"], where))
     cases = [EvalCase.from_dict(d) for d in spec.get("cases") or []]
     base = load_settings()
     out = {}

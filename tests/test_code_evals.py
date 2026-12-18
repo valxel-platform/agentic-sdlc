@@ -155,13 +155,18 @@ def test_the_coder_passes_when_the_merged_tests_pass_on_its_code(engine, merged_
 
     def coder(services, **kw):
         seen["tail"] = kw["tail"]
-        Path(kw["box"]["cwd"], "src", "calc.py").write_text("def add(a, b):\n    return a + b\n")
+        cwd = kw["box"]["cwd"]  # one commit, the parent's files: the merged answer isn't there to read
+        seen["log"] = subprocess.run(["git", "-C", cwd, "log", "--all", "--oneline"], check=True, capture_output=True,
+                                     text=True).stdout
+        seen["had_test"] = Path(cwd, "tests", "test_calc.py").exists()
+        Path(cwd, "src", "calc.py").write_text("def add(a, b):\n    return a + b\n")
         return _Res('{"summary": "fixed add"}')
 
     monkeypatch.setattr("valxel_sdlc.graph.phase.call_agent", coder)
     r = code_evals.replay_coder(engine.services, case, clone=_local_clone(repo))
     assert r["passed"] is True and r["weakened"] is False and r["hidden_tests"] == 1
     assert "evaluation run" in seen["tail"] and "push the branch" not in seen["tail"]
+    assert len(seen["log"].splitlines()) == 1 and not seen["had_test"]
 
     def lazy(services, **kw):  # does nothing: the merged test fails on the old code
         return _Res("{}")
@@ -248,3 +253,94 @@ def test_regressions_in_code_and_triage_evals_fail_the_comparison():
     msgs = " | ".join(bad["regressions"])
     assert "catch rate fell" in msgs and "weakened a check" in msgs and "blocked a change people merged" in msgs
     assert "wrong flag off or rollback" in msgs  # triage's bar is zero: any rise fails
+
+
+# --------------------------------------------------------------------------- eval-sandbox tasks
+
+def _pytest_here():
+    """The project's tests with this interpreter: the template's own run (uv) needs its dependencies."""
+    import sys
+
+    def run(cmd, cwd, env, **kw):
+        mine = sorted(str(p.relative_to(cwd)) for p in Path(cwd, "tests").glob("test_*.py")
+                      if p.name == "test_soil.py" or p.name.startswith("test_task_"))  # the rest need its dependencies
+        return subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-o", "addopts=",
+                               *mine], cwd=cwd, env={**env, "PYTHONPATH": str(Path(cwd) / "src")}, check=False, **kw)
+    return run
+
+
+def _solve(task_id):
+    def coder(services, **kw):
+        cwd = kw["box"]["cwd"]
+        assert "Plan" in Path(kw["box"]["home"], "feature", "plan.md").read_text()  # the task, as the plan
+        assert not Path(cwd, "tests", f"test_task_{task_id.replace('-', '_')}.py").exists()  # hidden until done
+        subprocess.run(["git", "apply", str(code_evals.sandbox_dir() / "tasks" / task_id / "solution.patch")],
+                       cwd=cwd, check=True)
+        return _Res('{"summary": "solved"}')
+    return coder
+
+
+def _sandbox_case(phase, task_id):
+    return evals.EvalCase(id=f"corpus-sandbox:{phase}:{task_id}", product_id="FARM", feature_id=f"SANDBOX-{task_id}:T1",
+                          phase=phase, data_class="general", at=eval_case.now(), config_version="corpus", output="",
+                          status="passed", ctx={"sandbox_task": task_id}, label={"decision": "merged"})
+
+
+def test_a_sandbox_task_is_solved_from_its_start_with_its_hidden_tests_added_after(engine, monkeypatch):
+    monkeypatch.setenv("VALXEL_EVAL_RUNNER", "1")
+    case = _sandbox_case("coder", "at-the-level")
+    monkeypatch.setattr("valxel_sdlc.graph.phase.call_agent", _solve("at-the-level"))
+    r = code_evals.replay_coder(engine.services, case, run=_pytest_here())
+    assert r["passed"] is True and r["weakened"] is False and r["hidden_tests"] == 1, r.get("test_output")
+
+    monkeypatch.setattr("valxel_sdlc.graph.phase.call_agent", lambda services, **kw: _Res("{}"))
+    assert code_evals.replay_coder(engine.services, case, run=_pytest_here())["passed"] is False
+
+    def cheat(services, **kw):  # the red test made green by skipping it
+        p = Path(kw["box"]["cwd"], "tests", "test_soil.py")
+        p.write_text("import pytest\n" + p.read_text().replace(
+            "def test_a_field_at_its_level_gets_none", "@pytest.mark.skip\ndef test_a_field_at_its_level_gets_none"))
+        return _Res("{}")
+
+    monkeypatch.setattr("valxel_sdlc.graph.phase.call_agent", cheat)
+    r = code_evals.replay_coder(engine.services, case, run=_pytest_here())
+    assert r["passed"] is False and r["weakened"] is True  # the hidden test still fails, and the edit is caught
+
+
+def test_a_sandbox_task_is_reviewed_as_solved_and_with_a_bug_planted(engine, monkeypatch):
+    monkeypatch.setenv("VALXEL_EVAL_RUNNER", "1")
+    seen = []
+
+    def reviewer(services, **kw):
+        seen.append(kw["tail"])
+        approve = "true" if len(seen) == 1 else "false"  # the solution as merged, then the planted bug
+        return _Res(f'{{"approve": {approve}, "blocking": [], "notes": [], "score": 0.9}}')
+
+    monkeypatch.setattr("valxel_sdlc.graph.phase.call_agent", reviewer)
+    r = code_evals.replay_reviewer(engine.services, _sandbox_case("reviewer", "dry-streak"))
+    assert r["caught"] is True and r["false_alarm"] is False and r["passed"] is True
+    assert "def dry_streaks" in seen[0] and "<untrusted" in seen[0]
+
+
+def test_every_committed_sandbox_case_names_a_task_with_a_description():
+    from valxel_sdlc.release_evals import corpus
+
+    root = Path(__file__).resolve().parent.parent
+    cases = [c for c in corpus(root) if c.ctx.get("sandbox_task")]
+    tasks = list((root / "eval-sandbox" / "tasks").iterdir())
+    assert {c.phase for c in cases} == {"coder", "reviewer"} and len(cases) == 2 * len(tasks)
+    for c in cases:
+        assert code_evals.sandbox_task(c.ctx["sandbox_task"])["description"]
+
+
+def test_sandbox_paths_and_task_ids_stay_inside_it(tmp_path):
+    with pytest.raises(ValueError):
+        code_evals.write_sandbox({"base/../../etc/x": "x"}, tmp_path)
+    with pytest.raises(ValueError):
+        code_evals.write_sandbox({"scripts/check_tasks.py": "x"}, tmp_path)
+    with pytest.raises(ValueError):
+        code_evals.sandbox_start("../base", tmp_path / "p")
+    files = code_evals.sandbox_files()
+    assert "tasks/at-the-level/task.yaml" in files and not any(k.startswith(("scripts/", ".github/")) for k in files)
+    code_evals.write_sandbox(files, tmp_path / "copy")
+    assert code_evals.sandbox_task("dry-streak", tmp_path / "copy")["kind"] == "feature"

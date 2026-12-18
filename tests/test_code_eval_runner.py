@@ -116,3 +116,31 @@ def test_a_spec_cannot_write_outside_the_config_folder(tmp_path):
     spec = {"version": 1, "runtime": "eval", "cases": [], "configs": {"baseline": {"../x.yaml": ""}, "candidate": {}}}
     with pytest.raises(ValueError, match="not a config file name"):
         code_eval_runner.run_spec(spec, tmp_path)
+
+
+def test_a_sandbox_task_needs_no_token_and_its_files_travel_with_the_spec(services, monkeypatch, tmp_path):
+    from test_code_evals import _sandbox_case
+
+    from valxel_sdlc import code_evals
+
+    services.github.tokens = _Tokens()
+    box = _Box()
+    cfg = services.settings.config_dir
+    code_eval_runner.run(services, [_sandbox_case("coder", "dry-streak")], cfg, cfg, budget_usd=1.0, executor=box,
+                         mint=_mint({}))
+    [spec] = box.specs
+    assert spec["repo_tokens"] == {} and services.github.tokens.asked == []  # nothing of GitHub's crosses
+    assert spec["sandbox"] == code_evals.sandbox_files()
+    # On the sandbox's side the files are written out and the replays read them from there.
+    saved = dict(os.environ)
+    monkeypatch.setattr(evals, "replay", lambda s, c, **_: {
+        "case_id": c.id, "phase": c.phase, "data_class": "general", "passed": True, "findings": 0, "must_met": None,
+        "critic_agrees": None, "pairwise": None, "cost_usd": 0.0, "duration_s": 0.0, "trace_ids": [],
+        "where": os.environ[code_evals.SANDBOX_ENV]})
+    try:
+        session_runner.run_spec(spec, tmp_path)
+        where = os.environ[code_evals.SANDBOX_ENV]
+    finally:
+        os.environ.clear()
+        os.environ.update(saved)
+    assert Path(where).is_relative_to(tmp_path) and (Path(where) / "tasks" / "dry-streak" / "solution.patch").is_file()

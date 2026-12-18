@@ -1,3 +1,6 @@
 [submodule "sdlc-config"]
 	path = sdlc-config
 	url = https://github.com/valxel-platform/sdlc-config
+[submodule "eval-sandbox"]
+	path = eval-sandbox
+	url = https://github.com/valxel-platform/eval-sandbox
