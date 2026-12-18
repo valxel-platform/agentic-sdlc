@@ -137,6 +137,7 @@ platform_repos:
   valxel-platform/template-api-edge: { kind: template, role: api-edge }
   valxel-platform/template-site: { kind: template, role: site }
   valxel-platform/template-sdk: { kind: template, role: sdk }
+  valxel-platform/template-webhooks: { kind: template, role: webhooks }
   valxel-platform/template-acceptance: { kind: template, role: acceptance }
   valxel-platform/template-bff: { kind: template, role: bff }
   valxel-platform/template-mobile: { kind: template, role: mobile }
@@ -193,6 +194,11 @@ roles:
     openchoreo: { component_type: deployment/worker, workflow: docker }
   search:
     template: valxel-platform/template-search
+    required_checks: [unit, CodeQL]          # unit runs the integration tests (Postgres and Kafka in containers)
+    openchoreo: { component_type: deployment/worker, workflow: docker }
+  # Outbound webhooks to partners' URLs, signed, behind an SSRF guard.
+  webhooks:
+    template: valxel-platform/template-webhooks
     required_checks: [unit, CodeQL]          # unit runs the integration tests (Postgres and Kafka in containers)
     openchoreo: { component_type: deployment/worker, workflow: docker }
   # Live updates as Server-Sent Events, reached only through the BFF.

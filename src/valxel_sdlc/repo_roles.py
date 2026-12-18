@@ -6,6 +6,8 @@ guard it and in which order a feature's changes to it merge and deploy (dependen
   event-worker  applies a product's events to a data store (Postgres, a search index), once and in order
   notifications  emails people through Amazon SES, by their preferences and quiet hours
               (template-notifications)
+  webhooks    outbound webhooks: the product's messages to partners' URLs, signed per subscription,
+              retried, only to public addresses (template-webhooks)
   ledger      the product's money: double-entry postings applied from events, append-only, balances
               as views; a transfer posts whole or not at all (template-ledger)
   search      a full-text index (Postgres) kept from the product's events; every query filtered by
@@ -49,6 +51,8 @@ guard it and in which order a feature's changes to it merge and deploy (dependen
 
 from __future__ import annotations
 
-ROLES = ("library", "provider", "event-worker", "notifications", "ledger", "search", "knowledge", "reporting", "transform", "job", "workflow", "connector", "document-intake", "channel", "mcp-server", "code-sandbox", "agent", "realtime", "consumer", "bff", "api-edge", "site", "sdk", "mobile", "acceptance")
+ROLES = ("library", "provider", "event-worker", "notifications", "webhooks", "ledger", "search", "knowledge",
+         "reporting", "transform", "job", "workflow", "connector", "document-intake", "channel", "mcp-server",
+         "code-sandbox", "agent", "realtime", "consumer", "bff", "api-edge", "site", "sdk", "mobile", "acceptance")
 REPO_ORDER = {role: i for i, role in enumerate(ROLES)}
 ROLE_PATTERN = "|".join(ROLES)

@@ -443,7 +443,7 @@ def _flowchart(ctx: dict, repos: list[dict]) -> str:
             out.append(f'  {_node_id(r["name"])} -->|"models"| llm_gateway["LLM gateway"]')
         elif r["role"] == "mcp-server":
             out += [f'  {_node_id(r["name"])} -->|"versioned API"| {_node_id(p["name"])}' for p in providers]
-        elif r["role"] in ("event-worker", "notifications", "ledger", "search", "realtime"):
+        elif r["role"] in ("event-worker", "notifications", "webhooks", "ledger", "search", "realtime"):
             out += [f'  {_node_id(p["name"])} -->|"events (Kafka)"| {_node_id(r["name"])}' for p in providers]
         elif r["role"] == "knowledge":
             out += [f'  {_node_id(p["name"])} -->|"events (Kafka)"| {_node_id(r["name"])}' for p in providers]
@@ -491,6 +491,7 @@ def plan(ctx: dict, defective: bool) -> str:
                               "src/main/java/com/valxel/worker/notify/Sender.java"],
             "ledger": ["src/main/java/com/valxel/worker/ledger/Posting.java",
                        f"src/main/resources/db/migration/V2__{slug.replace('-', '_')}.sql"],
+            "webhooks": ["src/main/java/com/valxel/worker/webhooks/MessageHandler.java"],
             "search": ["src/main/java/com/valxel/worker/search/DocumentUpsertedHandler.java",
                        f"src/main/resources/db/migration/V2__{slug.replace('-', '_')}.sql"],
             "realtime": ["src/main/java/com/valxel/service/realtime/Message.java", "access.yaml"],
@@ -585,7 +586,8 @@ def _endpoint_lines(repos: list[dict]) -> list[str]:
         if r["role"] in ("library", "acceptance", "sdk"):
             continue
         vis = {"bff": "external", "event-worker": "none", "notifications": "none", "mobile": "none", "job": "none",
-               "transform": "none", "ledger": "none", "search": "none", "api-edge": "external", "site": "external",
+               "transform": "none", "ledger": "none", "search": "none", "webhooks": "none", "api-edge": "external",
+                   "site": "external",
                "connector": "external", "channel": "external"}.get(r["role"], "project")
         targets = calls.get(r["role"], [])
         out.append(f"- {r['name']}: {vis}" + (f"; calls {', '.join(targets)}" if targets else ""))

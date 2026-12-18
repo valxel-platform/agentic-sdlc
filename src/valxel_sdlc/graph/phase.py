@@ -611,6 +611,9 @@ SECURITY = {
     "ledger": (" Money is whole minor units in a long; a transfer posts whole or not at all, balanced per"
                " currency; the ledger is append-only (a mistake is fixed by a reversal); every outcome is"
                " audited by transfer id; no names, amounts or account ids in logs, spans or errors (VX-16, VX-17)."),
+    "webhooks": (" Deliveries go only through Destinations (public addresses, https, no redirects); the"
+                 " signing secret is derived, never stored or logged; data leaves only after its audit record;"
+                 " no URL, payload or partner response in logs, spans or errors (VX-16, VX-17)."),
     "search": (" Every query goes through search_documents_for() with the caller's tenant and principals from"
                " their token; a document with no readers is refused; no document text or queries in logs, spans"
                " or errors (VX-16, VX-17)."),
