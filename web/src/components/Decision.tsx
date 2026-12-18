@@ -45,7 +45,7 @@ import {
 import { ArtifactBody } from "./Artifact";
 import { QualityTable } from "./Quality";
 import { AgentSessions } from "./AgentSessions";
-import { AlarmsFiring, AwsResourcesTable } from "./AwsResources";
+import { AlarmsFiring, AwsResourcesTable, SelfProvisionedList } from "./AwsResources";
 import { DesignReviewPanel, RepoPlans, SimilarList } from "./External";
 
 const DELIVERY_FAILED: Record<string, string> = {
@@ -1146,6 +1146,13 @@ export function DecisionPanel({
           listed for review)
           <textarea id="waiver-reason" value={waiver} onChange={(e) => setWaiver(e.target.value)} />
         </label>
+      )}
+
+      {item.aws_resources && (item.aws_resources.self_provisioned ?? []).length > 0 && (
+        <div>
+          <h3>Services the product provisions itself</h3>
+          <SelfProvisionedList services={item.aws_resources.self_provisioned ?? []} />
+        </div>
       )}
 
       {item.aws_resources && item.aws_resources.resources.length > 0 && (

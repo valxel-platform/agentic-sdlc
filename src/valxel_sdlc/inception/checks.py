@@ -109,7 +109,12 @@ def architecture(text: str, ctx: dict) -> list[str]:
             continue
         names.add(c["name"])
         if c["role"] not in ROLES:
-            out.append(f"{c['name']}: role '{c['role']}' isn't one of {', '.join(ROLES)}")
+            out.append(f"{c['name']}: no template has role '{c['role']}'. If none of {', '.join(ROLES)} fits, "
+                       f"write it as a new kind of component on the nearest: '{c['name']} (new: <role>)', with an "
+                       "ADR that names it, why none fits and what's different")
+        elif c.get("new") and not any(c["name"] in a.get("text", "") for a in formats.adrs(text)):
+            out.append(f"{c['name']} is a new kind of component: add an ADR that names it, why no template fits "
+                       "and what it adds or replaces")
         repo = c["repo"]
         if not repo:
             out.append(f"{c['name']}: name its repo, [repo: {org}/{prefix}{c['name']}]")

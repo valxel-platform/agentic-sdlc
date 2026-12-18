@@ -11,6 +11,7 @@ from typing import Protocol
 class CapabilityCatalog(Protocol):
     def lookup(self, product_id: str) -> list[dict]: ...
     def register(self, capability: dict) -> dict: ...
+    def with_pattern(self, kind: str) -> list[dict]: ...
 
 
 class InMemoryCatalog:
@@ -27,6 +28,12 @@ class InMemoryCatalog:
             caps = self._caps.setdefault(capability["product_id"], [])
             caps[:] = [c for c in caps if c["id"] != capability["id"]] + [dict(capability)]
             return dict(capability)
+
+    def with_pattern(self, kind: str) -> list[dict]:
+        """Designs, across products, with this new kind of component or self-provisioned service (patterns.py)."""
+        with self._lock:
+            return [dict(c) for caps in self._caps.values() for c in caps
+                    if any(p.get("kind") == kind for p in c.get("patterns") or [])]
 
 
 class PostgresCatalog:
@@ -61,6 +68,14 @@ class PostgresCatalog:
                 (capability["id"], capability["product_id"], capability.get("status", "live"),
                  json.dumps(capability, default=str)))
         return dict(capability)
+
+    def with_pattern(self, kind: str) -> list[dict]:
+        import json
+
+        with self.pool.connection() as conn:
+            rows = conn.execute("SELECT data FROM valxel_capabilities WHERE data->'patterns' @> %s::jsonb",
+                                (json.dumps([{"kind": kind}]),)).fetchall()
+        return [dict(r["data"]) for r in rows]
 
 
 def default_catalog() -> InMemoryCatalog:

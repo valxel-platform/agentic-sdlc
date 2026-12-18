@@ -68,12 +68,24 @@ Extends: CAP-<id> (<name>)        or        New capability: <why nothing existin
     "architecture": """# HLD: <title>
 ## Builds on
 - ADR-<id>: <title>     (accepted decisions this design relies on, or '- None: <why>')
+## Options                     (the rest of the HLD is the recommended option)
+- Option 1 (recommended): <the approach in a line: which templates, new components and cloud services>
+    fit: <how it meets the requirement and NFRs>; effort: <what gets built>; risk: <what could go wrong>
+    cost: <a month per environment, e.g. dev $40, staging $90, production $650>
+- Option 2: <only when a genuinely different approach exists, e.g. a managed service instead of a template>
+    fit: ...; effort: ...; risk: ...
+    cost: ...
+    why not: <why option 1 is recommended over it>
 ## ADRs
 - ADR-<feature id>-<n>: <decision>
 ## Affected repos
-- <org>/<repo> (<role>)        role: provider, consumer, library, event-worker, knowledge, agent, mcp-server, bff, mobile, acceptance
+- <org>/<repo> (<role>)        role: one of the platform's roles (Repositories in the product context)
 ## New repos                   (only when a repo must be created)
 - <org>/<repo> (<role>): <purpose> [ADR-<feature id>-<n>]   (that ADR must name the repo)
+- <org>/<repo> (new: <role> as <kind>): <purpose> [ADR-<feature id>-<n>]
+    (a component no template fits: built on the nearest role's template, which brings the platform's
+     security, audit, observability and metrics; its ADR names the repo, why no template fits, and
+     what it adds or replaces, such as the language, a framework or a store)
 ## Dependency lanes            (only when a lane's repo changes)
 - <org>/<repo> (<lane>): <what changes>
 ## Contracts

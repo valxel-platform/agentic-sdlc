@@ -138,8 +138,12 @@ def aws_summary(services, state: FeatureState, snap, ref) -> dict | None:
     if not ref or not snap.aws_catalog:
         return None
     rt = snap.product.runtime or {}
-    return resources.summary(services.artifacts.load(ref) if isinstance(ref, dict) else "",
-                             snap.aws_catalog, list(rt.get("pipeline") or PIPELINE), rt.get("cloud") or rt.get("aws"))
+    hld = services.artifacts.load(ref) if isinstance(ref, dict) else ""
+    from .phase import _offerings
+
+    offers = _offerings(services, state["product_id"]) if "new " in hld else {}
+    return resources.summary(hld, snap.aws_catalog, list(rt.get("pipeline") or PIPELINE),
+                             rt.get("cloud") or rt.get("aws"), offers)
 
 
 def aws_plan(services, state: FeatureState, snap, ref) -> list[dict]:

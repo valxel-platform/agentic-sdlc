@@ -87,6 +87,16 @@ def access_record(services, product_id: str) -> dict:
         return {"apis": {}, "roles": {}}
 
 
+def _offerings(services, product_id: str) -> dict:
+    from ..offerings import available
+
+    try:
+        return available(services, product_id)
+    except Exception as exc:  # noqa: BLE001 - the design goes on with the platform's templates and catalog
+        log.warning("offerings for %s: %s", product_id, exc)
+        return {}
+
+
 def feature_ctx(services, state: FeatureState, phase: str) -> dict:
     """Read-only snapshot a phase needs; artifact bodies are loaded from the store."""
     spec = PHASE_SPECS[phase]
@@ -105,6 +115,8 @@ def feature_ctx(services, state: FeatureState, phase: str) -> dict:
         "knowledge_text": knowledge_text,
         # The data contracts already released (governance datasets/): the design builds on them.
         "datasets": released_datasets(services, state["product_id"]) if phase in KNOWLEDGE_PHASES else [],
+        # The templates and services this product and its workspace offer (offerings.py).
+        "offerings": _offerings(services, state["product_id"]) if phase in KNOWLEDGE_PHASES else {},
         "access_record": access_record(services, state["product_id"]) if phase in KNOWLEDGE_PHASES else {},
         "feature_id": state["feature_id"],
         "product_id": state["product_id"],
@@ -433,14 +445,26 @@ def document_tail(phase: str, ctx: dict, previous: str = "") -> str:
         tail.append("Revise your previous draft (below) to fix the findings. Reply with only the sections you "
                     "change, each starting with its '## ' heading line; sections you leave out are kept as they "
                     "are.\n\n<previous_draft>\n" + previous + "\n</previous_draft>")
-    if phase == "architecture" and ctx.get("aws_catalog"):
+    if phase == "architecture":
+        tail += _building_blocks(ctx)
+    return "\n".join(t for t in tail if t)
+
+
+def _building_blocks(ctx: dict) -> list[str]:
+    """What the architect can build on besides the templates: the catalog, what exists, what's offered."""
+    out = []
+    if ctx.get("aws_catalog"):
         from ..resources import catalog_guide
 
-        tail.append(catalog_guide(ctx["aws_catalog"], ctx.get("data_class", "")))
+        out.append(catalog_guide(ctx["aws_catalog"], ctx.get("data_class", "")))
         if ctx.get("aws_existing"):
-            tail.append("AWS resources the product already has (reuse them; never change their keys): " + ", ".join(
+            out.append("AWS resources the product already has (reuse them; never change their keys): " + ", ".join(
                 f"{r['name']} ({r.get('type', '')})" for r in ctx["aws_existing"]))
-    return "\n".join(t for t in tail if t)
+    if ctx.get("offerings"):
+        from ..offerings import render
+
+        out.append(render(ctx["offerings"], ctx.get("product_id", "")))
+    return out
 
 
 def build_phase_subgraph(phase: str, services):
@@ -640,6 +664,34 @@ SECURITY = {
                " shapes the provider already serves, and never PHI in logs, notifications or crash reports"
                " (VX-17, VX-18)."),
 }
+
+
+def new_component_instruction(ctx: dict, task: dict) -> str:
+    """A repo the design proposes as a new kind of component ('(new: <role>)'): it starts from that
+    role's template and goes beyond it, keeping every platform capability the role needs."""
+    from ..agents.parse import parse_new_repos
+    from ..template_contract import required
+
+    hld = ctx.get("hld_text", "") or (ctx.get("parent_texts") or {}).get("HLD", "")
+    mine = next((r for r in parse_new_repos(hld) if r["name"] == task.get("repo") and r["new"]), None)
+    if not mine:
+        return ""
+    caps = required(mine["role"])
+    from ..offerings import template_for
+
+    offered = template_for(ctx.get("offerings") or {}, mine["kind"], mine["role"])
+    if offered:
+        return (f" {mine['name']} starts from {offered['owner']}'s '{offered['kind']}' template ({offered['repo']},"
+                f" on the {mine['role']} role): build on it rather than beside it, and keep each capability the role"
+                " needs working: " + "; ".join(f"{n} ({c['says'] or c['area']})" for n, c in sorted(caps.items()))
+                + ".")
+    return (f" {mine['name']} is a new kind of component: no template fits it, so it starts from the {mine['role']}"
+            f" template and goes beyond it ({mine['adr']}: {mine['why'] or mine['purpose']}). Build what the design"
+            " needs, and replace what doesn't fit, the language or a framework included; but keep each platform"
+            " capability its role needs working, moved with the code if need be: "
+            + "; ".join(f"{name} ({c['says'] or c['area']})" for name, c in sorted(caps.items()))
+            + ". Keep .valxel/capabilities.yaml naming the file that implements each, and README.md and AGENTS.md"
+              " saying what this component is and how to work on it.")
 
 
 def security_instruction(ctx: dict, task: dict) -> str:
@@ -975,7 +1027,7 @@ def coder_tail(ctx: dict, task: dict, fix: list[str], mine: list[dict], live: bo
           + flag_instruction(ctx, task) + audit_instruction(ctx, task) + events_instruction(ctx, task)
           + instrumentation_instruction(ctx, task)
           + ux_instruction(ctx, task)
-          + acceptance_instruction(ctx, task) + security_instruction(ctx, task)
+          + acceptance_instruction(ctx, task) + new_component_instruction(ctx, task) + security_instruction(ctx, task)
           + resources_instruction(ctx, task) + retrieval.instruction(ctx, task)
           + contracts_instruction(ctx, task) + schedule_instruction(ctx, task) + pipelines_instruction(ctx, task)
           + integration_instruction(ctx, task) + sandbox_instruction(ctx, task)
@@ -1621,6 +1673,7 @@ def _knowledge_writeback(services, state: FeatureState, ctx: dict) -> list[dict]
                 events.append(event("operate", "architecture_record_pr", pr["url"], files=pr["files"]))
         except Exception as exc:  # the record update is a proposal; never fail a released feature on it
             events.append(event("operate", "architecture_record_failed", f"{type(exc).__name__}: {exc}"))
+    events += _offer(services, state, hld_ref)
     try:
         pr = _propose_capacity(services, state)
         if pr:
@@ -1731,6 +1784,19 @@ def publish_diagram(services, state: FeatureState, content: str) -> tuple[str, d
     ref = {**ref, "at": now()}
     return (content.rstrip() + "\n\n## Diagrams\n" + "\n".join(links) + "\n", ref,
             event("architecture", "diagram_published", ref["url"], provider=provider, version=version))
+
+
+def _offer(services, state, hld_ref) -> list[dict]:
+    """A released product template or service: offered by a governance pull request people merge."""
+    from ..offerings import propose_offering
+
+    if not hld_ref:
+        return []
+    try:
+        offered = propose_offering(services, dict(state), services.artifacts.load(hld_ref))
+        return [event("operate", "offering_pr", offered["url"])] if offered else []
+    except Exception as exc:  # noqa: BLE001 - a proposal; never fail a released feature on it
+        return [event("operate", "offering_failed", f"{type(exc).__name__}: {exc}")]
 
 
 def _governance_repo(services, state) -> str:

@@ -21,6 +21,12 @@ type. Each type is an OpenChoreo ClusterResourceType backed by a Crossplane Comp
    A service other than the platform defaults needs an ADR naming it. G4 shows the approver the
    services, each component's access and the monthly cost per environment.
 
+   A cloud service the catalog doesn't offer, when it serves the requirement better, is written
+   'new <service>' (for example '- product-search: new opensearch'). The component that writes it
+   provisions it itself, as OpenTofu in its repo (infra/<name>/), so its indented lines say how it
+   keeps the platform's guarantees and what it costs: 'security:', 'audit:', 'observability:',
+   'metrics:' and 'cost:' (a monthly estimate per environment), each checked here. An ADR names it.
+
 2. Build (coders). Each component that uses a resource declares it in workload.yaml
    (`dependencies.resources`, outputs bound to environment variables) and reaches it behind a port
    with the emulator in tests.
@@ -62,7 +68,9 @@ REPLACING = {"dynamodb-table": ("partition_key", "sort_key"), "sqs-queue": ("fif
              "postgres-crossplane": ("database",)}
 CLOUD_NAMES = {"aws": "AWS", "gcp": "Google Cloud", "azure": "Azure"}
 _NAME = re.compile(r"^[a-z][a-z0-9-]{2,39}$")
-_ENTRY = re.compile(r"^([A-Za-z0-9_-]+)\s*:\s*([a-z0-9-]+)\s*(?:;(.*))?$")
+_ENTRY = re.compile(r"^([A-Za-z0-9_-]+)\s*:\s*((?:new\s+)?[a-z0-9-]+)\s*(?:;(.*))?$")
+# What a service the product provisions itself says about each of the platform's guarantees.
+GUARANTEES = ("security", "audit", "observability", "metrics", "cost")
 _SERVICES = re.compile(r"\b(DynamoDB|Kinesis|SQS|SNS|S3|ElastiCache|RDS|Aurora|Lambda|Step Functions|EventBridge|"
                        r"Firestore|Pub/Sub|Cloud Storage|Bigtable|Spanner|Memorystore|Cloud SQL|Cloud Run)\b")
 
@@ -218,8 +226,9 @@ def parse_resources(hld: str) -> list[dict]:
             if not m:
                 out.append({"name": "", "type": "", "line": line.strip(), "params": {}, "sizes": {}, "access": {}})
                 continue
-            entry = {"name": m.group(1), "type": m.group(2), "line": line.strip(), "params": {}, "sizes": {},
-                     "access": {}}
+            new = m.group(2).startswith("new ")
+            entry = {"name": m.group(1), "type": m.group(2).removeprefix("new").strip(), "line": line.strip(),
+                     "params": {}, "sizes": {}, "access": {}, "new": new, "guarantees": {}}
             for part in (m.group(3) or "").split(";"):
                 part = part.strip()
                 if part.startswith("size "):
@@ -248,6 +257,10 @@ def _value(v: str):
 
 def _access_line(entry: dict, line: str) -> None:
     """'reads, writes: a, b; reads: c' -> {a: {read, write}, b: {read, write}, c: {read}}"""
+    key = line.split(":", 1)[0].strip().lower()
+    if key in GUARANTEES:  # a whole line: its text may hold ';' and ','
+        entry.setdefault("guarantees", {})[key] = line.split(":", 1)[1].strip()
+        return
     for clause in line.split(";"):
         if ":" not in clause:
             continue
@@ -259,9 +272,28 @@ def _access_line(entry: dict, line: str) -> None:
                 entry["access"].setdefault(comp, set()).update(access)
 
 
+def self_provisioned(hld: str, offers: dict | None = None) -> list[dict]:
+    """The services the product provisions itself ('new <service>'): not the catalog's, so not the pipeline's.
+    One its workspace offers (offerings.py) brings its module and guarantees; the design's lines win."""
+    from .offerings import GUARANTEES as KEYS
+    from .offerings import service_for
+
+    out = []
+    for e in parse_resources(hld):
+        if not e.get("new"):
+            continue
+        offered = service_for(offers or {}, e["type"])
+        if offered:
+            e["guarantees"] = {**{k: offered[k] for k in KEYS}, **(e.get("guarantees") or {})}
+            e["module"], e["module_owner"] = offered["module"], offered["owner"]
+        out.append(e)
+    return out
+
+
 def resolved(hld: str, catalog: dict) -> list[dict]:
-    """parse_resources, each type read through the catalog's aliases ('named' keeps what was written)."""
-    out = parse_resources(hld)
+    """parse_resources, each type read through the catalog's aliases ('named' keeps what was written);
+    the catalog's services only (self_provisioned has the others)."""
+    out = [e for e in parse_resources(hld) if not e.get("new")]
     for e in out:
         e["named"], e["type"] = e["type"], canonical(e["type"], catalog)
     return out
@@ -270,9 +302,48 @@ def resolved(hld: str, catalog: dict) -> list[dict]:
 def check(hld: str, repos: list[dict], ctx: dict) -> list[str]:
     """Findings for the design's Resources (VX-19)."""
     catalog = ctx.get("aws_catalog") or {}
+    own = _check_self_provisioned(hld, repos, ctx)
+    return own + _check_catalog(hld, repos, ctx, catalog, bool(own) or bool(self_provisioned(hld)))
+
+
+def _check_self_provisioned(hld: str, repos: list[dict], ctx: dict) -> list[str]:
+    """A service the catalog doesn't offer: an ADR names it, one component writes it (and provisions
+    it), and its lines say how it keeps each of the platform's guarantees and what it costs."""
+    roles = {r["name"].split("/", 1)[-1]: r["role"] for r in
+             [*repos, *(ctx.get("repos") or []), *(ctx.get("dependency_repos") or [])]}
+    adrs = section(hld, "ADRs").lower()
+    out = []
+    for e in self_provisioned(hld, ctx.get("offerings")):
+        name = e["name"]
+        if name.lower() not in adrs and not e.get("module"):
+            out.append(f"{name}: new {e['type']} isn't in the platform catalog: add an ADR naming it, why it serves "
+                       "better than the catalog's services and the templates, and who provisions it (VX-19)")
+        missing = [g for g in GUARANTEES if not (e.get("guarantees") or {}).get(g)]
+        if missing:
+            out.append(f"{name}: say how it keeps the platform's guarantees and what it costs, one indented line each: "
+                       + ", ".join(f"'{g}:'" for g in missing)
+                       + " (encryption and least-privilege access; its audit trail; its logs, metrics and alarms"
+                         " in the platform's observability; the product events counted around it; a monthly"
+                         " estimate per environment)")
+        writers = sorted(c for c, a in e["access"].items() if "write" in a)
+        if len(writers) != 1:
+            out.append(f"{name}: one component writes it and provisions it (infra/{name}/ in its repo); "
+                       f"name it with 'writes: <component>' ({len(writers)} do now)")
+        for comp in sorted(e["access"]):
+            if comp not in roles:
+                out.append(f"{name}: {comp} is not a component of the design or the product")
+            elif roles[comp] not in AWS_ROLES:
+                out.append(f"{name}: {comp} is a {roles[comp]}, which runs outside the platform and holds no cloud "
+                           "identity; reach the service through a component that does (VX-19)")
+    return out
+
+
+def _check_catalog(hld: str, repos: list[dict], ctx: dict, catalog: dict, others: bool) -> list[str]:
     entries = resolved(hld, catalog)
     cloud = cloud_name(catalog)
     rest = hld.replace(section(hld, "Resources"), "")
+    if not entries and others:
+        return []
     if not entries:
         named = sorted(set(_SERVICES.findall(section(rest, "ADRs") + section(rest, "Contracts"))))
         if named:
@@ -315,8 +386,8 @@ def check(hld: str, repos: list[dict], ctx: dict) -> list[str]:
             continue
         if t is None or t.get("internal"):
             out.append(f"{name}: {kind} isn't in the platform catalog; use one of "
-                       f"{sorted(k for k, v in types.items() if _pickable(v))}, or ask the platform team "
-                       "to add a type (VX-19)")
+                       f"{sorted(k for k, v in types.items() if _pickable(v))}, or, when {kind} serves better, "
+                       f"write it 'new {kind}': the component that writes it provisions it (VX-19)")
             continue
         if ctx.get("data_class") and ctx["data_class"] not in t["data_classes"]:
             out.append(f"{name}: {kind} is not approved for {ctx['data_class']} data (VX-19)")
@@ -398,11 +469,17 @@ def size_for(entry: dict, env: str, catalog: dict) -> str:
     return size if size in t["sizes"] else sorted(t["sizes"])[0]
 
 
-def summary(hld: str, catalog: dict, pipeline: list[str], aws: dict | None) -> dict | None:
+def summary(hld: str, catalog: dict, pipeline: list[str], aws: dict | None, offers: dict | None = None) -> dict | None:
     """What G4 approves: the services on the installation's cloud, each component's access, the cost
     per environment. `aws`: the product's runtime.cloud (or runtime.aws)."""
     entries = [e for e in resolved(hld, catalog) if e["type"] in (catalog.get("types") or {})]
-    if not entries:
+    own = [{"name": e["name"], "service": e["type"],
+            "provisioned_by": next((c for c, a in sorted(e["access"].items()) if "write" in a), ""),
+            "access": {c: sorted(a) for c, a in sorted(e["access"].items())},
+            "guarantees": dict(e.get("guarantees") or {}),
+            "module": e.get("module", ""), "module_owner": e.get("module_owner", "")}
+           for e in self_provisioned(hld, offers)]
+    if not entries and not own:
         return None
     rows, totals = [], {env: 0.0 for env in pipeline}
     for e in entries:
@@ -420,7 +497,9 @@ def summary(hld: str, catalog: dict, pipeline: list[str], aws: dict | None) -> d
     return {"resources": rows, "monthly_usd": {k: round(v, 2) for k, v in totals.items()},
             "region": (aws or {}).get("region", ""), "accounts": dict((aws or {}).get("accounts") or {}),
             "cloud": catalog.get("cloud") or "aws", "cloud_name": cloud_name(catalog),
-            "note": "Planning figures from the platform catalog, not quotes."}
+            "note": "Planning figures from the platform catalog, not quotes.",
+            # Provisioned by the product, not the pipeline; their cost is the design's estimate.
+            "self_provisioned": own}
 
 
 def _pickable(t: dict) -> bool:
@@ -610,9 +689,43 @@ def instruction(ctx: dict, task: dict) -> str:
     """The coder's VX-19 rules for this task's component."""
     hld, catalog = ctx.get("hld_text") or "", ctx.get("aws_catalog") or {}
     comp = task.get("repo", "").split("/", 1)[-1]
+    own = _self_provisioned_instruction(hld, comp, ctx.get("offerings"))
     snippet = workload_snippet(hld, catalog, comp) if hld and catalog else ""
     if not snippet:
-        return ""
+        return own
+    return own + _catalog_instruction(hld, catalog, comp, snippet)
+
+
+def _self_provisioned_instruction(hld: str, comp: str, offers: dict | None = None) -> str:
+    """A service the catalog doesn't offer: its writer provisions it as OpenTofu, keeping each guarantee."""
+    out = []
+    for e in self_provisioned(hld, offers):
+        access = e["access"].get(comp)
+        if not access:
+            continue
+        g = e.get("guarantees") or {}
+        if "write" in access and e.get("module"):
+            out.append(f" {e['name']} ({e['type']}) is provisioned with {e['module_owner']}'s module ({e['module']}):"
+                       f" call it from infra/{e['name']}/ with this environment's values, rather than writing another."
+                       f" It keeps security: {g.get('security', '')}; audit: {g.get('audit', '')}; observability:"
+                       f" {g.get('observability', '')}.")
+        elif "write" in access:
+            out.append(
+                f" {e['name']} ({e['type']}) isn't in the platform catalog: this component provisions it, as an"
+                f" OpenTofu module in infra/{e['name']}/ (variables for the environment and the components' workload"
+                " identities; no credentials, account ids or state in the repo). Keep the design's guarantees:"
+                f" security: {g.get('security', '')}; audit: {g.get('audit', '')}; observability:"
+                f" {g.get('observability', '')}; metrics: {g.get('metrics', '')}. Encrypt it at rest and in transit,"
+                " grant each component only the access the design lists, turn its audit logging on, send its logs"
+                " and metrics where the platform's observability reads them, with alarms, and tag it with the"
+                " product and component. The security scan checks infra/ like code.")
+        out.append(f" Reach {e['name']} with the pod's own cloud identity, never keys; trace every call with"
+                   f" OpenTelemetry, and count what this component does with it as product events"
+                   f" ({g.get('metrics', 'as the design says')}).")
+    return "".join(out)
+
+
+def _catalog_instruction(hld: str, catalog: dict, comp: str, snippet: str) -> str:
     every = [e for e in _entries(hld, catalog) if comp in e["access"]]
     kafka = [e for e in every if ((catalog.get("types") or {}).get(e["type"]) or {}).get("from_contracts")]
     used = [e for e in every if e not in kafka]
@@ -669,10 +782,17 @@ def catalog_guide(catalog: dict, data_class: str) -> str:
     if not types:
         return ""
     defaults = ", ".join(sorted(set((catalog.get("defaults") or {}).values())))
-    lines = [f"{cloud_name(catalog)} services the platform offers (VX-19). Use one only when the platform defaults "
-             f"({defaults}) can't serve, say why in an ADR, and "
-             "declare it in a '## Resources' section: '- <name>: <type>; key=value, ...[; size <env>=<size>]' with an "
-             "indented line such as 'writes: <component>; reads: <component>'."]
+    cloud = cloud_name(catalog)
+    lines = [f"{cloud} services (VX-19). Choose what serves the requirement best: a template-built component, a"
+             f" service from this catalog (provisioned for you, encrypted, with least-privilege identities, alarms"
+             f" and planning costs), or another {cloud} managed service when it's the better fit (less to build or"
+             f" run, cheaper at this scale). The platform defaults are {defaults}; anything else needs an ADR saying"
+             " why. Declare each in a '## Resources' section: '- <name>: <type>; key=value, ...[; size <env>=<size>]'"
+             " with an indented line such as 'writes: <component>; reads: <component>'. A service not listed here is"
+             f" '- <name>: new <service>' (an {cloud} service name, such as opensearch): the component that writes it"
+             " provisions it as OpenTofu in its repo, and indented 'security:', 'audit:', 'observability:',"
+             " 'metrics:' and 'cost:' lines say how it keeps each of the platform's guarantees and what it costs a"
+             " month per environment."]
     for name, t in sorted(types.items()):
         if data_class and data_class not in t["data_classes"]:
             continue

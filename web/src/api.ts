@@ -118,12 +118,21 @@ export interface AwsResource {
   monthly_usd: Record<string, number>;
   alarms?: { name: string; severity: string; says: string }[];
 }
+/** A cloud service the catalog doesn't offer: the product provisions it (infra/<name>/ in its repo). */
+export interface SelfProvisioned {
+  name: string;
+  service: string;
+  provisioned_by: string;
+  access: Record<string, string[]>;
+  guarantees: Partial<Record<"security" | "audit" | "observability" | "metrics" | "cost", string>>;
+}
 export interface AwsResources {
   resources: AwsResource[];
   monthly_usd: Record<string, number>;
   region: string;
   accounts: Record<string, string>;
   note: string;
+  self_provisioned?: SelfProvisioned[];
 }
 
 /** The top of a gate (valxel_sdlc.decisions). */
@@ -793,6 +802,9 @@ export interface RepoPlan {
   role: string;
   purpose: string;
   template?: string;
+  /** A new kind of component: no template fits; built on this role's template and beyond it. */
+  new?: boolean;
+  why?: string;
   visibility?: string;
   ruleset?: { required_approvals?: number; required_checks?: string[] };
   teams?: Record<string, string>;

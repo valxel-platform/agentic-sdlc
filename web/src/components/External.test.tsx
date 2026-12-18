@@ -516,6 +516,29 @@ describe("RepoPlans", () => {
   });
 });
 
+describe("RepoPlans for a new kind of component", () => {
+  it("says no template fits, which template it starts from, and why", () => {
+    render(
+      <RepoPlans
+        plans={[
+          {
+            repo: "org/shop-scorer",
+            role: "event-worker",
+            purpose: "Scores orders for fraud",
+            template: "valxel-platform/template-event-worker",
+            new: true,
+            why: "org/shop-scorer runs a Python model on the order stream; no template serves models",
+          },
+        ]}
+      />,
+    );
+    expect(screen.getByText("New kind of component")).toBeInTheDocument();
+    expect(screen.getByText(/starts from the event-worker template/)).toHaveTextContent(
+      "Why: org/shop-scorer runs a Python model",
+    );
+  });
+});
+
 describe("NewRepos", () => {
   it("renders nothing for no repos", () => {
     const { container } = render(<NewRepos repos={[]} />);

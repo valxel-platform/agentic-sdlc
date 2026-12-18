@@ -27,12 +27,25 @@ def repo_plans(services, state: FeatureState) -> list[dict]:
 
     product = services.snapshot(state["product_id"], state.get("governance")).product
     out = []
-    for p in proposed_repos(services, state):
+    proposals = proposed_repos(services, state)
+    offers = _offerings(services, state["product_id"]) if any(p.get("new") for p in proposals) else {}
+    for p in proposals:
         rp = plan(product, p, product.repo_standards or {"defaults": {}, "roles": {}})
+        from ..offerings import template_for
+
+        offered = template_for(offers, p.get("kind", ""), p["role"]) if p.get("new") else None
+        if offered:  # a kind its workspace already has a template for: start from that, not the bare role
+            rp["template"], rp["template_owner"] = offered["repo"], offered["owner"]
         if os.environ.get("VALXEL_GITHUB_APP_ID"):
             rp["ruleset"]["bypass_app_id"] = os.environ["VALXEL_GITHUB_APP_ID"]
         out.append(rp)
     return out
+
+
+def _offerings(services, product_id: str) -> dict:
+    from .phase import _offerings as offerings
+
+    return offerings(services, product_id)
 
 
 def make_provision(services):

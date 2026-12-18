@@ -130,7 +130,8 @@ def context_md(vision: Vision, brief: str, architecture: str) -> str:
     from ..agents.parse import section
 
     users = "\n".join(f"- {u['id']}: {u['who']}" for u in formats.users(brief))
-    comps = "\n".join(f"- {c['name']} ({c['role']}): {c['does']}" for c in formats.components(architecture) if c.get("name"))
+    comps = "\n".join(f"- {c['name']} ({'new kind, on the ' + c['role'] + ' template' if c.get('new') else c['role']}):"
+                      f" {c['does']}" for c in formats.components(architecture) if c.get("name"))
     return (f"# {vision.name}\n\n{section(brief, 'Problem')}\n\n## Users\n\n{users}\n\n## Components\n\n{comps}\n\n"
             "The product architecture (architecture/product-architecture.md) is the reference for every feature's "
             "design; a design that departs from it proposes an amendment with an ADR.\n")

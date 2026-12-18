@@ -381,8 +381,16 @@ export function RepoPlans({ plans }: { plans: RepoPlan[] }) {
         <li key={p.repo}>
           <div>
             <strong>{p.repo}</strong> <span className="chip plain">{p.role}</span>
+            {p.new && <span className="chip warn">New kind of component</span>}
           </div>
           <div className="small muted">{p.purpose}</div>
+          {p.new && (
+            <div className="small">
+              No template fits it: it starts from the {p.role} template, which brings the platform&apos;s
+              security, audit, observability and metrics, and is built beyond it.
+              {p.why ? ` Why: ${p.why}` : ""}
+            </div>
+          )}
           <div className="small">
             From {p.template ?? "an empty repo"}, {p.visibility ?? "private"}. Merges need{" "}
             {p.ruleset?.required_approvals ?? 1} approval
