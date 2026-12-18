@@ -163,6 +163,39 @@ The same app can later open PRs in product repos, scoped per org.
 2. Install the GitHub App in the org.
 3. Add one line to `config/registry.yaml`.
 
+## How the architect designs
+
+The architect designs for the requirement, not for what the platform already has. Templates and
+the catalog are where it starts, because a component built on a template gets the platform's
+security, audit, observability and business metrics without re-plumbing them, and a catalog
+service comes encrypted, with least-privilege identities, alarms and planning costs. Where they
+fit, it uses them; where something serves better, it proposes that:
+
+| The requirement needs | The design writes | What happens |
+| --- | --- | --- |
+| What a template does | `- org/repo (<role>)` | Built from the template |
+| A component no template does | `- org/repo (new: <nearest role> as <kind>)`, an ADR on why none fits and what's different | Created from the nearest template; the coder builds beyond it, keeping every capability the role needs |
+| A managed service in the catalog | `- <name>: <type>` under Resources | Provisioned by the pipeline |
+| Another cloud managed service that fits better | `- <name>: new <service>` under Resources, with `security:`, `audit:`, `observability:`, `metrics:` and `cost:` lines and an ADR | The component that writes it provisions it as OpenTofu in `infra/<name>/` |
+
+**Options.** Every HLD opens with `## Options`: the recommended approach (Option 1, what the rest
+of the HLD describes) and, only when one genuinely differs (a managed service instead of a
+template, say), a second, each with its fit, effort, risk and cost a month per environment, the
+second with why it isn't recommended. G4 approves Option 1, or sends it back asking for Option 2.
+
+**The guarantees go with every choice.** A component on a template has them; a new kind of
+component keeps its base role's (the capability contract checks it); a self-provisioned service
+says how it keeps each, and its coder is held to that.
+
+**Repeats become templates.** G4 records each new kind of component and self-provisioned
+service. When the same kind has been approved in three features, across any products, the tool
+files a feature in the platform's own product (`VALXEL_PLATFORM_PRODUCT`): "Template: <kind>"
+or "Catalog service: <service>", built once for everyone and run with people at its gates like
+any feature. Designs that need it afterwards fit to it.
+
+Not yet: the pipeline doesn't apply a product's own OpenTofu (`infra/`). Until it does, a person
+applies it in each environment.
+
 ## New repositories
 
 When a feature needs a repo that doesn't exist, the pipeline creates it. The architect proposes
@@ -182,8 +215,9 @@ OpenChoreo delivery then work on it from its first pull request, with no manual 
 same approval and provisioning apply. Don't list repos before a design calls for them.
 
 **Checked before G4.** The repo must be in the product's own org, follow the naming rule (the
-product's prefix, lowercase words joined by "-"), have a role with a template, not exist
-already, and have an ADR that names it. G4 shows exactly what approval will create.
+product's prefix, lowercase words joined by "-"), have a role with a template (a new kind of
+component names the nearest one, `(new: <role> as <kind>)`), not exist already, and have an ADR
+that names it. G4 shows exactly what approval will create.
 
 **Applied by the provision step** (`config/repos.yaml`, the golden path):
 

@@ -325,6 +325,18 @@ class FeatureEngine(WatchingMixin, RoadmapMixin, OperationsMixin, CostsMixin, Re
         finally:
             lease.release()
         self._wake_release_waits(feature_id)
+        self._promote_patterns(feature_id)
+
+    def _promote_patterns(self, feature_id: str) -> None:
+        """A design whose new kinds repeat often enough: file their templates in the platform's product."""
+        try:
+            requests = (self._state(feature_id) or {}).get("template_requests") or []
+            if requests:
+                from . import patterns
+
+                patterns.promote(self, requests)
+        except Exception as exc:  # noqa: BLE001 - the feature's run is done; this is asked again on the next
+            log.warning("template requests for %s: %s", feature_id, exc)
 
     def _prune(self, thread_id: str) -> None:
         """Keep only the thread's latest checkpoint. The tool never goes back to an earlier one, and

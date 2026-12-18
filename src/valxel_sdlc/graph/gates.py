@@ -425,8 +425,13 @@ def make_gate(gate: str, services):
             # Approved designs are visible to every other feature of the product while in flight.
             design = {k: review[k] for k in ("builds_on", "supersedes", "contracts", "record")}
             design["adrs"] = _hld_adrs(services.artifacts.load(ref))
+            # New kinds of component and self-provisioned services: repeated, they become templates (patterns.py).
+            from .. import patterns
+
+            design["patterns"] = patterns.of_design(services.artifacts.load(ref))
             services.catalog.register({**_design_entry(state, design), "status": "in_design"})
             update["design"] = design
+            update["template_requests"] = patterns.repeating(services.catalog, design["patterns"])
             update["capacity_change"] = _capacity_change(services, state, snap) or []
             update["resources"] = aws_plan(services, state, snap, ref)
             # The approved cost is what the feature is held to after release (ops.cost).
@@ -766,7 +771,7 @@ _hld_adrs = hld_adrs  # moved to agents.parse (the core): knowledge.writeback re
 
 def _design_entry(state: FeatureState, design: dict) -> dict:
     return {"id": capability_id(state), "product_id": state["product_id"], "name": state["title"],
-            "feature": state["feature_id"], "adrs": design.get("adrs", []),
+            "feature": state["feature_id"], "adrs": design.get("adrs", []), "patterns": design.get("patterns", []),
             "contracts": [c for c in design.get("contracts", []) if c.get("next")]}
 
 

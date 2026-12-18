@@ -79,8 +79,10 @@ def product_pack(product: ProductConfig, context: str = "", design_knowledge: st
     roles = (f"Templates: the platform has one for each of these roles: {', '.join(ROLES)}. Design for the "
              "requirement, then fit each component to the role whose template does that job, so it gets "
              "the platform's security, audit, observability and metrics built in. When the requirement needs a "
-             "component none of them fits, propose it as '(new: <nearest role>)' with an ADR saying why "
-             "none fits and what it adds or replaces: the build starts from that template and goes beyond it.\n")
+             "component none of them fits, propose it as '(new: <nearest role> as <kind>)' with an ADR saying "
+             "why none fits and what it adds or replaces: the build starts from that template and goes beyond it."
+             " Name the kind as other designs would ('model-scorer'): when the same kind recurs, the tool builds "
+             "a template for it.\n")
     return (
         f"# Product context: {product.name} ({product.product_id}, org {product.org})\n"
         f"Data class: {product.data_class}\n"

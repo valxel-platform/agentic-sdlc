@@ -223,6 +223,12 @@ def architecture(ctx: dict, defective: bool) -> str:
     lines += ([f"- {a['id']}: {a['title']}" for a in builds_on] if builds_on else
               ["- None: the architecture record has no accepted decisions yet"])
     lines += [
+        "", "## Options",
+        f"- Option 1 (recommended): extend {provider} and the repos below on their templates",
+        "    fit: the existing components own this behavior; effort: changes in the affected repos; risk: low",
+        "    cost: no new cloud services; the components' sizes in the capacity plan",
+    ]
+    lines += [
         "", "## ADRs",
         (f"- ADR-{ctx['feature_id']}-1: Start {provider} with a versioned API (/api/v1) for {ctx['title'].lower()}"
          if not ctx["repos"] else

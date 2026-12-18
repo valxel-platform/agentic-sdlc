@@ -121,9 +121,17 @@ def check_proposal(policy: dict, proposals: list[dict], existing: set[str]) -> l
                        f"why none fits and what's different; the roles with templates: {', '.join(policy['roles'])}")
         if not p.get("adr"):
             out.append(f"New repo {p['name']} needs an ADR that says why an existing repo will not do")
+        out += _kind_named(p)
         if not p.get("purpose"):
             out.append(f"New repo {p['name']} needs a one-line purpose")
     return out
+
+
+def _kind_named(p: dict) -> list[str]:
+    if p.get("new") and not p.get("kind"):
+        return [f"New repo {p['name']} is a new kind of component: name the kind, '(new: {p['role']} as <kind>)', "
+                "the same words other designs use for the same thing, so a repeat becomes a template"]
+    return []
 
 
 def _fmt(value, ctx: dict):

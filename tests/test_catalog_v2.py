@@ -117,7 +117,7 @@ def test_a_products_projects_are_checked():
 
 def test_the_architects_guide_names_the_cloud_and_what_isnt_offered():
     guide = resources.catalog_guide(GCP, "general")
-    assert guide.startswith("Google Cloud services the platform offers")
+    assert guide.startswith("Google Cloud services (VX-19)")
     assert "Not offered on Google Cloud yet: cache" in guide and "Cloud SQL" in guide
     assert "Firestore" in guide and "DynamoDB" not in guide
 

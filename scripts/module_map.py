@@ -309,6 +309,7 @@ CAPS = [
             "sandboxes",
             "agent_tools", "access_model",
             "resources",
+            "patterns",
             "capacity",
             "environments",
             "dataplanes",

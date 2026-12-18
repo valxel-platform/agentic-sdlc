@@ -22,7 +22,9 @@ CASE_LEVELS = ("unit", "contract", "integration", "acceptance", "suite", "manual
 LEVELS_BY_VIA = {"test": ("unit", "contract", "integration"), "acceptance": ("acceptance",),
                  "suite": ("suite",), "manual": ("manual",)}
 _DEFER = re.compile(r"^- ((?:AC|NFR)-\d+)\s*->\s*deferred\s*:\s*(.*?)\s*$", re.M | re.I)
-_REPO = re.compile(r"^- ([A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+) \((?:new:\s*)?(" + ROLE_PATTERN + r")\)\s*$", re.M)
+_KIND = r"(?:\s+as\s+[a-z][a-z0-9-]*)?"  # a new kind of component's name: '(new: event-worker as model-scorer)'
+_REPO = re.compile(r"^- ([A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+) \((?:new:\s*)?(" + ROLE_PATTERN + r")" + _KIND
+                   + r"\)\s*$", re.M)
 _TRACE = re.compile(r"^- ((?:AC|NFR)-\d+) -> (TASK-\d+)(?: / (\S+))?\s*$", re.M)
 _JSON_BLOCK = re.compile(r"```json\n(.*?)\n```", re.S)
 
@@ -252,7 +254,7 @@ def parse_tasks(plan: str) -> list[dict]:
     return list(data.get("tasks", []))
 
 
-_NEW_REPO = re.compile(r"^- ([A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+) \(((?:new:\s*)?[a-z][a-z-]*)\):\s*(.*?)"
+_NEW_REPO = re.compile(r"^- ([A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+) \(((?:new:\s*)?[a-z][a-z-]*" + _KIND + r")\):\s*(.*?)"
                        r"(?:\s*\[(ADR-[^\]]+)\])?\s*$", re.M)
 
 
@@ -260,16 +262,38 @@ def parse_new_repos(hld: str) -> list[dict]:
     """`## New repos` lines: `- org/name (role): purpose [ADR-id]`. The ADR must exist in the
     HLD's ADRs section and name the repo, or the proposal carries no ADR.
 
-    `(new: <role>)` proposes a component no template fits: it starts from the nearest role's
-    template (so the platform's security, audit, observability and metrics come with it) and is
-    built beyond it; its ADR says why no template fits and what's different (`new` and `why`)."""
+    `(new: <role> as <kind>)` proposes a component no template fits: it starts from the nearest
+    role's template (so the platform's security, audit, observability and metrics come with it) and
+    is built beyond it; its ADR says why no template fits and what's different (`new`, `why`). The
+    kind ('model-scorer') names what it is, the same across products, so repeats become a template."""
     adrs = {ln.split(":", 1)[0].strip(): ln for ln in bullets(section(hld, "ADRs"))}
     out = []
-    for name, role, purpose, adr in _NEW_REPO.findall(section(hld, "New repos")):
+    for name, written, purpose, adr in _NEW_REPO.findall(section(hld, "New repos")):
         ok = adr if adr and adr in adrs and name in adrs[adr] else ""
-        new = role.startswith("new:")
-        out.append({"name": name, "role": role.removeprefix("new:").strip(), "purpose": purpose.strip(), "adr": ok,
-                    "new": new, "why": adrs[ok].split(":", 1)[1].strip() if new and ok else ""})
+        new = written.startswith("new:")
+        role, _, kind = written.removeprefix("new:").strip().partition(" as ")
+        out.append({"name": name, "role": role.strip(), "purpose": purpose.strip(), "adr": ok, "new": new,
+                    "kind": kind.strip() if new else "",
+                    "why": adrs[ok].split(":", 1)[1].strip() if new and ok else ""})
+    return out
+
+
+_OPTION = re.compile(r"^-\s*Option\s+(\d+)\s*(\(recommended\))?\s*:\s*(.+?)\s*$", re.I)
+
+
+def parse_options(hld: str) -> list[dict]:
+    """'## Options': each option with its indented lines (fit, effort, risk, cost, why not) as keys."""
+    out: list[dict] = []
+    for raw in section(hld, "Options").splitlines():
+        line = raw.strip()
+        m = _OPTION.match(line)
+        if m:
+            out.append({"n": int(m.group(1)), "recommended": bool(m.group(2)), "summary": m.group(3)})
+        elif out and line and not line.startswith("- "):
+            for part in line.split(";"):
+                if ":" in part:
+                    k, v = part.split(":", 1)
+                    out[-1][k.strip().lower()] = v.strip()
     return out
 
 

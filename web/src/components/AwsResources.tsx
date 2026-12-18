@@ -1,4 +1,4 @@
-import type { AwsResources } from "../api";
+import type { AwsResources, SelfProvisioned } from "../api";
 
 const VERB: Record<string, string> = { read: "reads", write: "writes", delete: "deletes" };
 const usd = (n: number) => `$${n.toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
@@ -92,5 +92,38 @@ export function AwsResourcesTable({ aws }: { aws: AwsResources }) {
         </p>
       )}
     </div>
+  );
+}
+
+const GUARANTEES = ["security", "audit", "observability", "metrics", "cost"] as const;
+
+/** G4: services outside the catalog, each with who provisions it and how it keeps the platform's guarantees. */
+export function SelfProvisionedList({ services }: { services: SelfProvisioned[] }) {
+  return (
+    <ul className="repo-plans">
+      {services.map((s) => (
+        <li key={s.name}>
+          <div>
+            <strong>{s.name}</strong> <span className="chip plain">{s.service}</span>{" "}
+            <span className="chip warn">Not in the platform catalog</span>
+          </div>
+          <div className="small muted">
+            {s.provisioned_by} provisions it (infra/{s.name}/ in its repo). Used by{" "}
+            {Object.entries(s.access)
+              .map(([c, a]) => `${c} (${a.join(", ")})`)
+              .join(", ")}
+            .
+          </div>
+          <dl className="small">
+            {GUARANTEES.map((g) => (
+              <div key={g}>
+                <dt>{g[0].toUpperCase() + g.slice(1)}</dt>
+                <dd>{s.guarantees[g] ?? "not said"}</dd>
+              </div>
+            ))}
+          </dl>
+        </li>
+      ))}
+    </ul>
   );
 }

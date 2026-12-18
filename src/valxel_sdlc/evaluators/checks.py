@@ -213,8 +213,32 @@ def _ux_structure(text: str, ctx: dict) -> list[str]:
     return out
 
 
+def _options(text: str) -> list[str]:
+    """The design weighs its options: the recommended one (the rest of the HLD), and a second only when
+    one genuinely differs, each with its fit, effort, risk and cost, the second with why not."""
+    from ..agents.parse import parse_options
+
+    opts = parse_options(text)
+    if not opts:
+        return ["HLD has no Options: name the recommended approach (and a second when one genuinely differs), each "
+                "with fit, effort, risk and cost a month per environment"]
+    out = []
+    if len(opts) > 2:
+        out.append("Options: at most two, the recommended one and one genuinely different alternative")
+    if [o["n"] for o in opts if o["recommended"]] != [1]:
+        out.append("Options: Option 1 is the recommended one, marked '(recommended)', and the only one")
+    for o in opts:
+        missing = [k for k in ("fit", "effort", "risk", "cost") if not o.get(k)]
+        if missing:
+            out.append(f"Option {o['n']}: say its {', '.join(missing)}")
+        if not o["recommended"] and not o.get("why not"):
+            out.append(f"Option {o['n']}: say 'why not': why Option 1 is recommended over it")
+    return out
+
+
 def _architecture(text: str, ctx: dict) -> list[str]:
     out = coverage(text, ctx, "HLD")
+    out += _options(text)
     if not bullets(section(text, "ADRs")):
         out.append("HLD records no ADRs")
     repos = parse_affected_repos(text)

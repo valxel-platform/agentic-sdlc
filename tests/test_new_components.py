@@ -19,10 +19,10 @@ STD = load_standards(ROOT / "config" / "repos.yaml")
 HLD = """## ADRs
 - ADR-SHP-FEAT-3-1: Create acme/shp-scorer: it runs a Python fraud model on the order stream; no template serves models
 ## New repos
-- acme/shp-scorer (new: event-worker): Scores each order for fraud [ADR-SHP-FEAT-3-1]
+- acme/shp-scorer (new: event-worker as model-scorer): Scores each order for fraud [ADR-SHP-FEAT-3-1]
 ## Affected repos
 - acme/shp-orders-api (provider)
-- acme/shp-scorer (new: event-worker)
+- acme/shp-scorer (new: event-worker as model-scorer)
 """
 
 
@@ -72,12 +72,12 @@ def test_the_designer_is_told_to_fit_first_and_propose_when_nothing_fits():
                        "repo_prefix": "shp-", "high_risk_paths": []})()
     pack = product_pack(p)
     assert all(role in pack for role in ROLES)  # every role, not a stale list
-    assert "(new: <nearest role>)" in pack
+    assert "(new: <nearest role> as <kind>)" in pack
 
 
 def test_product_inception_takes_a_new_kind_of_component_with_its_adr():
     arch = """## Components
-- scorer (new: event-worker): scores orders for fraud, for G1 [repo: acme/shp-scorer]
+- scorer (new: event-worker as model-scorer): scores orders for fraud, for G1 [repo: acme/shp-scorer]
 ## ADRs
 - ADR-SHP-1: scorer runs a Python model on the order stream; no template serves models
 """
