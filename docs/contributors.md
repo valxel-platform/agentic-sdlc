@@ -95,6 +95,8 @@ exported and strict mode warns.
 
 ## Evals of the tool's own agents
 
+[evals.md](evals.md) shows the whole flow in one diagram: where cases come from, how each kind runs, the tiers and the bar. This section is the detail.
+
 A change to the models, prompts or settings the agents run with is checked against past work
 before it merges (`valxel_sdlc/evals.py`).
 
