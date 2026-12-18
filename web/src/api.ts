@@ -793,6 +793,9 @@ export interface RepoPlan {
   role: string;
   purpose: string;
   template?: string;
+  /** A new kind of component: no template fits; built on this role's template and beyond it. */
+  new?: boolean;
+  why?: string;
   visibility?: string;
   ruleset?: { required_approvals?: number; required_checks?: string[] };
   teams?: Record<string, string>;

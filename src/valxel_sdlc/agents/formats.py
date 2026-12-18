@@ -71,9 +71,13 @@ Extends: CAP-<id> (<name>)        or        New capability: <why nothing existin
 ## ADRs
 - ADR-<feature id>-<n>: <decision>
 ## Affected repos
-- <org>/<repo> (<role>)        role: provider, consumer, library, event-worker, knowledge, agent, mcp-server, bff, mobile, acceptance
+- <org>/<repo> (<role>)        role: one of the platform's roles (Repositories in the product context)
 ## New repos                   (only when a repo must be created)
 - <org>/<repo> (<role>): <purpose> [ADR-<feature id>-<n>]   (that ADR must name the repo)
+- <org>/<repo> (new: <role>): <purpose> [ADR-<feature id>-<n>]
+    (a component no template fits: built on the nearest role's template, which brings the platform's
+     security, audit, observability and metrics; its ADR names the repo, why no template fits, and
+     what it adds or replaces, such as the language, a framework or a store)
 ## Dependency lanes            (only when a lane's repo changes)
 - <org>/<repo> (<lane>): <what changes>
 ## Contracts

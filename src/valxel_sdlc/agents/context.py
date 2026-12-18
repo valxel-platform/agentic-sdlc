@@ -74,10 +74,18 @@ def product_pack(product: ProductConfig, context: str = "", design_knowledge: st
     repos = "\n".join(f"- {r.name} ({r.role})" for r in product.repos) or (
         f"- None yet. Propose them in the HLD's 'New repos' section, named {product.org}/"
         f"{product.repo_prefix or '<prefix>'}<words>, each with an ADR.")
+    from ..repo_roles import ROLES
+
+    roles = (f"Templates: the platform has one for each of these roles: {', '.join(ROLES)}. Design for the "
+             "requirement, then fit each component to the role whose template does that job, so it gets "
+             "the platform's security, audit, observability and metrics built in. When the requirement needs a "
+             "component none of them fits, propose it as '(new: <nearest role>)' with an ADR saying why "
+             "none fits and what it adds or replaces: the build starts from that template and goes beyond it.\n")
     return (
         f"# Product context: {product.name} ({product.product_id}, org {product.org})\n"
         f"Data class: {product.data_class}\n"
         f"Repositories:\n{repos}\n"
+        + roles +
         f"High-risk paths: {', '.join(product.high_risk_paths)}\n"
         "Conventions: contracts first (expand, then contract); every acceptance criterion has a test; "
         "structured logs and traces in every service.\n"

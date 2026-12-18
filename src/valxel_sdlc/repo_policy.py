@@ -116,7 +116,9 @@ def check_proposal(policy: dict, proposals: list[dict], existing: set[str]) -> l
         if prefix and not name.startswith(prefix):
             out.append(f"New repo name {name!r} must start with the product prefix {prefix!r}")
         if p["role"] not in policy["roles"]:
-            out.append(f"New repo {p['name']} has role {p['role']!r}; the platform has templates for {policy['roles']}")
+            out.append(f"New repo {p['name']} has role {p['role']!r}, which no template has. If none fits, propose "
+                       f"it as a new kind of component on the nearest one, '(new: <role>)', with an ADR that says "
+                       f"why none fits and what's different; the roles with templates: {', '.join(policy['roles'])}")
         if not p.get("adr"):
             out.append(f"New repo {p['name']} needs an ADR that says why an existing repo will not do")
         if not p.get("purpose"):
@@ -156,6 +158,7 @@ def plan(product, proposal: dict, standards: dict) -> dict:
             codeowners.append(f"/{path.strip('/')}/ " + " ".join(f"@{a}" for a in owners))
     return {
         "repo": proposal["name"], "role": proposal["role"], "purpose": proposal.get("purpose", ""),
+        "new": bool(proposal.get("new")), "why": proposal.get("why", ""),
         "template": role.get("template"), "visibility": d.get("visibility", "public"),
         "default_branch": d.get("default_branch", "main"), "merge": dict(d.get("merge") or {}),
         "features": dict(d.get("features") or {}), "is_template": None,

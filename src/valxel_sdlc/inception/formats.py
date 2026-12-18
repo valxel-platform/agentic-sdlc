@@ -54,6 +54,8 @@ CONTRACTS = {
 <who and what the product talks to>
 ## Components
 - <component> (<role>): <its one responsibility>, for <brief goal (G1) or user job> [repo: <org>/<repo prefix><name>]
+- <component> (new: <role>): ... when no template fits: built on the nearest role's template
+  (an ADR names it, why none fits and what's different)
         roles: provider, consumer, bff, mobile, event-worker, knowledge, agent, mcp-server, library
 ## Resources                  (managed services from the platform catalog; omit when the defaults do)
 - <name>: <catalog type>; <key>=<value>, ...[; size <env>=<size>]
@@ -187,7 +189,7 @@ def product(text: str) -> dict:
 
 # ------------------------------------------------------------------------------ architecture
 
-_COMPONENT = re.compile(r"^([a-z][a-z0-9-]*)\s*\(([a-z-]+)\)\s*:\s*(.+?)(?:\s*\[repo:\s*([^\]]+)\])?\s*$")
+_COMPONENT = re.compile(r"^([a-z][a-z0-9-]*)\s*\(((?:new:\s*)?[a-z-]+)\)\s*:\s*(.+?)(?:\s*\[repo:\s*([^\]]+)\])?\s*$")
 _NFR = re.compile(r"^(NFR-\d+)\s*\(([a-z]+)\)\s*:\s*(.+)$")
 _ADR = re.compile(r"^(ADR-[A-Z0-9]+-\d+)\s*:\s*(.+)$")
 
@@ -196,8 +198,10 @@ def components(text: str) -> list[dict]:
     out = []
     for b in bullets(text, "Components"):
         m = _COMPONENT.match(b)
-        out.append({"name": m.group(1), "role": m.group(2), "does": m.group(3).strip(),
-                    "repo": (m.group(4) or "").strip()} if m else {"name": "", "line": b})
+        # "(new: <role>)": a component no template fits, built on the nearest role's template.
+        out.append({"name": m.group(1), "role": m.group(2).removeprefix("new:").strip(), "does": m.group(3).strip(),
+                    "repo": (m.group(4) or "").strip(), "new": m.group(2).startswith("new:")}
+                   if m else {"name": "", "line": b})
     return out
 
 

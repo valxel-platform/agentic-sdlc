@@ -87,7 +87,7 @@ def test_architecture_checks(services, vision):
            .replace("95% of API requests answer within 300 ms at the expected peak", "fast enough")
            .replace("(alternatives: DynamoDB; ", "("))
     found = "\n".join(checks.architecture(bad, ctx))
-    assert "role 'database' isn't one of" in found
+    assert "no template has role 'database'" in found  # and it's pointed at '(new: <role>)'
     assert "repo bff-service must start with the prefix aw-" in found
     assert "records: mongodb isn't in the platform's AWS catalog" in found
     assert "'billing' uses it but isn't a component" in found

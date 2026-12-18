@@ -642,6 +642,26 @@ SECURITY = {
 }
 
 
+def new_component_instruction(ctx: dict, task: dict) -> str:
+    """A repo the design proposes as a new kind of component ('(new: <role>)'): it starts from that
+    role's template and goes beyond it, keeping every platform capability the role needs."""
+    from ..agents.parse import parse_new_repos
+    from ..template_contract import required
+
+    hld = ctx.get("hld_text", "") or (ctx.get("parent_texts") or {}).get("HLD", "")
+    mine = next((r for r in parse_new_repos(hld) if r["name"] == task.get("repo") and r["new"]), None)
+    if not mine:
+        return ""
+    caps = required(mine["role"])
+    return (f" {mine['name']} is a new kind of component: no template fits it, so it starts from the {mine['role']}"
+            f" template and goes beyond it ({mine['adr']}: {mine['why'] or mine['purpose']}). Build what the design"
+            " needs, and replace what doesn't fit, the language or a framework included; but keep each platform"
+            " capability its role needs working, moved with the code if need be: "
+            + "; ".join(f"{name} ({c['says'] or c['area']})" for name, c in sorted(caps.items()))
+            + ". Keep .valxel/capabilities.yaml naming the file that implements each, and README.md and AGENTS.md"
+              " saying what this component is and how to work on it.")
+
+
 def security_instruction(ctx: dict, task: dict) -> str:
     """The role's rules, and who the approved design says may call this component."""
     from ..agents.parse import parse_threats
@@ -975,7 +995,7 @@ def coder_tail(ctx: dict, task: dict, fix: list[str], mine: list[dict], live: bo
           + flag_instruction(ctx, task) + audit_instruction(ctx, task) + events_instruction(ctx, task)
           + instrumentation_instruction(ctx, task)
           + ux_instruction(ctx, task)
-          + acceptance_instruction(ctx, task) + security_instruction(ctx, task)
+          + acceptance_instruction(ctx, task) + new_component_instruction(ctx, task) + security_instruction(ctx, task)
           + resources_instruction(ctx, task) + retrieval.instruction(ctx, task)
           + contracts_instruction(ctx, task) + schedule_instruction(ctx, task) + pipelines_instruction(ctx, task)
           + integration_instruction(ctx, task) + sandbox_instruction(ctx, task)

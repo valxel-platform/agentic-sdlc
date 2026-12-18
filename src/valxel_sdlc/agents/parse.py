@@ -22,7 +22,7 @@ CASE_LEVELS = ("unit", "contract", "integration", "acceptance", "suite", "manual
 LEVELS_BY_VIA = {"test": ("unit", "contract", "integration"), "acceptance": ("acceptance",),
                  "suite": ("suite",), "manual": ("manual",)}
 _DEFER = re.compile(r"^- ((?:AC|NFR)-\d+)\s*->\s*deferred\s*:\s*(.*?)\s*$", re.M | re.I)
-_REPO = re.compile(r"^- ([A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+) \((" + ROLE_PATTERN + r")\)\s*$", re.M)
+_REPO = re.compile(r"^- ([A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+) \((?:new:\s*)?(" + ROLE_PATTERN + r")\)\s*$", re.M)
 _TRACE = re.compile(r"^- ((?:AC|NFR)-\d+) -> (TASK-\d+)(?: / (\S+))?\s*$", re.M)
 _JSON_BLOCK = re.compile(r"```json\n(.*?)\n```", re.S)
 
@@ -252,18 +252,24 @@ def parse_tasks(plan: str) -> list[dict]:
     return list(data.get("tasks", []))
 
 
-_NEW_REPO = re.compile(r"^- ([A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+) \((" + ROLE_PATTERN + r"|[a-z][a-z-]*)\):\s*(.*?)"
+_NEW_REPO = re.compile(r"^- ([A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+) \(((?:new:\s*)?[a-z][a-z-]*)\):\s*(.*?)"
                        r"(?:\s*\[(ADR-[^\]]+)\])?\s*$", re.M)
 
 
 def parse_new_repos(hld: str) -> list[dict]:
     """`## New repos` lines: `- org/name (role): purpose [ADR-id]`. The ADR must exist in the
-    HLD's ADRs section and name the repo, or the proposal carries no ADR."""
+    HLD's ADRs section and name the repo, or the proposal carries no ADR.
+
+    `(new: <role>)` proposes a component no template fits: it starts from the nearest role's
+    template (so the platform's security, audit, observability and metrics come with it) and is
+    built beyond it; its ADR says why no template fits and what's different (`new` and `why`)."""
     adrs = {ln.split(":", 1)[0].strip(): ln for ln in bullets(section(hld, "ADRs"))}
     out = []
     for name, role, purpose, adr in _NEW_REPO.findall(section(hld, "New repos")):
         ok = adr if adr and adr in adrs and name in adrs[adr] else ""
-        out.append({"name": name, "role": role, "purpose": purpose.strip(), "adr": ok})
+        new = role.startswith("new:")
+        out.append({"name": name, "role": role.removeprefix("new:").strip(), "purpose": purpose.strip(), "adr": ok,
+                    "new": new, "why": adrs[ok].split(":", 1)[1].strip() if new and ok else ""})
     return out
 
 
