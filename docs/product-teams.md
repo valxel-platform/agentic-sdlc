@@ -249,12 +249,23 @@ keep the data stores from those events, and any store can be rebuilt by replayin
 | `provider` | `valxel-platform/template-service` | `unit`, `contract`, `CodeQL` | Versioned API; commands publish CloudEvents with `Events.publish` (idempotent producer, acks=all, keyed by record id); 503 and no change when Kafka doesn't confirm |
 | `event-worker` | `valxel-platform/template-event-worker` | `unit`, `CodeQL` | Applies events to Postgres (or an index) once and in order: event ids recorded in the same transaction, rows keep their Kafka position, retries then a dead-letter topic; integration tests against real Postgres and Kafka |
 | `notifications` | `valxel-platform/template-notifications` | `unit`, `CodeQL` | Emails people through Amazon SES, by their preferences: requests and preferences arrive as events; a sender checks the product's email flag, the person's opt-in and their quiet hours (in their own time zone), then sends with retries, and records every outcome. Plain-text templates, no PHI; at-least-once delivery |
+| `ledger` | `valxel-platform/template-ledger` | `unit`, `CodeQL` | The product's money, double-entry on Postgres: accounts and transfer requests arrive as events; a transfer posts whole (balanced per currency, in whole minor units) or is rejected with a reason code; transfers and entries are append-only (a mistake is fixed by a reversal); balances and statements are views services read. Posting is behind the product's ledger flag, and every outcome is audited by transfer id |
+| `search` | `valxel-platform/template-search` | `unit`, `CodeQL` | A full-text index on Postgres kept from document events (upserted, deleted), newest change winning. Services query only through `search_documents_for()`, with the caller's tenant and principals from their token; a document must name its readers |
 
 An HLD with event workers has an `## Events` section, one line per event type
 (`- valxel.<entity>.<what happened>.v1: <who publishes it, who applies it>`). Coders are told to
 publish or apply those events, reviewers check VX-16, and the build fails if a named event isn't
 published or applied by any task. Services coordinate through events; a central orchestrator needs
 an ADR.
+
+### Live updates, partners and the public
+
+| Role | Template | Required checks | What it is |
+| --- | --- | --- | --- |
+| `realtime` | `valxel-platform/template-realtime` | `unit`, `contract`, `CodeQL` | Live updates as Server-Sent Events: messages from the product's Kafka go to streams in their tenant whose caller holds one of their readers. Reached only through the BFF (`/api/realtime/stream`); a stream ends when its token expires and the client reconnects and refetches. Messages aren't stored or replayed |
+| `api-edge` | `valxel-platform/template-api-edge` | `unit`, `CodeQL` | The product's public API for partners, its one external endpoint for them. Each partner is a client in the product's realm (client credentials, no API keys); each route names its scope; the token's plan sets quotas per minute and per day; refusals are audited; usage is published per client for billing |
+| `site` | `valxel-platform/template-site` | `unit`, `CodeQL` | A public site search engines index (storefront, marketing, docs) on Next.js: pages rendered on the server per request with a CSP nonce, content from the API edge as the site's own partner client, a sitemap, and indexing only in production. No sign-in or personal data: a signed-in app is `consumer` behind the BFF |
+| `sdk` | `valxel-platform/template-sdk` | `unit`, `CodeQL` | The public API's TypeScript and Python clients, generated on every build from the edge's contract, signing in with client credentials and retrying only calls safe to repeat. Published to npm and PyPI by tag with trusted publishing, approved by a person |
 
 ### Scheduled jobs
 

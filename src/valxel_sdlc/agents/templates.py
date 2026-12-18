@@ -443,7 +443,7 @@ def _flowchart(ctx: dict, repos: list[dict]) -> str:
             out.append(f'  {_node_id(r["name"])} -->|"models"| llm_gateway["LLM gateway"]')
         elif r["role"] == "mcp-server":
             out += [f'  {_node_id(r["name"])} -->|"versioned API"| {_node_id(p["name"])}' for p in providers]
-        elif r["role"] in ("event-worker", "notifications"):
+        elif r["role"] in ("event-worker", "notifications", "ledger", "search", "realtime"):
             out += [f'  {_node_id(p["name"])} -->|"events (Kafka)"| {_node_id(r["name"])}' for p in providers]
         elif r["role"] == "knowledge":
             out += [f'  {_node_id(p["name"])} -->|"events (Kafka)"| {_node_id(r["name"])}' for p in providers]
@@ -489,6 +489,15 @@ def plan(ctx: dict, defective: bool) -> str:
                              f"src/main/resources/db/migration/V2__{slug.replace('-', '_')}.sql"],
             "notifications": [f"src/main/resources/notifications/{slug}.txt",
                               "src/main/java/com/valxel/worker/notify/Sender.java"],
+            "ledger": ["src/main/java/com/valxel/worker/ledger/Posting.java",
+                       f"src/main/resources/db/migration/V2__{slug.replace('-', '_')}.sql"],
+            "search": ["src/main/java/com/valxel/worker/search/DocumentUpsertedHandler.java",
+                       f"src/main/resources/db/migration/V2__{slug.replace('-', '_')}.sql"],
+            "realtime": ["src/main/java/com/valxel/service/realtime/Message.java", "access.yaml"],
+            "api-edge": ["src/main/resources/application.yaml",
+                         "src/test/java/com/valxel/edge/EdgeIntegrationTest.java"],
+            "site": [f"src/app/{slug}/page.tsx", "src/catalog.ts"],
+            "sdk": ["api/openapi.yaml"],
             "acceptance": [f"tests/{slug}.spec.ts", "catalog.json"],
         }.get(repo["role"], [f"src/{slug}.py"])
         if risky and repo["role"] == "provider":
@@ -567,14 +576,16 @@ def _endpoint_lines(repos: list[dict]) -> list[str]:
         "mcp-server": by_role.get("provider", []),
         "consumer": [],
         "mobile": by_role.get("bff", []),
+        "api-edge": by_role.get("provider", []),
+        "site": by_role.get("api-edge", []),
         "job": by_role.get("provider", []),
     }
     out = []
     for r in repos:
-        if r["role"] in ("library", "acceptance"):
+        if r["role"] in ("library", "acceptance", "sdk"):
             continue
         vis = {"bff": "external", "event-worker": "none", "notifications": "none", "mobile": "none", "job": "none",
-               "transform": "none",
+               "transform": "none", "ledger": "none", "search": "none", "api-edge": "external", "site": "external",
                "connector": "external", "channel": "external"}.get(r["role"], "project")
         targets = calls.get(r["role"], [])
         out.append(f"- {r['name']}: {vis}" + (f"; calls {', '.join(targets)}" if targets else ""))
