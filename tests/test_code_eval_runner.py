@@ -144,3 +144,12 @@ def test_a_sandbox_task_needs_no_token_and_its_files_travel_with_the_spec(servic
         os.environ.clear()
         os.environ.update(saved)
     assert Path(where).is_relative_to(tmp_path) and (Path(where) / "tasks" / "dry-streak" / "solution.patch").is_file()
+
+
+def test_a_release_runs_only_the_candidates_side(services):
+    services.github.tokens = _Tokens()
+    box = _Box()
+    cfg = services.settings.config_dir
+    out = code_eval_runner.run(services, [_case("coder", SHA)], cfg, cfg, budget_usd=1.0, executor=box,
+                               mint=_mint({}), sides=("candidate",))
+    assert box.specs[0]["sides"] == ["candidate"] and set(out) == {"candidate"}

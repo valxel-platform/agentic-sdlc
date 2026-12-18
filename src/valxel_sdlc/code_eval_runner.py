@@ -78,15 +78,16 @@ def _repo_tokens(services, cases) -> dict[str, str]:
 
 
 def run(services, cases, base_dir, cand_dir, *, budget_usd: float, executor=None, mint=None,
-        timeout_s: int = 3600) -> dict:
-    """Replay `cases` under both configs in sandboxes, one per data class: {"baseline", "candidate"},
-    each {"results", "summary"} as `evals.run` returns them."""
+        timeout_s: int = 3600, sides: tuple[str, ...] = ("baseline", "candidate")) -> dict:
+    """Replay `cases` under both configs (or only `sides`) in sandboxes, one per data class:
+    {"baseline", "candidate"}, each {"results", "summary"} as `evals.run` returns them."""
     from . import code_evals, gateway_sessions, session_runner
     from .evals import services_for, summarize
 
     executor = executor or session_runner.executor()
     mint = mint or gateway_sessions.mint
-    sides = {"baseline": {"results": []}, "candidate": {"results": []}}
+    wanted = sides
+    out: dict[str, dict] = {side: {"results": []} for side in wanted}
     by_class: dict[str, list] = {}
     for c in cases:
         by_class.setdefault(c.data_class, []).append(c)
@@ -107,15 +108,15 @@ def run(services, cases, base_dir, cand_dir, *, budget_usd: float, executor=None
                        if any(c.ctx.get("sandbox_task") for c in group) else {}),
                     "env": {"ANTHROPIC_BASE_URL": url, "ANTHROPIC_API_KEY": token,
                             **dict.fromkeys(gateway_sessions.CLEARED, "")},
-                    "budget_usd": budget_usd, "timeout_s": timeout_s}
-            out = executor.run(spec)
-        if not out.get("ok"):
-            raise RuntimeError(f"the code eval sandbox failed: {out.get('error', 'unknown')}")
-        for side, got in sides.items():
-            got["results"] += out[side]["results"]
-    for side in sides.values():
-        side["summary"] = summarize(side["results"])
-    return sides
+                    "budget_usd": budget_usd, "timeout_s": timeout_s, "sides": list(wanted)}
+            ran = executor.run(spec)
+        if not ran.get("ok"):
+            raise RuntimeError(f"the code eval sandbox failed: {ran.get('error', 'unknown')}")
+        for side, got in out.items():
+            got["results"] += ran[side]["results"]
+    for got in out.values():
+        got["summary"] = summarize(got["results"])
+    return out
 
 
 # --------------------------------------------------------------------------- the sandbox's side
@@ -159,7 +160,7 @@ def run_spec(spec: dict, root: Path) -> dict:
     cases = [EvalCase.from_dict(d) for d in spec.get("cases") or []]
     base = load_settings()
     out = {}
-    for side in ("baseline", "candidate"):
+    for side in [x for x in ("baseline", "candidate") if x in (spec.get("sides") or ("baseline", "candidate"))]:
         cfg = Path(tempfile.mkdtemp(prefix=f"valxel-{side}-", dir=root))
         shutil.copytree(base.config_dir, cfg, dirs_exist_ok=True)
         for name, text in (spec["configs"].get(side) or {}).items():

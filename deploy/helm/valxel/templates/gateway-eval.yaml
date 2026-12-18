@@ -70,6 +70,13 @@ spec:
             matchLabels: {kubernetes.io/metadata.name: {{ .Values.gateway.eval.callerNamespace }}}
           podSelector:
             matchLabels: {app: {{ .Values.gateway.eval.callerApp }}}
+        {{- if .Values.sessions.eval.enabled }}
+        # The coder's and reviewer's eval sessions, with the token their job minted (eval-sessions.yaml).
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: {{ .Values.sessions.namespace }}}
+          podSelector:
+            matchLabels: {app: eval-session}
+        {{- end }}
         {{- if and .Values.grader.enabled .Values.grader.probePercent }}
         # The grader's probes, judge and replays (templates/grader.yaml, ADR 0018).
         - podSelector:

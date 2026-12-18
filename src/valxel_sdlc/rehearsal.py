@@ -278,6 +278,19 @@ def eval_run(label: str) -> int:
     return 0
 
 
+def _eval_sandbox(services, budget_usd: float):
+    """The coder's and reviewer's cases, replayed in an eval session (the chart's eval-session pool,
+    claimed by this job) under the candidate's config, with a gateway token minted for the run; None
+    where the job has no such pool."""
+    if os.environ.get("VALXEL_SESSION_POOL") != "eval-session":
+        return None
+    from valxel_sdlc import code_eval_runner
+
+    cfg = services.settings.config_dir
+    return lambda cs: code_eval_runner.run(services, cs, cfg, cfg, budget_usd=budget_usd,
+                                           sides=("candidate",))["candidate"]
+
+
 def grade_step(source: str) -> int:
     """The evals, black box (ADR 0018, grader/release.py): the candidate runs in this process as a
     throwaway eval install, the driver sends the cases through its API, its critic takes the critic
@@ -342,6 +355,7 @@ def grade_step(source: str) -> int:
                               prefix="evals/" if source == "corpus" else "rehearsals/" if source == "production"
                               else "rehearsals/drift/",
                               replay=lambda cs: evals.run(services, cs, budget_usd=float(s.get("budget_usd") or 20)),
+                              sandbox=_eval_sandbox(services, float(s.get("budget_usd") or 20)),
                               run_case=lambda url, case, k: driver.run_case(url, case, k, opener=opener),
                               fetch=lambda url, after, k: feed.fetch(url, after, k, opener=opener))
     except Exception as exc:  # noqa: BLE001 - reported as the evals' error, not a crash of the rehearsal

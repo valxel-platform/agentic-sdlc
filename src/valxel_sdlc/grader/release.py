@@ -87,17 +87,29 @@ def replayed(result: dict) -> list[dict]:
 
 
 def run(tool_url: str, cases: list[dict], k: bytes, store, *, current_key: str, candidate_key: str,
-        bar: dict, services=None, trials: int = 3, replay=None, prefix: str = "evals/", **kw) -> dict:
-    """Drive the feature cases, replay the rest, grade, store the candidate's scores, return the verdict."""
+        bar: dict, services=None, trials: int = 3, replay=None, sandbox=None, prefix: str = "evals/",
+        **kw) -> dict:
+    """Drive the feature cases, replay the rest, grade, store the candidate's scores, return the verdict.
+    The coder's and reviewer's cases run model-written code: `sandbox` replays them in an eval
+    session (code_eval_runner); without one the verdict says they weren't run."""
+    from ..evals import CODE_PHASES
+
     raw = store.get(f"{prefix}scores/{current_key}.json") if current_key else None
     stored = json.loads(raw) if raw else None
     driven = [c for c in cases if c.get("phase") in driver.SEEDABLE]
-    other = [c for c in cases if c.get("phase") not in driver.SEEDABLE]
+    code = [c for c in cases if c.get("phase") in CODE_PHASES]
+    other = [c for c in cases if c.get("phase") not in driver.SEEDABLE and c.get("phase") not in CODE_PHASES]
     all_trials = drive(tool_url, driven, k, trials=trials, **kw) if driven else []
     if other and replay is not None:
         all_trials += replayed(replay([EvalCase.from_dict(c) for c in other]))
+    if code and sandbox is not None:
+        all_trials += replayed(sandbox([EvalCase.from_dict(c) for c in code]))
     if services is not None:
         all_trials += critic_suite(services, cases)
     v = grade(all_trials, stored, bar)
+    if code and sandbox is None:
+        v["unrun"] = {"cases": len(code), "why": "this job has no eval sandbox"}
+        v["markdown"] += (f"\n\nNot tested: the coder's and reviewer's {len(code)} cases (this job has no eval"
+                          " sandbox).")
     store.put(f"{prefix}scores/{candidate_key}.json", json.dumps(v["scores"]).encode())
     return v
