@@ -113,7 +113,7 @@ capabilities:
   # --- business metrics
   product-events:
     area: business-metrics
-    roles: [provider, event-worker, notifications, knowledge, job, workflow, connector, document-intake, channel, mcp-server, code-sandbox, agent, consumer, mobile, ledger, search, realtime]
+    roles: [provider, event-worker, notifications, knowledge, job, workflow, connector, document-intake, channel, mcp-server, code-sandbox, agent, consumer, mobile, ledger, search, realtime, api-edge, site]
     says: "the events a feature's goal counts (valxel.events), recorded where they happen"
     marker: "valxel\\.events|valxel_events_total|ProductEvents"
   flags:
