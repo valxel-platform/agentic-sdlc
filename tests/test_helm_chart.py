@@ -509,6 +509,13 @@ def test_eval_sessions_are_claimed_by_the_release_jobs_only_and_reach_only_the_e
                    if d["kind"] == "RoleBinding" and d["metadata"]["name"].endswith("-claim-eval-sessions"))
     assert binding["subjects"] == [{"kind": "ServiceAccount", "name": "release-rehearsal",
                                     "namespace": "valxel-rehearsal"}]
+    cil = next(d for d in docs if d["kind"] == "CiliumNetworkPolicy" and d["metadata"]["name"] == "eval-session")
+    assert [e["matchLabels"] for r in cil["spec"]["ingress"] for e in r["fromEndpoints"]] == [
+        {"k8s:io.kubernetes.pod.namespace": "valxel-rehearsal", "app": "release-rehearsal"}]
+    apps = [e["matchLabels"].get("app") for r in cil["spec"]["egress"] for e in r.get("toEndpoints", [])]
+    assert sorted(a for a in apps if a) == ["egress-proxy", "llm-gateway-eval"]  # plus DNS: never llm-gateway
+    docs = _render("sessions.eval.enabled=true", "gateway.eval.enabled=true", "gateway.eval.keySha256=" + "a" * 64,
+                   "networkPolicy.flavor=kubernetes")
     pol = next(d for d in docs if d["kind"] == "NetworkPolicy" and d["metadata"]["name"] == "eval-session")
     sources = [f for rule in pol["spec"]["ingress"] for f in rule["from"]]
     assert sources == [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "valxel-rehearsal"}},
