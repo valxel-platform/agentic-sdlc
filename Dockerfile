@@ -63,6 +63,10 @@ COPY sdlc-config/config ./sdlc-config/config
 COPY examples ./examples
 # The committed eval corpus (valxel_sdlc.release_evals), replayed in the tools staging plane.
 COPY evals ./evals
+# Synthetic code for the coder's and reviewer's evals, at the eval-sandbox commit this code is pinned
+# to (the submodule; valxel_sdlc.code_evals): its base project and tasks, not its scripts or CI.
+COPY eval-sandbox/base ./eval-sandbox/base
+COPY eval-sandbox/tasks ./eval-sandbox/tasks
 # The AWS connect stack: `valxel dev aws connect` deploys it into moto on the laptop tier.
 COPY deploy/customer-stack.yaml ./deploy/customer-stack.yaml
 COPY --from=web /web/dist ./web/dist

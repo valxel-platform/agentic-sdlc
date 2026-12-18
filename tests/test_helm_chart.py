@@ -489,3 +489,41 @@ def test_the_estate_mapper_starts_with_no_pods_and_the_tool_may_change_only_its_
     policy = next(d for d in docs if d["kind"] == "NetworkPolicy" and d["metadata"]["name"] == "estate-mapper")
     egress = policy["spec"]["egress"]
     assert any({"port": 4318, "protocol": "TCP"} in r.get("ports", []) for r in egress)
+
+
+def test_eval_sessions_are_claimed_by_the_release_jobs_only_and_reach_only_the_eval_gateway_and_proxy():
+    assert not [d for d in _render() if d["metadata"]["name"] == "eval-session"]  # off by default
+    docs = _render("sessions.eval.enabled=true", "gateway.eval.enabled=true", "gateway.eval.keySha256=" + "a" * 64)
+    tpl = next(d for d in docs if d["kind"] == "SandboxTemplate" and d["metadata"]["name"] == "eval-session")
+    pod = tpl["spec"]["podTemplate"]
+    agent = next(d for d in docs if d["kind"] == "SandboxTemplate" and d["metadata"]["name"] == "agent-session")
+    assert pod["metadata"]["labels"]["app"] == "eval-session" and pod["spec"]["automountServiceAccountToken"] is False
+    assert pod["spec"]["runtimeClassName"] == agent["spec"]["podTemplate"]["spec"]["runtimeClassName"]
+    env = {e["name"]: e.get("value") for e in pod["spec"]["containers"][0]["env"]}
+    assert "valxel-llm-gateway-eval." in env["NO_PROXY"] and "valxel-llm-gateway." not in env["NO_PROXY"]
+    # The serving sessions' pod is the same as before the helper: its label and its gateway.
+    agent_env = {e["name"]: e.get("value") for e in agent["spec"]["podTemplate"]["spec"]["containers"][0]["env"]}
+    assert agent["spec"]["podTemplate"]["metadata"]["labels"]["app"] == "agent-session"
+    assert "valxel-llm-gateway." in agent_env["NO_PROXY"]
+    binding = next(d for d in docs
+                   if d["kind"] == "RoleBinding" and d["metadata"]["name"].endswith("-claim-eval-sessions"))
+    assert binding["subjects"] == [{"kind": "ServiceAccount", "name": "release-rehearsal",
+                                    "namespace": "valxel-rehearsal"}]
+    cil = next(d for d in docs if d["kind"] == "CiliumNetworkPolicy" and d["metadata"]["name"] == "eval-session")
+    assert [e["matchLabels"] for r in cil["spec"]["ingress"] for e in r["fromEndpoints"]] == [
+        {"k8s:io.kubernetes.pod.namespace": "valxel-rehearsal", "app": "release-rehearsal"}]
+    apps = [e["matchLabels"].get("app") for r in cil["spec"]["egress"] for e in r.get("toEndpoints", [])]
+    assert sorted(a for a in apps if a) == ["egress-proxy", "llm-gateway-eval"]  # plus DNS: never llm-gateway
+    docs = _render("sessions.eval.enabled=true", "gateway.eval.enabled=true", "gateway.eval.keySha256=" + "a" * 64,
+                   "networkPolicy.flavor=kubernetes")
+    pol = next(d for d in docs if d["kind"] == "NetworkPolicy" and d["metadata"]["name"] == "eval-session")
+    sources = [f for rule in pol["spec"]["ingress"] for f in rule["from"]]
+    assert sources == [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "valxel-rehearsal"}},
+                        "podSelector": {"matchLabels": {"app": "release-rehearsal"}}}]
+    reach = [t["podSelector"]["matchLabels"].get("app") for rule in pol["spec"]["egress"] for t in rule["to"]]
+    assert sorted(a for a in reach if a) == ["egress-proxy", "llm-gateway-eval"]  # plus DNS: never llm-gateway
+    gw = next(d for d in docs if d["kind"] == "NetworkPolicy" and d["metadata"]["name"] == "valxel-llm-gateway-eval")
+    assert any(f.get("podSelector", {}).get("matchLabels", {}).get("app") == "eval-session"
+               for rule in gw["spec"]["ingress"] for f in rule["from"])
+    serving = next(d for d in docs if d["kind"] == "NetworkPolicy" and d["metadata"]["name"] == "valxel-llm-gateway")
+    assert "eval-session" not in str(serving)  # eval sessions never reach the serving gateway

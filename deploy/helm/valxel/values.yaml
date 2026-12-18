@@ -162,6 +162,13 @@ planes:
   observerSecret: {name: "", key: observer}
 
 sessions:
+  # Eval sessions (templates/eval-sessions.yaml): sandboxes for the coder's and reviewer's evals, claimed
+  # by the release and drift jobs and reaching only the eval gateway and the egress proxy. Needs
+  # gateway.eval.enabled.
+  eval:
+    enabled: false
+    warmPool: 1
+    claimer: {namespace: valxel-rehearsal, serviceAccount: release-rehearsal, app: release-rehearsal}
   namespace: valxel-sessions
   createNamespace: true
   runtimeClassName: gvisor

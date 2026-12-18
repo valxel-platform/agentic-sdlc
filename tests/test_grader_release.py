@@ -118,3 +118,46 @@ def test_a_drift_drop_prints_the_event_line_the_alarm_watches(tmp_path, monkeypa
     capsys.readouterr()
     assert rehearsal.grade_step("drift") == 1
     assert f"event=eval-drift-below-bar release={rehearsal.release_id(same)}" in capsys.readouterr().out
+
+
+CODE = [{"id": f"corpus-sandbox:{p}:dry-streak", "product_id": "FARM", "feature_id": "SANDBOX-dry-streak:T1",
+         "phase": p, "data_class": "general", "at": "2026-12-17T00:00:00Z", "config_version": "corpus",
+         "status": "passed", "ctx": {"sandbox_task": "dry-streak"}, "label": {"decision": "merged"}, "output": ""}
+        for p in ("coder", "reviewer")]
+
+
+def test_coder_and_reviewer_cases_go_to_the_eval_sandbox_or_the_verdict_says_they_werent_run():
+    sent = []
+
+    def sandbox(cases):
+        sent.extend(c.id for c in cases)
+        return {"results": [{"case_id": c.id, "phase": c.phase, "passed": True, "weakened": False} for c in cases]}
+
+    replays = []
+    v = release.run("http://candidate", CASES + CODE, b"k", MemoryReports(), current_key="", candidate_key="r1",
+                    bar={}, trials=1, replay=lambda cs: replays.extend(cs) or {"results": []}, sandbox=sandbox,
+                    **_candidate(good=True))
+    assert sent == [c["id"] for c in CODE] and not replays  # never replayed in this process
+    assert {"coder", "reviewer"} <= set(v["scores"]) and "unrun" not in v
+
+    v = release.run("http://candidate", CASES + CODE, b"k", MemoryReports(), current_key="", candidate_key="r1",
+                    bar={}, trials=1, **_candidate(good=True))
+    assert v["unrun"]["cases"] == 2 and "Not tested: the coder's and reviewer's 2 cases" in v["markdown"]
+
+
+def test_the_grade_step_uses_an_eval_sandbox_only_where_the_job_has_the_pool(monkeypatch):
+    monkeypatch.delenv("VALXEL_SESSION_POOL", raising=False)
+    assert rehearsal._eval_sandbox(object(), 5.0) is None
+    monkeypatch.setenv("VALXEL_SESSION_POOL", "agent-session")  # never the serving sessions' pool
+    assert rehearsal._eval_sandbox(object(), 5.0) is None
+    monkeypatch.setenv("VALXEL_SESSION_POOL", "eval-session")
+    seen = {}
+
+    def run(services, cases, base, cand, **kw):
+        seen.update(kw, same=base == cand)
+        return {"candidate": {"results": ["r"]}}
+
+    monkeypatch.setattr("valxel_sdlc.code_eval_runner.run", run)
+    svc = type("S", (), {"settings": type("T", (), {"config_dir": "/cfg"})()})()
+    assert rehearsal._eval_sandbox(svc, 5.0)(["c"]) == {"results": ["r"]}
+    assert seen == {"budget_usd": 5.0, "sides": ("candidate",), "same": True}

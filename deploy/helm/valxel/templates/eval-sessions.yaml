@@ -1,0 +1,190 @@
+{{- if and .Values.sessions.eval.enabled .Values.gateway.eval.enabled }}
+{{- $ns := .Values.sessions.namespace -}}
+{{- $rel := .Release.Namespace -}}
+{{- $inst := .Release.Name -}}
+{{- $c := .Values.sessions.eval.claimer -}}
+{{- $evalGw := printf "%s-eval" (include "valxel.gateway" .) -}}
+{{- $evalGwHost := printf "%s.%s.svc.cluster.local" $evalGw $rel -}}
+# Eval sessions (agentic-sdlc ADR 0018): the sandboxes the release and drift jobs replay the coder's
+# and reviewer's cases in (valxel_sdlc.code_eval_runner). The same pod as an agent session, but apart
+# from it: its own template and label, claimed only by the release jobs' identity, and reaching only
+# DNS, the egress proxy (package registries; it has no git pass) and the eval gateway, with a token
+# the job mints per run. Never the serving gateway, the tool, or another sandbox.
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxTemplate
+metadata:
+  name: eval-session
+  namespace: {{ $ns }}
+  labels: {{- include "valxel.labels" . | nindent 4 }}
+spec:
+  networkPolicyManagement: Unmanaged    # below
+  podTemplate:
+    {{- include "valxel.sessionPodTemplate" (dict "root" . "app" "eval-session" "gatewayHost" $evalGwHost) | nindent 4 }}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxWarmPool
+metadata:
+  name: eval-session
+  namespace: {{ $ns }}
+  labels: {{- include "valxel.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.sessions.eval.warmPool }}
+  sandboxTemplateRef:
+    name: eval-session
+---
+# The release jobs claim sandboxes here and nothing else. A claim names its template, which RBAC can't
+# narrow: a claim of an agent session's would get a pod that reaches the serving gateway, where the
+# job holds no token.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "valxel.name" . }}-claim-eval-sessions
+  namespace: {{ $ns }}
+  labels: {{- include "valxel.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["extensions.agents.x-k8s.io"]
+    resources: ["sandboxclaims"]
+    verbs: ["create", "get", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "valxel.name" . }}-claim-eval-sessions
+  namespace: {{ $ns }}
+  labels: {{- include "valxel.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "valxel.name" . }}-claim-eval-sessions
+subjects:
+  - kind: ServiceAccount
+    name: {{ $c.serviceAccount }}
+    namespace: {{ $c.namespace }}
+---
+{{- if eq .Values.networkPolicy.flavor "cilium" }}
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: eval-session
+  namespace: {{ $ns }}
+  labels: {{- include "valxel.labels" . | nindent 4 }}
+spec:
+  endpointSelector:
+    matchLabels:
+      app: eval-session
+  ingressDeny:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $ns }}
+  egressDeny:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $ns }}
+    - toEntities: [kube-apiserver, host, remote-node]
+    - toCIDR: [169.254.169.254/32, fd00:ec2::254/128]
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $c.namespace }}
+            app: {{ $c.app }}
+      toPorts:
+        - ports:
+            - {port: "8081", protocol: TCP}
+            - {port: "15008", protocol: TCP}
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ .Values.networkPolicy.dnsNamespace }}
+            {{- range $k, $v := .Values.networkPolicy.dnsSelector }}
+            {{ $k }}: {{ $v }}
+            {{- end }}
+      toPorts:
+        - ports:
+            - {port: "53", protocol: ANY}
+          rules:
+            dns:
+              - matchName: {{ include "valxel.egressProxyHost" . }}
+              - matchName: {{ $evalGwHost }}
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $rel }}
+            app.kubernetes.io/instance: {{ $inst }}
+            app: egress-proxy
+      toPorts:
+        - ports:
+            - {port: "3128", protocol: TCP}
+            - {port: "15008", protocol: TCP}
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $rel }}
+            app: llm-gateway-eval
+      toPorts:
+        - ports:
+            - {port: "8080", protocol: TCP}
+            - {port: "15008", protocol: TCP}
+{{- else }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: eval-session
+  namespace: {{ $ns }}
+  labels: {{- include "valxel.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app: eval-session
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: {{ $c.namespace }}}
+          podSelector:
+            matchLabels: {app: {{ $c.app }}}
+      ports:
+        - {port: 8081, protocol: TCP}
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: {{ .Values.networkPolicy.dnsNamespace }}}
+          podSelector:
+            matchLabels: {{- toYaml .Values.networkPolicy.dnsSelector | nindent 14 }}
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: {{ $rel }}}
+          podSelector:
+            matchLabels: {app: llm-gateway-eval, app.kubernetes.io/instance: {{ $inst }}}
+      ports:
+        - {port: 8080, protocol: TCP}
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: {{ $rel }}}
+          podSelector:
+            matchLabels: {app: egress-proxy, app.kubernetes.io/instance: {{ $inst }}}
+      ports:
+        - {port: 3128, protocol: TCP}
+{{- end }}
+{{- if .Values.mesh.istioAmbient }}
+---
+# Mesh: only the release jobs' identity may open an eval session's runner.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: eval-session
+  namespace: {{ $ns }}
+  labels: {{- include "valxel.labels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels: {app: eval-session}
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals: ["cluster.local/ns/{{ $c.namespace }}/sa/{{ $c.serviceAccount }}"]
+      to:
+        - operation:
+            ports: ["8081"]
+{{- end }}
+{{- end }}

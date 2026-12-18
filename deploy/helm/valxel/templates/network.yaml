@@ -87,6 +87,11 @@ spec:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: {{ $ns }}
             app: agent-session
+        {{- if .Values.sessions.eval.enabled }}
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $ns }}
+            app: eval-session    # package registries only: it has no git pass (eval-sessions.yaml)
+        {{- end }}
       toPorts:
         - ports:
             - {port: "3128", protocol: TCP}
@@ -245,7 +250,8 @@ spec:
         - namespaceSelector:
             matchLabels: {kubernetes.io/metadata.name: {{ $ns }}}
           podSelector:
-            matchLabels: {app: agent-session}
+            matchExpressions:
+              - {key: app, operator: In, values: [agent-session{{ if .Values.sessions.eval.enabled }}, eval-session{{ end }}]}
       ports:
         - {port: 3128, protocol: TCP}
   egress:
