@@ -159,10 +159,9 @@ def make_repo(services, p: dict) -> dict:
 def why_not(engine, p: dict) -> str:
     """The worker's check: a feature with an approved G4 stands behind the repository, which is its
     product's workspace's, with only the files Valxel writes there, the workflow exactly the platform's."""
-    from .provision_queue import _g4_approved
-
     state = engine._state(p.get("backed_by") or "") or {}
-    if not state or not _g4_approved(state):
+    approved = any(d.get("gate") == "g4" and d.get("decision") == "approve" for d in state.get("gate_decisions") or [])
+    if not approved:
         return f"{p.get('backed_by')!r} has no approved G4 behind {p.get('repo')}"
     product = engine.services.snapshot(state["product_id"]).product
     if p.get("repo") != repo_of(product) or p.get("workspace") != product.workspace:
@@ -305,7 +304,7 @@ def make_node(services, kind: str, after: str):
             if packet.get("step") == "setup":  # the repository exists: propose the change now
                 return Command(goto=f"cloud_access_{kind}", update={"cloud_access": {**ca_state, "wait": {}}})
             return Command(goto=after, update={"cloud_access": {**ca_state, kind: "applied", "wait": {}}})
-        from .graph.phase import event
+        from .graph_events import event
 
         return Command(goto=f"cloud_access_{kind}", update={
             "cloud_access": {**ca_state, "attempts": ca_state.get("attempts", 0) + 1, "wait": {}},
