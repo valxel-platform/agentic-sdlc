@@ -35,6 +35,10 @@ class AwsStackClient:
     def current_parameters(self, stack):
         return [p["ParameterKey"] for p in self.cfn.describe_stacks(StackName=stack)["Stacks"][0].get("Parameters", [])]
 
+    def parameters(self, stack):
+        got = self.cfn.describe_stacks(StackName=stack)["Stacks"][0].get("Parameters", [])
+        return {p["ParameterKey"]: p.get("ParameterValue", "") for p in got}
+
     def create_change_set(self, stack, name, url, params, role_arn):
         self.cfn.create_change_set(StackName=stack, ChangeSetName=name, TemplateURL=url, Parameters=params,
                                    RoleARN=role_arn, ChangeSetType="UPDATE",

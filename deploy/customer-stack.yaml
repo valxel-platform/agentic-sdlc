@@ -1060,6 +1060,7 @@ Resources:
                 Effect: Allow
                 Action: [ec2:Describe*, tag:GetResources]
                 Resource: "*"
+              # Each service a product's approved design needs (valxel_sdlc.cloud_access_flow.grant).
       Tags:
         - { Key: "valxel:workspace", Value: !Ref WorkspaceId }
 

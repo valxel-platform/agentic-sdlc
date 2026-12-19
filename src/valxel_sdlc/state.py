@@ -153,6 +153,7 @@ class FeatureState(TypedDict, total=False):
     deployments: Annotated[dict[str, dict], merge_dict]  # component -> {"env", "release", "repo", ...}
     resources: Annotated[list[dict], last]  # AWS resources G4 approved, as OpenChoreo Resources (VX-19)
     template_requests: Annotated[list[dict], last]  # G4: patterns this design repeats often enough to template
+    cloud_access: Annotated[dict, last]  # the design's AWS actions, granted per account (cloud_access_flow)
     cost_plan: Annotated[dict, last]  # what G4 approved it to cost: AWS per environment (valxel_sdlc.ops.cost)
     rollout: Annotated[dict, last]  # store apps' staged rollout: {"step", "at", "attempt", "history"}
     delivery: Annotated[dict[str, dict], merge_dict]  # wait (ci, build, dev, ...) -> latest result

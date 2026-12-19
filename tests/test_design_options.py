@@ -27,6 +27,7 @@ RESOURCES = """## ADRs
     observability: cluster and index metrics and slow logs into the platform's dashboards, with alarms
     metrics: the worker counts documents_indexed; the API counts search_performed and zero_results
     cost: dev $60, staging $120, production $410 a month
+    iam: es:CreateDomain, es:DescribeDomain, es:UpdateDomainConfig, es:DeleteDomain, es:AddTags
 """
 
 REPOS = [{"name": "acme/shp-search-worker", "role": "event-worker"}, {"name": "acme/shp-api", "role": "provider"}]
@@ -62,6 +63,16 @@ def test_it_must_keep_every_guarantee_and_say_who_provisions_it():
     assert any("one component writes it" in f for f in resources.check(two_writers, REPOS, {"aws_catalog": {}}))
     no_adr = RESOURCES.replace("product-search runs on", "search runs on")
     assert any("add an ADR naming it" in f for f in resources.check(no_adr, REPOS, {"aws_catalog": {}}))
+
+
+def test_it_names_the_actions_its_opentofu_needs_and_never_iam_or_a_wildcard():
+    assert resources.self_provisioned(RESOURCES)[0]["iam"][0] == "es:CreateDomain"
+    none = RESOURCES.replace("    iam: es:CreateDomain, es:DescribeDomain, es:UpdateDomainConfig, es:DeleteDomain, "
+                             "es:AddTags\n", "")
+    assert any("which AWS actions its OpenTofu needs" in f for f in resources.check(none, REPOS, {"aws_catalog": {}}))
+    for bad in ("es:*", "iam:PassRole", "CreateDomain"):
+        wild = RESOURCES.replace("es:AddTags", bad)
+        assert any(f"{bad}: name each action" in f for f in resources.check(wild, REPOS, {"aws_catalog": {}})), bad
 
 
 def test_g4_shows_it_and_the_coder_provisions_it_keeping_the_guarantees():

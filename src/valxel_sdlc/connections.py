@@ -257,12 +257,16 @@ class AwsConnect:
         base = f"arn:aws:iam::{account}:role/valxel/valxel-{workspace}"
         return {"deploy": f"{base}-deploy", "agents": f"{base}-agents"}
 
-    def launch_url(self, workspace: str, *, external_id: str, mode: str, region: str) -> str:
+    def launch_url(self, workspace: str, *, external_id: str, mode: str, region: str, cloud_access_repo: str = "",
+                   cloud_access_env: str = "") -> str:
         q = urlencode({"templateURL": self.template_url, "stackName": f"valxel-{workspace}",
                        "param_ValxelAccountId": self.valxel_account, "param_ValxelPrincipalArn": self.principal_arn,
                        "param_ExternalId": external_id,
                        "param_WorkspaceId": workspace, "param_Mode": mode,
-                       **({"param_GrafanaPrincipalArn": self.grafana_arn} if self.grafana_arn else {})})
+                       **({"param_GrafanaPrincipalArn": self.grafana_arn} if self.grafana_arn else {}),
+                       # Where later versions come from (cloud_access_flow): set now, so no update is needed.
+                       **({"param_CloudAccessRepo": cloud_access_repo,
+                           "param_CloudAccessEnvironment": cloud_access_env} if cloud_access_repo else {})})
         return f"https://console.aws.amazon.com/cloudformation/home?region={quote(region)}#/stacks/quickcreate?{q}"
 
     def check(self, workspace: str, *, account: str, external_id: str) -> dict:
@@ -504,7 +508,8 @@ class Connections:
             self.store.put("workspace", workspace, "", ws)
         return ws["aws_external_id"]
 
-    def aws_launch(self, workspace: str, *, mode: str, region: str, actor: str, account: str = "") -> str:
+    def aws_launch(self, workspace: str, *, mode: str, region: str, actor: str, account: str = "",
+                   environment: str = "nonprod") -> str:
         if self.aws is None:
             raise ConnectionError_("AWS connections aren't set up on this Valxel")
         if self.billing is not None:
@@ -515,7 +520,14 @@ class Connections:
                 raise ConnectionError_(why)
         if mode not in ("lite", "full"):
             raise ConnectionError_("Choose lite or full mode")
-        url = self.aws.launch_url(workspace, external_id=self.external_id(workspace, actor), mode=mode, region=region)
+        if environment not in ("nonprod", "prod"):
+            raise ConnectionError_("Is this the non-production account or the production one?")
+        # The workspace's cloud-access repository, in its GitHub org (valxel_sdlc.cloud_access_flow.repo_of).
+        org = next((c["account"] for c in self.store.list("connection", workspace)
+                    if c["tool"] == "github" and c["status"] == "connected"), "")
+        url = self.aws.launch_url(workspace, external_id=self.external_id(workspace, actor), mode=mode, region=region,
+                                  cloud_access_repo=f"{org}/{workspace}-cloud-access" if org else "",
+                                  cloud_access_env=f"cloud-access-{environment}")
         self.store.audit(workspace, actor, "connection.aws_stack_opened", {"mode": mode, "region": region})
         self._expect(workspace, "aws", account, mode=mode, actor=actor)
         return url

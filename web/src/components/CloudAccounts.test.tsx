@@ -168,7 +168,7 @@ describe("CloudAccounts", () => {
     render(<CloudAccounts s={aws} ws="acme" disabled={false} onSaved={vi.fn()} />);
     fireEvent.click(screen.getAllByText("Connect")[0]);
     expect(await screen.findByText("Sign in to AWS account 111111111111")).toBeInTheDocument();
-    expect(apiMock.awsLaunch).toHaveBeenCalledWith("acme", "full", "us-east-1", "111111111111");
+    expect(apiMock.awsLaunch).toHaveBeenCalledWith("acme", "full", "us-east-1", "111111111111", "nonprod");
   });
 
   it("offers the workspace's shared clusters first when it has them", async () => {

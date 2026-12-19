@@ -225,6 +225,12 @@ class QueuedProvisioner:
             )
         raise RuntimeError((req["result"] or {}).get("why") or (req["result"] or {}).get("error") or req["status"])
 
+    def create_cloud_access_repo(self, p: dict) -> dict:
+        """A workspace's cloud-access repository, its files and environments (valxel_sdlc.cloud_access_flow):
+        the worker checks again that an approved G4 stands behind it. The request, once submitted."""
+        return self.queue.submit(kind="cloud_access_repo", key=f"cloud-access:{p['workspace']}:{p['repo']}",
+                                 payload=p)
+
     def done(self, request_ids: list[str]) -> bool:
         return all((self.queue.get(i) or {}).get("status") in ("done", "refused", "failed") for i in request_ids)
 
@@ -247,6 +253,10 @@ def check(engine, req: dict) -> str:
         return "" if target_for(services, p.get("repo", "")) is not None else f"{p.get('repo')!r} isn't a managed repo"
     if req["kind"] == "estate_repo":
         return _estate_repo_why(engine, services, p)
+    if req["kind"] == "cloud_access_repo":  # a workspace's cloud-access repository (cloud_access_flow)
+        from .cloud_access_flow import why_not
+
+        return why_not(engine, p)
     if req["kind"] in ("governance_repo", "security_repo"):  # a new product: its product gate approved it
         return _inception_repo_why(engine, req["kind"], p)
     try:
@@ -319,7 +329,11 @@ def run_one(engine, queue: ProvisionQueue, provisioner, github) -> dict | None:
             status, result = run(engine, github, req)
             queue.finish(req["id"], status=status, result=result)
             return {**req, "status": status, "result": result, **({"why": result["why"]} if "why" in result else {})}
-        if req["kind"] in ("governance_repo", "estate_repo"):
+        if req["kind"] == "cloud_access_repo":
+            from .cloud_access_flow import make_repo
+
+            result = make_repo(engine.services, p)
+        elif req["kind"] in ("governance_repo", "estate_repo"):
             result = {
                 "result": github.create_repo(
                     repo=p["repo"], template=None, private=p["private"], description=p["description"]

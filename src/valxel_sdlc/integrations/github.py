@@ -177,6 +177,11 @@ class GitHub(Protocol):
                       event: str | None = None) -> list[dict]: ...
     # A run and who approved its environments, as GitHub recorded it (valxel_sdlc.cloud_access).
     def run_approvals(self, *, repo: str, run_id: int) -> dict: ...
+    # A cloud-access repository's environments and its prod run (valxel_sdlc.cloud_access_flow).
+    def put_environment(self, *, repo: str, name: str, reviewers: list[dict]) -> None: ...
+    def set_env_variable(self, *, repo: str, env: str, name: str, value: str) -> None: ...
+    def account_id(self, *, org: str, login: str = "", team: str = "") -> int | None: ...
+    def dispatch_workflow(self, *, repo: str, workflow: str, ref: str, inputs: dict) -> None: ...
 
 
 class StubGitHub:
@@ -197,6 +202,8 @@ class StubGitHub:
         self.ci_fail_once: set[str] = set()  # tests: repos whose first PR commit fails CI
         self.dispatches: list[dict] = []
         self.approvals: dict[tuple[str, int], dict] = {}  # (repo, run id) -> {head_sha, approvals}
+        self.account_ids: dict[str, int] = {}  # login or org/team -> GitHub's id
+        self.workflow_dispatches: list[dict] = []
         # Performance tests the tool asks for: the template's job reports this result.
         self.perf_contexts = ("perf-smoke / report", "performance / report")
         self.perf_result = "success"
@@ -385,6 +392,19 @@ class StubGitHub:
 
     def run_approvals(self, *, repo, run_id) -> dict:
         return dict(self.approvals.get((repo, int(run_id))) or {"head_sha": "", "approvals": []})
+
+    def put_environment(self, *, repo, name, reviewers) -> None:
+        self._repo(repo, "put_environment").setdefault("environments", {})[name] = {
+            "reviewers": list(reviewers), "branches": ["main"], "variables": {}}
+
+    def set_env_variable(self, *, repo, env, name, value) -> None:
+        self._repo(repo, "set_env_variable")["environments"][env]["variables"][name] = value
+
+    def account_id(self, *, org, login="", team="") -> int | None:
+        return self.account_ids.get(f"{org}/{team}" if team else login.lower())
+
+    def dispatch_workflow(self, *, repo, workflow, ref, inputs) -> None:
+        self.workflow_dispatches.append({"repo": repo, "workflow": workflow, "ref": ref, "inputs": dict(inputs)})
 
     def dispatch(self, *, repo, event_type, payload) -> None:
         with self._lock:
@@ -675,10 +695,41 @@ class GitHubRest:
             jobs = (self._call("GET", repo, f"/actions/runs/{r['id']}/jobs?per_page=100", ok404=True) or {}).get("jobs") or []
             out.append({"id": r["id"], "name": r.get("name", ""), "display_title": r.get("display_title", ""),
                         "event": r.get("event", ""), "status": r.get("status", ""), "created_at": r.get("created_at"),
+                        "conclusion": r.get("conclusion") or "", "head_sha": r.get("head_sha", ""),
                         "updated_at": r.get("updated_at"),
                         "jobs": [{"started_at": j.get("started_at"), "completed_at": j.get("completed_at"),
                                   "labels": j.get("labels") or []} for j in jobs]})
         return out
+
+    def put_environment(self, *, repo, name, reviewers) -> None:
+        """An environment only `main` deploys to, waiting for one of `reviewers` ([{type: User|Team, id}])."""
+        self._call("PUT", repo, f"/environments/{quote(name)}", {
+            "reviewers": reviewers, "prevent_self_review": False,
+            "deployment_branch_policy": {"protected_branches": False, "custom_branch_policies": True}})
+        try:
+            self._call("POST", repo, f"/environments/{quote(name)}/deployment-branch-policies",
+                       {"name": "main", "type": "branch"})
+        except GitHubError as exc:
+            if exc.status not in (303, 409, 422):  # there already
+                raise
+
+    def set_env_variable(self, *, repo, env, name, value) -> None:
+        try:
+            self._call("POST", repo, f"/environments/{quote(env)}/variables", {"name": name, "value": value})
+        except GitHubError as exc:
+            if exc.status != 409:
+                raise
+            self._call("PATCH", repo, f"/environments/{quote(env)}/variables/{quote(name)}",
+                       {"name": name, "value": value})
+
+    def account_id(self, *, org, login="", team="") -> int | None:
+        """GitHub's id for a person or a team: what an environment's reviewers are named by."""
+        path = f"/orgs/{quote(org)}/teams/{quote(team)}" if team else f"/users/{quote(login)}"
+        got = self._abs("GET", org, path, ok404=True)
+        return int(got["id"]) if got and got.get("id") else None
+
+    def dispatch_workflow(self, *, repo, workflow, ref, inputs) -> None:
+        self._call("POST", repo, f"/actions/workflows/{quote(workflow)}/dispatches", {"ref": ref, "inputs": inputs})
 
     def run_approvals(self, *, repo, run_id) -> dict:
         """The run's commit and its environment approvals: [{login, state, environments}]."""

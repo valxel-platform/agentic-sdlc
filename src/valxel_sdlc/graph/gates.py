@@ -201,6 +201,10 @@ def make_gate(gate: str, services):
                 # G6 approves binding them in production.
                 "aws_resources": (aws_summary(services, state, snap, ref)
                                   if gate in ("g4", "g6") and lane_id == state["product_id"] else None),
+                # Approving G4 approves these AWS actions for the design's own services, granted in the
+                # workspace's cloud-access repository after an approval in GitHub (cloud_access_flow).
+                "aws_access": (_aws_access(services.artifacts.load(ref))
+                               if gate == "g4" and ref and lane_id == state["product_id"] else []),
                 "design_review": review,
                 # G6 sees each screen built in staging beside the mockup G3 approved (valxel_sdlc.screens).
                 "screens": (__import__("valxel_sdlc.screens", fromlist=["g6"]).g6(state) if gate == "g6" else None),
@@ -539,9 +543,12 @@ def make_gate(gate: str, services):
             update["release"] = release
             if release["production"] or release.get("flag_on"):
                 record_change(services, release_record_for(state, update, records, approvers), update, gate)
+        if gate == "g6" and (state.get("cloud_access") or {}).get("nonprod") == "applied":
+            return Command(goto="cloud_access_prod", update=update)  # its AWS actions, in prod (cloud_access_flow)
         return Command(goto="production_wait" if gate == "g6" else approve_target(gate, state), update=update)
 
-    dest = ("production_wait",) if gate == "g6" else (tuple(target) if isinstance(target, list) else (target,))
+    dest = (("production_wait", "cloud_access_prod") if gate == "g6"
+            else (tuple(target) if isinstance(target, list) else (target,)))
     return gate_node, (*dest, phase, END)
 
 
@@ -961,3 +968,9 @@ def _propose_calls(services, state, ref) -> dict:
     if out.get("url"):
         return event("g4", "mesh_calls_proposed", out["url"], calls=len(out["calls"]))
     return event("g4", "mesh_calls_unchanged", out.get("why") or "the security repo already allows them")
+
+
+def _aws_access(hld: str) -> list[dict]:
+    from ..cloud_access_flow import g4_view
+
+    return g4_view(hld)

@@ -216,6 +216,19 @@ describe("WorkspacePage people tab", () => {
     vi.mocked(api.workspace).mockResolvedValue(fixture);
   }
 
+  it("offers the signed-in person to link their own GitHub account, and shows who has", async () => {
+    const fx = workspaceFixture();
+    fx.members = fx.members.map((m) => (m.github_login === "sam" ? { ...m, github_id: 7 } : m));
+    mockWorkspace(fx);
+    renderWorkspace();
+    expect(await screen.findByRole("link", { name: "Link your GitHub account" })).toHaveAttribute(
+      "href",
+      "/api/me/github/link",
+    );
+    expect(screen.getAllByRole("link", { name: "Link your GitHub account" })).toHaveLength(1); // only my row
+    expect(screen.getByText(/@sam · GitHub linked/)).toBeInTheDocument();
+  });
+
   it("renders nothing while loading and an alert on load error", async () => {
     let resolve!: (v: WorkspaceView) => void;
     vi.mocked(api.workspace).mockReturnValue(

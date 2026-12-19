@@ -342,6 +342,8 @@ export interface PendingItem {
   quality?: { suites: QualitySuite[]; waivers: Waiver[] } | null;
   new_repos?: RepoPlan[];
   aws_resources?: AwsResources | null;
+  /** At G4: the AWS actions the design's own services need, granted after an approval in GitHub. */
+  aws_access?: { service: string; type: string; actions: string[]; careful: string[] }[];
   // At G6: the traceability matrix. When it blocks, approving needs an override and its reason.
   traceability?: ReleaseTraceability | null;
   // At a shared lane's G6: each release candidate, and whether its workflow published it.
@@ -963,6 +965,8 @@ export interface Member {
   name: string;
   email: string;
   github_login: string;
+  /** Set when the person linked their own GitHub account through GitHub: their approvals there count. */
+  github_id?: number;
   role: Role;
   products: string[];
   status: "invited" | "active" | "suspended";
@@ -2242,10 +2246,17 @@ export const api = {
       { gates },
     ),
   connections: (ws: string) => request<ToolRow[]>("GET", `/workspaces/${encodeURIComponent(ws)}/connections`),
-  awsLaunch: (ws: string, mode: string, region: string, account = "") =>
+  /** `environment`: which of the product's accounts this is, so its stack names its cloud-access environment. */
+  awsLaunch: (
+    ws: string,
+    mode: string,
+    region: string,
+    account = "",
+    environment: "nonprod" | "prod" = "nonprod",
+  ) =>
     request<{ url: string; mode: string; sign_in?: string }>(
       "GET",
-      `/workspaces/${encodeURIComponent(ws)}/connections/aws/launch?mode=${mode}&region=${encodeURIComponent(region)}${account ? `&account=${encodeURIComponent(account)}` : ""}`,
+      `/workspaces/${encodeURIComponent(ws)}/connections/aws/launch?mode=${mode}&region=${encodeURIComponent(region)}${account ? `&account=${encodeURIComponent(account)}` : ""}${environment === "prod" ? "&environment=prod" : ""}`,
     ),
   awsCheck: (ws: string, account: string, mode: string) =>
     request<Connection>("POST", `/workspaces/${encodeURIComponent(ws)}/connections/aws/check`, {

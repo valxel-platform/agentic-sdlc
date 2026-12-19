@@ -1155,6 +1155,28 @@ export function DecisionPanel({
         </div>
       )}
 
+      {(item.aws_access ?? []).length > 0 && (
+        <div>
+          <h3>AWS permissions it needs</h3>
+          <p className="small muted">
+            Approving lets Valxel propose these in your cloud-access repository. Each account then waits for
+            an approval in GitHub: a G4 approver for non-production, a G6 approver for production.
+          </p>
+          <ul aria-label="AWS permissions it needs">
+            {(item.aws_access ?? []).map((a) => (
+              <li key={a.service}>
+                <strong>{a.service}</strong> ({a.type}): <code>{a.actions.join(", ")}</code>
+                {a.careful.length > 0 && (
+                  <span className="chip warn" role="note">
+                    Reads data or uses keys: {a.careful.join(", ")}
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       {item.aws_resources && item.aws_resources.resources.length > 0 && (
         <div>
           <h3>

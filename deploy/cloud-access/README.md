@@ -12,7 +12,7 @@ versions".
 | --- | --- |
 | `aws/nonprod.yaml` | The non-prod account's copy: `valxel cloud-access render` with that account's settings locked |
 | `aws/prod.yaml` | The prod account's copy: the same template, prod's settings |
-| `.github/workflows/cloud-access.yml` | `workflow.yml` from this folder |
+| `.github/workflows/cloud-access.yml` | `src/valxel_sdlc/cloud_access_workflow.yml`, written there when the repository is set up |
 
 Its GitHub environments:
 
@@ -25,9 +25,17 @@ Prevent self-review is off: the approver isn't the one who wrote the change (an 
 
 ## How a change goes
 
-1. A design needs a permission the stack doesn't give. The change is a pull request changing both
-   copies. `valxel cloud-access review` writes in it what changes, careful items first: who may use a
-   role, IAM itself, a limit, reading data, anything not limited to the workspace's tag.
+The pipeline does all of this (`valxel_sdlc.cloud_access_flow`); `valxel cloud-access` does each
+step by hand.
+
+0. The first time a design needs it, the provisioning worker makes the repository, behind the
+   approved G4. Each account's stack must name it: connecting from inception fills in
+   `CloudAccessRepo` and `CloudAccessEnvironment`; an account connected before needs those two set
+   once, and G4's wait says so.
+1. A design names the actions its own services need (`iam:` lines). G4 shows them, marking the ones
+   that read data. After G4, Valxel commits them to both copies as a pull request and merges it. Its
+   review lists what changes, careful items first: who may use a role, IAM itself, a limit, reading
+   data, anything not limited to the workspace's tag.
 2. Merged, the workflow's non-prod job waits for its environment's approval. The G4 approver approves
    in GitHub, where GitHub shows the commit. The job uploads `aws/nonprod.yaml` to the non-prod
    bucket, named by its SHA-256.

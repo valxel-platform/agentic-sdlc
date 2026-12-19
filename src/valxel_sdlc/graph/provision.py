@@ -52,6 +52,11 @@ def make_provision(services):
     """Create the repos G4 approved, on the golden path, before planning assigns work to them."""
 
     def provision(state: FeatureState) -> Command:
+        if (state.get("cloud_access") or {}).get("nonprod") is None:  # the design's AWS actions first
+            return Command(goto="cloud_access_nonprod")
+        return make_repos(state)
+
+    def make_repos(state: FeatureState) -> Command:
         plans = repo_plans(services, state)
         if not plans:
             return Command(goto="plan")
@@ -101,7 +106,7 @@ def make_provision(services):
                                             "events": events + [event("provision", "resolved", d["feedback"],
                                                                       approver=d["approver"])]})
 
-    return provision, ("plan", "provision", "provision_wait", END)
+    return provision, ("plan", "provision", "provision_wait", "cloud_access_nonprod", END)
 
 
 def make_provision_wait(services):
