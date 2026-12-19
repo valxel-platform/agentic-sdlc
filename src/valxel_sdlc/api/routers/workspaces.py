@@ -297,6 +297,48 @@ def build(ctx: SimpleNamespace) -> APIRouter:
             raise HTTPException(404, "Connections are off")
         return c
 
+    # --- linking a person's own GitHub account (valxel_sdlc.cloud_access: approvals in GitHub count) ---
+    @api.get("/me/github/link")
+    def link_github(request: Request, user: User = Depends(current_user)) -> RedirectResponse:
+        """To GitHub's consent page; back to /me/github/callback with the account GitHub confirms."""
+        import secrets as _secrets
+        import time as _time
+
+        from ...connections import ConnectionError_
+
+        c = conns()
+        if c.github is None:
+            raise HTTPException(409, "Linking GitHub isn't set up on this Valxel")
+        state = signer.dumps({"link": user.login, "n": _secrets.token_urlsafe(8), "exp": int(_time.time()) + 900})
+        back = str(request.url_for("linked_github"))
+        try:
+            return RedirectResponse(c.github.link_url(state, back), status_code=302)
+        except ConnectionError_ as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+    @api.get("/me/github/callback", name="linked_github")
+    def linked_github(state: str = "", code: str = "", user: User = Depends(current_user)) -> RedirectResponse:
+        """GitHub's redirect: the account must be the one this person just consented with."""
+        import time as _time
+        from urllib.parse import quote as q
+
+        from ...connections import ConnectionError_
+        from ...workspaces import WorkspaceError
+
+        st = signer.loads(state) or {}
+        if st.get("link") != user.login or int(st.get("exp") or 0) < _time.time():
+            return RedirectResponse("/workspaces?error=" + q("That link expired or was started by someone else; "
+                                                           "link GitHub again"), status_code=302)
+        try:
+            got = conns().github.who(code)
+            if user.idp == "github" and got["login"].lower() != user.login.lower():
+                raise WorkspaceError(f"You signed in to Valxel as {user.login} on GitHub: link that account, "
+                                     f"not {got['login']}")
+            wsx().link_github(login=user.login, email=user.email, github_login=got["login"], github_id=got["id"])
+        except (ConnectionError_, WorkspaceError) as exc:
+            return RedirectResponse("/workspaces?error=" + q(str(exc)), status_code=302)
+        return RedirectResponse("/workspaces?note=" + q(f"Linked your GitHub account {got['login']}"), status_code=302)
+
     @api.get("/cloud/onboarding")
     def cloud_onboarding(product: str = "", workspace: str = "", user: User = Depends(current_user)) -> dict:
         """How to get a new product's cloud accounts ready: the installation's cloud, its sign-up and

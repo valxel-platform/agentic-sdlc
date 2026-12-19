@@ -51,6 +51,8 @@ class FakeGitHub:
             assert form["client_id"][0] in ("Iv1.d", "Iv1.p")
             return Resp({"access_token": self.codes.get(form["code"][0], "")})
         token = req.headers["Authorization"].split(" ", 1)[1]
+        if url.path == "/user":
+            return Resp({"ghu_asha": {"login": "asha-gh", "id": 4242}}.get(token, {}))
         if url.path == "/user/installations":
             return Resp({"installations": [self.installs[i] for i in self.mine.get(token, [])]})
         if url.path.startswith("/user/installations/") and url.path.endswith("/repositories"):
@@ -254,3 +256,27 @@ def test_installs_need_the_apps_settings(engine):
     full = {"VALXEL_GITHUB_APP_SLUG": "valxel", "VALXEL_GITHUB_APP_ID": "1", "VALXEL_GITHUB_APP_CLIENT_ID": "c",
             "VALXEL_GITHUB_APP_CLIENT_SECRET": "s"}
     assert GitHubAppSettings.from_env("delivery", env=full).slug == "valxel"
+
+
+def test_a_person_links_only_their_own_github_account_through_github(client, engine):
+    """An approval in GitHub counts only from a linked account (valxel_sdlc.cloud_access): the account
+    is GitHub's answer to the signed-in person's own consent, never typed in, and never another's."""
+    r = client.get("/api/me/github/link", follow_redirects=False)
+    url = urlparse(r.headers["location"])
+    assert (url.netloc, url.path) == ("github.com", "/login/oauth/authorize")
+    q = parse_qs(url.query)
+    assert q["client_id"] == ["Iv1.d"] and q["redirect_uri"][0].endswith("/api/me/github/callback")
+    state = q["state"][0]
+    # Ben can't finish Asha's link, and a forged state does nothing.
+    _, token = engine.services.workspaces.invite(WS, {"github_login": "ben"}, role="member", actor="asha")
+    engine.services.workspaces.accept(WS, token, login="ben")
+    client.post("/api/auth/dev-login", json={"login": "ben"})
+    r = client.get("/api/me/github/callback", params={"state": state, "code": "code-asha"}, follow_redirects=False)
+    assert "started by someone else" in parse_qs(urlparse(r.headers["location"]).query)["error"][0]
+    client.post("/api/auth/dev-login", json={"login": "asha", "email": "asha@farm.example"})
+    r = client.get("/api/me/github/callback", params={"state": "forged", "code": "code-asha"}, follow_redirects=False)
+    assert "error" in parse_qs(urlparse(r.headers["location"]).query)
+    r = client.get("/api/me/github/callback", params={"state": state, "code": "code-asha"}, follow_redirects=False)
+    assert "Linked your GitHub account asha-gh" in parse_qs(urlparse(r.headers["location"]).query)["note"][0]
+    asha = next(m for m in engine.services.workspaces.members(WS) if m["email"] == "asha@farm.example")
+    assert (asha["github_login"], asha["github_id"]) == ("asha-gh", 4242)

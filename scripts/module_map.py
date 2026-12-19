@@ -343,7 +343,7 @@ CAPS = [
         "integ",
         "Integrations",
         "GitHub, OpenChoreo, feature flags, work tracking, packages, MCP servers, and tool connections through OAuth.",
-        ["integrations", "integrations.*", "oauth_connections", "connections"],
+        ["integrations", "integrations.*", "oauth_connections", "connections", "cloud_access"],
     ),
     (
         "core",

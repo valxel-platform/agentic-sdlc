@@ -1,0 +1,97 @@
+# The cloud-access repository's one workflow (.github/workflows/cloud-access.yml there): it uploads
+# an approved version of the connect stack to each AWS account's cloud-access bucket, nothing else.
+# Valxel applies it from there (valxel_sdlc.cloud_access). See deploy/cloud-access/README.md.
+#
+#   Non-prod  Merging a change to aws/nonprod.yaml starts it. It waits for the approval its
+#             environment requires (the feature's G4 approver, in GitHub) before it uploads.
+#   Prod      Valxel starts it at G6 for the commit non-prod applied. It waits for the approval its
+#             environment requires (the G6 approver), checks that non-prod applied that commit and
+#             that prod's copy differs from non-prod's only in its locked settings, then uploads.
+#
+# Each environment has these variables: AWS_REGION, UPLOAD_ROLE_ARN and CLOUD_ACCESS_BUCKET (the
+# stack's UploadRoleArn and CloudAccessBucketName outputs). No secret: GitHub's OIDC token is the
+# only credential, and the account's upload role trusts only this repository in that environment.
+name: cloud-access
+run-name: cloud-access ${{ inputs.commit || github.sha }}
+
+on:
+  push:
+    branches: [main]
+    paths: ["aws/nonprod.yaml"]
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: The commit non-prod applied (40 characters)
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloud-access-${{ github.event_name }}
+  cancel-in-progress: false
+
+jobs:
+  nonprod:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    environment: cloud-access-nonprod
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ vars.UPLOAD_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: Upload the version
+        env:
+          BUCKET: ${{ vars.CLOUD_ACCESS_BUCKET }}
+        run: |
+          key="stacks/$(sha256sum aws/nonprod.yaml | cut -d' ' -f1).yaml"
+          aws s3api put-object --bucket "$BUCKET" --key "$key" --body aws/nonprod.yaml --if-none-match '*' \
+            || aws s3api head-object --bucket "$BUCKET" --key "$key"  # already there: the same file
+          echo "Uploaded $key"
+
+  prod:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: cloud-access-prod
+    permissions:
+      contents: read
+      id-token: write
+      statuses: read
+    steps:
+      - name: The commit is one
+        env:
+          COMMIT: ${{ inputs.commit }}
+        run: '[[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "Not a commit: $COMMIT"; exit 1; }'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+      - name: Non-prod applied this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          n=$(gh api "repos/$GITHUB_REPOSITORY/commits/$COMMIT/statuses" \
+                --jq '[.[] | select(.context == "cloud-access / nonprod" and .state == "success")] | length')
+          [ "$n" -gt 0 ] || { echo "Non-prod hasn't applied $COMMIT yet"; exit 1; }
+      - name: Prod's copy is non-prod's, with its own settings
+        run: diff <(sed '/^Rules:/,$d' aws/nonprod.yaml) <(sed '/^Rules:/,$d' aws/prod.yaml)
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ vars.UPLOAD_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: Upload the version
+        env:
+          BUCKET: ${{ vars.CLOUD_ACCESS_BUCKET }}
+        run: |
+          key="stacks/$(sha256sum aws/prod.yaml | cut -d' ' -f1).yaml"
+          aws s3api put-object --bucket "$BUCKET" --key "$key" --body aws/prod.yaml --if-none-match '*' \
+            || aws s3api head-object --bucket "$BUCKET" --key "$key"
+          echo "Uploaded $key"

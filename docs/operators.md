@@ -376,6 +376,18 @@ How it behaves:
   updates it (it keeps working meanwhile). A plane's build Job assumes the deploy role with the
   external ID from a Secret made for that run and deleted after it. Host the template where the
   console can read it and set `VALXEL_AWS_STACK_TEMPLATE_URL`.
+
+  From version 6 the customer updates the stack by hand once more, and never again: each later
+  version is a file in the workspace's cloud-access repository, approved in GitHub by the gate's
+  approver, uploaded only by that repository's GitHub environment to the account's cloud-access
+  bucket, and applied by `valxel cloud-access apply` (the provisioning worker) through the stack's
+  updater role, which can make a change set only from that bucket and only as the stack's
+  CloudFormation execution role. The stack also makes an IAM Access Analyzer, which flags any
+  role someone outside the account can use. Setup and the four checks to run once in a test
+  account: `deploy/cloud-access/README.md`. Approvers who sign in with something other than
+  GitHub link their GitHub account once (`/api/me/github/link`, through the Delivery App's OAuth
+  client: add `<base URL>/api/me/github/callback` to the App's callback URLs); an approval in
+  GitHub counts only from a linked account.
 - **Jira, Lucid, Sentry and PagerDuty** connect through the vendor's own consent screen
   (`src/valxel_sdlc/oauth_connections.py`). Whoever runs Valxel registers one OAuth client with
   each vendor, with the redirect URL `<VALXEL_PUBLIC_URL>/api/connections/oauth/callback`. For
