@@ -1,7 +1,7 @@
 import type { AwsResources, SelfProvisioned } from "../api";
 
 const VERB: Record<string, string> = { read: "reads", write: "writes", delete: "deletes" };
-const usd = (n: number) => `$${n.toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
+const usd = (n: number) => `$${n.toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
 
 type Firing = NonNullable<import("../api").PendingItem["alarms_firing"]>;
 
@@ -30,6 +30,11 @@ export function AwsResourcesTable({ aws }: { aws: AwsResources }) {
   const envs = Object.keys(aws.monthly_usd);
   return (
     <div className="aws-resources">
+      <p>
+        Estimated {aws.cloud_name || "AWS"} infrastructure across all environments:{" "}
+        <strong>{usd(Object.values(aws.monthly_usd).reduce((a, b) => a + b, 0))} USD per month</strong>.
+        Excludes agent costs and self-provisioned services.
+      </p>
       <table className="quality">
         <thead>
           <tr>
@@ -59,7 +64,8 @@ export function AwsResourcesTable({ aws }: { aws: AwsResources }) {
               </td>
               {envs.map((e) => (
                 <td key={e} className="small">
-                  {r.sizes[e]}, {usd(r.monthly_usd[e])}/mo
+                  {r.sizes[e] ? `${r.sizes[e]}, ` : ""}
+                  {usd(r.monthly_usd[e])}/mo
                 </td>
               ))}
             </tr>
@@ -79,7 +85,8 @@ export function AwsResourcesTable({ aws }: { aws: AwsResources }) {
         </tfoot>
       </table>
       <p className="small muted">
-        In {aws.region || "the product's region"}, each environment in its own AWS account. {aws.note}
+        In {aws.region || "the product's region"}
+        {aws.cloud && aws.cloud !== "aws" ? "." : ", each environment in its own AWS account."} {aws.note}
       </p>
       {aws.resources.some((r) => r.alarms && r.alarms.length > 0) && (
         <p className="small muted">

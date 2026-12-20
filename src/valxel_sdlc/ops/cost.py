@@ -24,7 +24,7 @@ import threading
 from datetime import datetime, timedelta, timezone
 
 from ..cloud.ports import CostSource  # noqa: F401 - the port (ADR 0010), re-exported
-from .cost_plan import plan_from_g4  # noqa: F401  (the core's; re-exported)
+from .cost_plan import monthly, plan_from_g4  # noqa: F401  (the core's; re-exported)
 
 CATEGORY = "cost"
 DAYS_PER_MONTH = 30.0
@@ -225,8 +225,10 @@ def review(plan: dict, *, feature_id: str, product_id: str, released: datetime, 
     """Compare actuals with the plan. aws_actual: env -> service -> USD over the window;
     compute_*: production component -> USD over the window before and after release."""
     findings = []
+    provider = plan.get("provider", "aws")
+    label = {"aws": "AWS", "azure": "Azure", "gcp": "Google Cloud"}.get(provider, provider)
     aws = {}
-    for env, approved in sorted((plan.get("aws_monthly_usd") or {}).items()):
+    for env, approved in sorted(monthly(plan).items()):
         spent = round(sum((aws_actual.get(env) or {}).values()), 4)
         projected = round(spent / window_days * DAYS_PER_MONTH, 2) if window_days else 0.0
         aws[env] = {"approved_monthly_usd": approved, "spent_usd": spent, "projected_monthly_usd": projected,
@@ -235,9 +237,10 @@ def review(plan: dict, *, feature_id: str, product_id: str, released: datetime, 
         if over > floor_usd and projected > approved * (1 + tolerance):
             ratio = projected / approved if approved else None
             findings.append({
-                "kind": "aws", "env": env, "approved_monthly_usd": approved, "projected_monthly_usd": projected,
+                "kind": provider, "env": env, "approved_monthly_usd": approved, "projected_monthly_usd": projected,
                 "severity": "sev2" if env == "production" and (ratio is None or ratio >= 2) else "sev3",
-                "text": (f"AWS services in {env} run at ${projected:,.2f}/month against ${approved:,.2f} approved at G4"
+                "text": (f"{label} services in {env} run at ${projected:,.2f}/month "
+                         f"against ${approved:,.2f} approved at G4"
                          + (f" ({ratio:.1f}x)" if ratio else " (none approved)"))})
     compute = {}
     for comp in sorted(set(compute_before) | set(compute_after)):
@@ -260,7 +263,7 @@ def signals(rv: dict, *, title: str = "", repo_of=lambda c: c) -> list[dict]:
     """One cost signal per finding, in the shared signal shape."""
     out = []
     for f in rv["findings"]:
-        scope = f.get("component") or f"aws-{f['env']}"
+        scope = f.get("component") or f"{f['kind']}-{f['env']}"
         out.append({
             "source": "cost-review", "category": CATEGORY, "resolves": False, "status": "firing",
             "product_id": rv["product_id"], "component": repo_of(f["component"]) if f.get("component") else "",

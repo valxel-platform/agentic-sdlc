@@ -132,9 +132,23 @@ def _build_cost(services, state: FeatureState) -> dict | None:
 
 
 def aws_summary(services, state: FeatureState, snap, ref) -> dict | None:
-    """G4 and G6 see the AWS services, each component's access and the cost per environment (VX-19)."""
+    """G4 and G6 see the cloud services, each component's access and the cost per environment (VX-19)."""
     from .. import resources
 
+    # G6's ref is the release document. Read the approved prices, even after catalog changes.
+    artifacts = state.get("artifacts") or {}
+    if ref and ref == artifacts.get("REL"):
+        from ..ops.cost_plan import normalized
+
+        ref = artifacts.get("HLD")
+        if state.get("cost_plan"):
+            plan = normalized(state["cost_plan"])
+            rows = [{**{"access": {}, "sizes": {}, "service": r["type"]}, **r} for r in plan.get("resources", [])]
+            return {"resources": rows, "monthly_usd": plan["monthly_usd"],
+                    "self_provisioned": plan.get("self_provisioned") or [],
+                    "cloud": plan["provider"], "cloud_name": resources.cloud_name({"cloud": plan["provider"]}),
+                    "accounts": plan.get("accounts", {}), "region": plan["region"],
+                    "note": "Indicative catalog estimate approved at G4."}
     if not ref or not snap.aws_catalog:
         return None
     rt = snap.product.runtime or {}

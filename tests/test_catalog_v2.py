@@ -135,3 +135,18 @@ def test_the_catalog_is_found_under_either_name():
     files = {"platform/catalog.yaml": "new"}
     assert resources.read_catalog(files.get, "platform/aws-resources.yaml") == "new"
     assert resources.read_catalog({}.get, "catalog.yaml") == ""
+
+
+@pytest.mark.parametrize("cloud,service", [("gcp", "Firestore"), ("azure", "Azure Cosmos DB")])
+def test_cloud_catalog_items_become_approved_recurring_costs(cloud, service):
+    from valxel_sdlc.ops.cost_plan import plan_from_g4
+
+    catalog = resources.load_catalog(TEXT, cloud)
+    doc = hld("- field-state: key-value-table; partition_key=field_id\n  reads, writes: farm-api")
+    summary = resources.summary(doc, catalog, ["dev", "production"], {"provider": cloud})
+    plan = plan_from_g4(summary, {"cost_usd": 99}, "architect")
+    assert plan["provider"] == cloud and plan["approved_by"] == "architect"
+    assert plan["resources"][0]["service"].startswith(service)
+    assert plan["monthly_usd"] == plan["resources"][0]["monthly_usd"]
+    assert plan["monthly_usd"]["production"] == {"gcp": 50, "azure": 60}[cloud]
+    assert plan["build_usd_at_g4"] == 99
