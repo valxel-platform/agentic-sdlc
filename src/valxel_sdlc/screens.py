@@ -53,6 +53,7 @@ def wanted(services, state: dict) -> list[dict]:
         parse_screen_kinds,
         parse_screen_routes,
         parse_screens,
+        section,
     )
 
     ref = (state.get("artifacts") or {}).get("UX")
@@ -60,7 +61,9 @@ def wanted(services, state: dict) -> list[dict]:
         return []
     ux = services.artifacts.load(ref)
     names, apps, routes, kinds = parse_screens(ux), parse_screen_apps(ux), parse_screen_routes(ux), parse_screen_kinds(ux)
-    return [{"id": s, "name": n, "app": apps.get(s, ""), "route": routes.get(s, ""), "kind": kinds.get(s, "")}
+    expected = set(re.findall(r"^[-*]\s+(S\d+):\s+\S", section(ux, "Visual changes"), re.M))
+    return [{"id": s, **({"expected_change": True} if s in expected else {}), "name": n,
+             "app": apps.get(s, ""), "route": routes.get(s, ""), "kind": kinds.get(s, "")}
             for s, n in names.items()]
 
 
@@ -106,6 +109,25 @@ def result(suite: str, stage: str, target: dict, summary: str, state: str, url: 
     msg = "; ".join(x for x in (f"not visited: {', '.join(missing)}" if missing else "",
                                 f"didn't load: {', '.join(broken)}" if broken else "") if x)
     st = "failed" if (state == "failure" and not findings) or missing or broken else "passed"
+    # Keep visual findings separate from axe when deciding whether a page loaded.
+    expected = {s["id"] for s in target.get("screens", []) if isinstance(s, dict) and s.get("expected_change")}
+    pattern = r"^- (S\d+) visual (desktop|phone) (missing|\d{1,3}\.\d{2} [\w./-]+\.png)$"
+    for sid, width, value in re.findall(pattern, summary or "", re.M):
+        shot = shots.get(sid)
+        if not shot:
+            continue
+        info = shot.setdefault("visual", {})
+        if value == "missing":
+            info[width] = {"status": "missing"}
+            continue
+        pct, path = value.split()
+        if path != f"{target.get('feature_id')}/{stage}/{sid}-{width}-diff.png" or float(pct) > 100:
+            continue
+        info[width] = {"status": "expected" if sid in expected else "unexpected", "percent": float(pct)}
+        shot[f"{width}-diff"] = path
+        if sid not in expected:
+            findings.append(Finding(suite=suite, tool="visual", rule="visual-change", severity="medium",
+                                    repo=target["repo"], title=f"{sid}: {width} changed by {pct}%", url=url))
     return SuiteResult(suite=suite, kind="security", stage=stage, state=st, repo=target["repo"], url=url, message=msg,
                        findings=findings, details={"screens": shots, "missing": missing})
 

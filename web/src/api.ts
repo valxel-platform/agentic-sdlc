@@ -171,7 +171,15 @@ export interface ScreensAtRelease {
     id: string;
     name: string;
     app: string;
-    staging?: { route?: string; result?: string; desktop?: string; phone?: string };
+    staging?: {
+      route?: string;
+      result?: string;
+      desktop?: string;
+      phone?: string;
+      visual?: Partial<
+        Record<"desktop" | "phone", { status: "missing" | "expected" | "unexpected"; percent?: number }>
+      >;
+    };
     violations: { fingerprint?: string; rule: string; severity: string; title: string }[];
   }[];
 }
