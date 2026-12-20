@@ -300,3 +300,49 @@ def test_the_webhook_labels_a_closed_pr_and_the_pr_a_revert_undoes(monkeypatch, 
     client.post("/api/auth/dev-login", json={"login": "po", "teams": ["acme-farm/product-owners"]})
     r = client.get("/api/independent-reviews/accuracy", params={"product_id": "FARM"})
     assert r.status_code == 200 and r.json()["all"]["miss"] == 1
+
+
+# --------------------------------------------------------------------------- coverage
+
+def test_coverage_counts_files_past_the_cap_and_files_github_wouldnt_show():
+    from valxel_sdlc.independent_review import DIFF_CAP, coverage
+
+    files = [{"path": "src/a.py", "status": "modified", "patch": "+x\n"},
+             {"path": "src/huge.py", "status": "modified", "patch": ""},  # too large for GitHub to show
+             {"path": "logo.png", "status": "added", "patch": ""},  # binary: nothing to read
+             {"path": "old.py", "status": "renamed", "patch": "", "changes": 0},  # a rename: nothing to read
+             {"path": "src/gone.py", "status": "removed", "patch": ""},
+             {"path": "src/big.py", "status": "modified", "patch": "+" + "y" * DIFF_CAP}]  # past the cap
+    cov = coverage(files)
+    assert cov["unread"] == ["src/huge.py", "src/big.py"] and cov["total"] == 6 and cov["reviewed"] == 4
+
+
+def test_files_it_couldnt_read_make_an_approval_incomplete(services, monkeypatch):
+    from valxel_sdlc.independent_review import DIFF_CAP
+
+    answer(services, monkeypatch, {"verdict": "approve", "summary": "Looks fine.", "findings": []})
+    number = open_pr(services, {"src/fields.py": "x = 1", "src/auth/big.py": "y" * DIFF_CAP}, branch="c1")
+    run(services, number)
+    status = services.github.statuses[-1]
+    assert status["state"] == "failure" and status["description"].startswith("Incomplete")
+    assert "1 of 2 files not reviewed" in status["description"]
+    rec = services.cluster.get(ir.key(REPO, number))
+    assert rec["coverage"]["unread"] == ["src/auth/big.py"]
+
+
+def test_a_change_whose_files_cant_be_read_isnt_passed(services, monkeypatch):
+    seen = answer(services, monkeypatch, {"verdict": "approve", "summary": "s", "findings": []})
+    number = open_pr(services, {"a.py": "x"}, branch="c2")
+    monkeypatch.setattr(services.github, "pr_patches", lambda *, repo, number: None)
+    run(services, number)
+    assert services.github.statuses[-1]["state"] == "failure" and not seen
+
+
+def test_an_incomplete_review_is_neither_a_catch_nor_a_false_alarm(services, monkeypatch):
+    from valxel_sdlc.independent_review import DIFF_CAP
+
+    answer(services, monkeypatch, {"verdict": "approve", "summary": "s", "findings": []})
+    number = open_pr(services, {"src/a.py": "x", "src/b.py": "y" * DIFF_CAP}, branch="c3")
+    run(services, number)
+    assert [v["state"] for v in ir._case(services, REPO, number).ctx["verdicts"]] == ["incomplete"]
+    assert ir.closed(services, REPO, number, merged=True) == "unreviewed"

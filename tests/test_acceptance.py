@@ -201,3 +201,12 @@ def test_the_review_command_lists_overlaps(tmp_path, capsys):
     assert "2 acceptance tests, 1 covered by another test" in out and "crops/list.spec.ts" in out
     f.write_text(json.dumps({"tests": CATALOG["tests"][:1]}))
     assert main(["acceptance", "review", "--catalog", str(f), "--json"]) == 0
+
+
+def test_a_feature_needs_acceptance_tests_from_one_repo_an_express_change_from_two(engine):
+    from valxel_sdlc.graph.phase import feature_ctx
+
+    fid = engine.start(product_id="FARM", title="Booking reminders")["feature_id"]
+    state = dict(engine._state(fid))
+    assert feature_ctx(engine.services, {**state, "profile": "feature"}, "plan")["acceptance_min_repos"] == 1
+    assert feature_ctx(engine.services, {**state, "profile": "express"}, "plan")["acceptance_min_repos"] == 2

@@ -68,9 +68,9 @@ Extends: CAP-<id> (<name>)        or        New capability: <why nothing existin
     "architecture": """# HLD: <title>
 ## Builds on
 - ADR-<id>: <title>     (accepted decisions this design relies on, or '- None: <why>')
-## Options                     (the rest of the HLD is the recommended option)
+## Options                     (the rest of the HLD is the recommended option: the simplest that meets the need)
 - Option 1 (recommended): <the approach in a line: which templates, new components and cloud services>
-    fit: <how it meets the requirement and NFRs>; effort: <what gets built>; risk: <what could go wrong>
+    fit: <how it meets the requirement and NFRs; what need each new component or service serves>; effort: <what gets built>; risk: <what could go wrong>
     cost: <a month per environment, e.g. dev $40, staging $90, production $650>
 - Option 2: <only when a genuinely different approach exists, e.g. a managed service instead of a template>
     fit: ...; effort: ...; risk: ...

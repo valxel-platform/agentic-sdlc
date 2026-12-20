@@ -760,7 +760,8 @@ class GitHubRest:
             rows = self._call("GET", repo, f"/pulls/{int(number)}/files?per_page=100&page={page}", ok404=True)
             if rows is None:
                 return None
-            out += [{"path": f["filename"], "status": f.get("status", "modified"), "patch": f.get("patch") or ""}
+            out += [{"path": f["filename"], "status": f.get("status", "modified"), "patch": f.get("patch") or "",
+                     "changes": f.get("changes")}
                     for f in rows]
             if len(rows) < 100:
                 break

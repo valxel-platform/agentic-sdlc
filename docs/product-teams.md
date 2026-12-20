@@ -1541,6 +1541,10 @@ It's off until the tool's operator switches it on (`VALXEL_INDEPENDENT_REVIEW=on
   fails on any blocking finding, and on any major one when the change touches high-risk paths (the
   defaults, plus the product's `high_risk_paths`). Require it in the product's ruleset to make it
   a merge gate.
+- Not reviewed isn't passed: a file the agent couldn't read (past its 120,000-character diff limit,
+  or too large for GitHub to show) fails the status as **Incomplete**, naming the files. Split the
+  change, or have a person review those files. Renames, deletions, empty files and binaries don't
+  count. An incomplete review counts as neither a catch nor a false alarm below.
 - Everything from the PR goes in as untrusted text; a fork's PR isn't reviewed by the agent and
   asks for a maintainer.
 - The feature page shows each PR's review, and G5 shows them beside the build reviewer's.
@@ -2262,10 +2266,11 @@ minimum passes every version that used the old shape.
 
 ## Acceptance tests across repos
 
-Each repo tests itself (unit, contract, its own post-deploy suites). A feature that changes two or
-more runtime repos is also tested **end to end, across repos**, from the product's acceptance repo
-(role `acceptance`, one per product, from `valxel-platform/template-acceptance`: Playwright Test in
-TypeScript). Add it to the product's `repos:` to turn this on.
+Each repo tests itself (unit, contract, its own post-deploy suites). A feature is also tested **end
+to end**, from the product's acceptance repo (role `acceptance`, one per product, from
+`valxel-platform/template-acceptance`: Playwright Test in TypeScript), even when it changes a single
+runtime repo; an express change only when it spans two or more. Add the repo to the product's
+`repos:` to turn this on; `quality.acceptance.min_repos` in `product.yaml` sets another threshold.
 
 - **Backend and frontend.** The `api` project tests through the components' APIs and events (no
   browser): command, then read the result back once the event workers have applied it; events a

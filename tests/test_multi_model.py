@@ -375,3 +375,32 @@ def test_the_image_plugins_are_skills_only_and_form_a_marketplace(tmp_path):
     market = json.loads((out / ".claude-plugin" / "marketplace.json").read_text())
     assert {p["name"] for p in market["plugins"]} == {"product-management", "engineering", "design", "valxel"}
     assert all((out / p["source"]).is_dir() for p in market["plugins"])
+
+
+def test_the_second_opinion_looks_for_failure_modes_without_seeing_the_first_verdict(tmp_path):
+    from valxel_sdlc.graph.phase import SECOND_OPINION_FOCUS
+
+    svc = build_services(settings(tmp_path))
+    seen: dict[str, list[str]] = {}
+    real = svc.runtime_for
+
+    def spying(role, variant=""):
+        rt = real(role, variant)
+        run = rt.run
+
+        def recorded(task):
+            seen.setdefault(task.role, []).append(repr(task.layers))
+            return run(task)
+
+        rt.run = recorded
+        return rt
+
+    svc.runtime_for = spying
+    eng = FeatureEngine(svc, InMemorySaver())
+    fid = eng.create(product_id="FARM", title="Offline crop log")
+    assert eng.auto_drive(fid)["status"] == "done"
+    focus = SECOND_OPINION_FOCUS.strip()[:60]
+    assert seen.get("reviewer_second") and all(focus in t for t in seen["reviewer_second"])
+    assert not any(focus in t for t in seen.get("reviewer", []))
+    # Blind: nothing of the first review's reply reaches it.
+    assert not any('"approve": true' in t.lower() for t in seen["reviewer_second"])

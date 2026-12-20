@@ -508,11 +508,41 @@ def _load_quality(path: Path):
     return load_quality(path)
 
 
-def config_version(settings) -> str:
-    """A short fingerprint of what shapes agents' work: role models and runtimes, and how the
-    critic decides and retries revise. Every ledger row carries it, so results trace to settings."""
+def _digest(path: Path) -> str:
+    return hashlib.sha1(path.read_bytes(), usedforsecurity=False).hexdigest() if path.is_file() else ""
+
+
+def _role_parts(settings, name: str) -> dict:
+    """What shapes one role's work: its model, runtime, limits, fallbacks and second opinions; its
+    persona; the skills its phases load; and the checklist the critic scores its documents against."""
+    from dataclasses import asdict
+
+    from .agents.context import base_role, skill_path
+    from .agents.roles import PHASE_SPECS
+    from .evaluators.rubrics import RUBRICS
+
+    base = base_role(name)
+    specs = [s for s in PHASE_SPECS.values() if s.role == base]
+    skills = sorted({k for s in specs for k in s.skills} | ({k for s in PHASE_SPECS.values() for k in s.critic_skills}
+                                                             if base == "critic" else set()))
+    skills_dir = getattr(settings, "skills_dir", "") or None
+    return {"role": asdict(settings.roles[name]),
+            "persona": _digest(Path(settings.config_dir) / "personas" / f"{base}.md"),
+            "skills": {k: _digest(p) if (p := skill_path(k, skills_dir)) else "" for k in skills},
+            "rubrics": {s.phase: [(i.id, i.text, i.must) for i in RUBRICS.get(s.phase, ())] for s in specs}}
+
+
+def config_version(settings, roles=None) -> str:
+    """A short fingerprint of what shapes agents' work, so results trace to settings and history
+    under other settings isn't counted as this one's. It covers each role's model, runtime, limits,
+    persona, skills and rubrics, the tool and plugin settings every role shares, and how the critic
+    decides and retries revise. Every ledger row carries the whole one. With `roles`, only what
+    shapes those roles: gate confidence uses the roles behind its gate, so a change to another
+    role's prompt doesn't start its count over."""
     import json
 
-    roles = {k: [v.runtime, v.model] for k, v in sorted(settings.roles.items())}
-    blob = json.dumps({"roles": roles, "critic": "checklist", "retry": "revise"}, sort_keys=True)
+    names = sorted(settings.roles) if roles is None else sorted(set(roles) & set(settings.roles))
+    shared = {f: _digest(Path(settings.config_dir) / f) for f in ("tools.yaml", "plugins.yaml", "knowledge.yaml")}
+    blob = json.dumps({"roles": {n: _role_parts(settings, n) for n in names}, "shared": shared,
+                       "critic": "checklist", "retry": "revise"}, sort_keys=True, default=str)
     return hashlib.sha1(blob.encode(), usedforsecurity=False).hexdigest()[:10]

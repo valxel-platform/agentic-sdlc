@@ -4,7 +4,7 @@ shown at G1-G4, kept with the decision, and missed when build or the fit check u
 import pytest
 
 from valxel_sdlc import confidence
-from valxel_sdlc.confidence import InMemoryOutcomeStore, Settings, lower_bound, score
+from valxel_sdlc.confidence import InMemoryOutcomeStore, Settings, gate_config, lower_bound, score
 from valxel_sdlc.pilot import config_version
 
 CFG = Settings(min_samples=20, high=0.95, medium=0.8)
@@ -94,7 +94,7 @@ def _approve_to_g4(engine, title):
 
 def test_the_pipeline_shows_records_and_learns(engine):
     svc = engine.services
-    cfg = config_version(svc.settings)
+    cfg = gate_config(svc.settings, "g2")
     kind = KIND
     for i in range(60):  # a history of clean G2 approvals for FARM under this config
         svc.gate_outcomes.add({"product_id": "FARM", "feature_id": f"OLD-{i}", "gate": "g2", "kind": kind,
@@ -112,3 +112,36 @@ def test_the_pipeline_shows_records_and_learns(engine):
     assert mine["g1"]["decision"] == "approve" and mine["g2"]["predicted"]["decisions"] == 60
     decided = [d for d in engine.view(fid)["gate_decisions"] if d["gate"] == "g2"]
     assert decided[0]["confidence"]["decisions"] == 60
+
+
+def test_a_gates_config_covers_its_roles_only(engine, tmp_path, monkeypatch):
+    """Per gate: a change to the designer's persona starts G3's count over, not G2's or G4's."""
+    import shutil
+    from dataclasses import replace
+
+    svc = engine.services
+    before = {g: gate_config(svc.settings, g) for g in ("g2", "g3", "g4")}
+    cfg = tmp_path / "config"
+    shutil.copytree(svc.settings.config_dir, cfg)
+    (cfg / "personas" / "designer.md").write_text("A different designer.\n")
+    after = {g: gate_config(replace(svc.settings, config_dir=cfg), g) for g in ("g2", "g3", "g4")}
+    assert after["g3"] != before["g3"] and after["g2"] == before["g2"] and after["g4"] == before["g4"]
+
+
+def test_the_whole_config_changes_with_a_persona_a_limit_or_a_rubric(engine, tmp_path, monkeypatch):
+    import shutil
+    from dataclasses import replace
+
+    from valxel_sdlc.evaluators import rubrics
+
+    s = engine.services.settings
+    base = config_version(s)
+    cfg = tmp_path / "config"
+    shutil.copytree(s.config_dir, cfg)
+    (cfg / "personas" / "coder.md").write_text("A different coder.\n")
+    assert config_version(replace(s, config_dir=cfg)) != base
+    coder = s.roles["coder"]
+    assert config_version(replace(s, roles={**s.roles, "coder": replace(coder, max_turns=coder.max_turns + 1)})) != base
+    arch = rubrics.RUBRICS["architecture"]
+    monkeypatch.setitem(rubrics.RUBRICS, "architecture", (*arch, rubrics.Item("x", "A new check")))
+    assert config_version(s) != base
