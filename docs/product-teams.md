@@ -2271,6 +2271,9 @@ to end**, from the product's acceptance repo (role `acceptance`, one per product
 `valxel-platform/template-acceptance`: Playwright Test in TypeScript), even when it changes a single
 runtime repo; an express change only when it spans two or more. Add the repo to the product's
 `repos:` to turn this on; `quality.acceptance.min_repos` in `product.yaml` sets another threshold.
+A product without an acceptance repo gets no end-to-end tests: only each repo's own suites, run
+after its deploy. Add one for any product whose features users rely on; running them from the app's
+own repo when there's no acceptance repo is planned, not built.
 
 - **Backend and frontend.** The `api` project tests through the components' APIs and events (no
   browser): command, then read the result back once the event workers have applied it; events a

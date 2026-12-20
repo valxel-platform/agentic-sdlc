@@ -509,15 +509,17 @@ def _load_quality(path: Path):
 
 
 def _digest(path: Path) -> str:
-    return hashlib.sha1(path.read_bytes(), usedforsecurity=False).hexdigest() if path.is_file() else ""
+    return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else ""
 
 
 def _role_parts(settings, name: str) -> dict:
-    """What shapes one role's work: its model, runtime, limits, fallbacks and second opinions; its
-    persona; the skills its phases load; and the checklist the critic scores its documents against."""
+    """What shapes one role's work: its model, runtime, limits, fallbacks and second opinions; the
+    persona it runs with (from the same loader the agents use); the skills its phases load; the
+    format contract its documents follow; and the checklist the critic scores them against."""
     from dataclasses import asdict
 
-    from .agents.context import base_role, skill_path
+    from .agents import formats
+    from .agents.context import base_role, persona, skill_path
     from .agents.roles import PHASE_SPECS
     from .evaluators.rubrics import RUBRICS
 
@@ -526,8 +528,13 @@ def _role_parts(settings, name: str) -> dict:
     skills = sorted({k for s in specs for k in s.skills} | ({k for s in PHASE_SPECS.values() for k in s.critic_skills}
                                                              if base == "critic" else set()))
     skills_dir = getattr(settings, "skills_dir", "") or None
+    try:
+        text = persona.__wrapped__(name)  # what runs, not a cached copy
+    except FileNotFoundError:
+        text = ""
     return {"role": asdict(settings.roles[name]),
-            "persona": _digest(Path(settings.config_dir) / "personas" / f"{base}.md"),
+            "persona": hashlib.sha256(text.encode()).hexdigest(),
+            "contracts": {s.phase: hashlib.sha256(formats.contract(s.phase).encode()).hexdigest() for s in specs},
             "skills": {k: _digest(p) if (p := skill_path(k, skills_dir)) else "" for k in skills},
             "rubrics": {s.phase: [(i.id, i.text, i.must) for i in RUBRICS.get(s.phase, ())] for s in specs}}
 
@@ -545,4 +552,4 @@ def config_version(settings, roles=None) -> str:
     shared = {f: _digest(Path(settings.config_dir) / f) for f in ("tools.yaml", "plugins.yaml", "knowledge.yaml")}
     blob = json.dumps({"roles": {n: _role_parts(settings, n) for n in names}, "shared": shared,
                        "critic": "checklist", "retry": "revise"}, sort_keys=True, default=str)
-    return hashlib.sha1(blob.encode(), usedforsecurity=False).hexdigest()[:10]
+    return hashlib.sha256(blob.encode()).hexdigest()[:10]

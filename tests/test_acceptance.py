@@ -203,10 +203,34 @@ def test_the_review_command_lists_overlaps(tmp_path, capsys):
     assert main(["acceptance", "review", "--catalog", str(f), "--json"]) == 0
 
 
-def test_a_feature_needs_acceptance_tests_from_one_repo_an_express_change_from_two(engine):
+def test_a_feature_needs_acceptance_tests_from_one_repo_an_express_change_from_two(engine, monkeypatch):
+    """Through plan validation: one runtime repo plus the acceptance repo, a plan with no acceptance
+    tests or a criterion missing, as a feature, as an express change, and with a product override."""
+    from dataclasses import replace
+
     from valxel_sdlc.graph.phase import feature_ctx
 
     fid = engine.start(product_id="FARM", title="Booking reminders")["feature_id"]
     state = dict(engine._state(fid))
-    assert feature_ctx(engine.services, {**state, "profile": "feature"}, "plan")["acceptance_min_repos"] == 1
-    assert feature_ctx(engine.services, {**state, "profile": "express"}, "plan")["acceptance_min_repos"] == 2
+    one = [{"name": "acme-farm/farm-field-api", "role": "provider"}, {"name": ACC, "role": "acceptance"}]
+    prd = "## Acceptance criteria\n- AC-1: a reminder is sent a day before\n- AC-2: a cancelled booking sends none\n"
+
+    def findings(plan, profile, quality=None):
+        if quality is not None:
+            real = engine.services.feature_snapshot
+
+            def snap(st):
+                s = real(st)
+                return replace(s, product=replace(s.product, quality=quality))
+
+            monkeypatch.setattr(engine.services, "feature_snapshot", snap)
+        ctx = feature_ctx(engine.services, {**state, "profile": profile}, "plan")
+        monkeypatch.undo()
+        return acceptance.check_plan(plan, {**ctx, "repos": one, "plan_tasks": [], "parent_texts": {"PRD": prd},
+                                            "acceptance_catalog": []})
+
+    assert "no Acceptance tests section" in findings("## Tasks\n", "feature")[0]
+    partial = "## Acceptance tests\n- AC-1: add reminders/send.spec.ts covers: farm-field-api POST /api/v1/reminders\n"
+    assert any("AC-2 has no acceptance test" in f for f in findings(partial, "feature"))
+    assert findings("## Tasks\n", "express") == []  # an express change in one repo: its own tests suffice
+    assert findings("## Tasks\n", "feature", quality={"acceptance": {"min_repos": 2}}) == []  # the product decides

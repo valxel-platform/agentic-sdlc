@@ -115,31 +115,48 @@ def test_the_pipeline_shows_records_and_learns(engine):
 
 
 def test_a_gates_config_covers_its_roles_only(engine, tmp_path, monkeypatch):
-    """Per gate: a change to the designer's persona starts G3's count over, not G2's or G4's."""
+    """Per gate: a change to the designer's persona starts G3's count over, not G2's or G4's. The
+    persona is read from where the agents read it (VALXEL_CONFIG_DIR), not the settings' copy."""
     import shutil
-    from dataclasses import replace
+
+    from valxel_sdlc.config import default_config_dir
 
     svc = engine.services
     before = {g: gate_config(svc.settings, g) for g in ("g2", "g3", "g4")}
     cfg = tmp_path / "config"
-    shutil.copytree(svc.settings.config_dir, cfg)
+    shutil.copytree(default_config_dir(), cfg)
     (cfg / "personas" / "designer.md").write_text("A different designer.\n")
-    after = {g: gate_config(replace(svc.settings, config_dir=cfg), g) for g in ("g2", "g3", "g4")}
+    monkeypatch.setenv("VALXEL_CONFIG_DIR", str(cfg))
+    after = {g: gate_config(svc.settings, g) for g in ("g2", "g3", "g4")}
     assert after["g3"] != before["g3"] and after["g2"] == before["g2"] and after["g4"] == before["g4"]
+
+
+def test_an_architecture_format_change_restarts_g4_only(engine, monkeypatch):
+    from valxel_sdlc.agents import formats
+
+    svc = engine.services
+    before = {g: gate_config(svc.settings, g) for g in ("g2", "g4")}
+    monkeypatch.setitem(formats.CONTRACTS, "architecture", formats.CONTRACTS["architecture"] + "\n- One more rule.")
+    after = {g: gate_config(svc.settings, g) for g in ("g2", "g4")}
+    assert after["g4"] != before["g4"] and after["g2"] == before["g2"]
 
 
 def test_the_whole_config_changes_with_a_persona_a_limit_or_a_rubric(engine, tmp_path, monkeypatch):
     import shutil
     from dataclasses import replace
 
+    from valxel_sdlc.config import default_config_dir
     from valxel_sdlc.evaluators import rubrics
 
     s = engine.services.settings
     base = config_version(s)
     cfg = tmp_path / "config"
-    shutil.copytree(s.config_dir, cfg)
+    shutil.copytree(default_config_dir(), cfg)
     (cfg / "personas" / "coder.md").write_text("A different coder.\n")
-    assert config_version(replace(s, config_dir=cfg)) != base
+    monkeypatch.setenv("VALXEL_CONFIG_DIR", str(cfg))
+    assert config_version(s) != base
+    monkeypatch.delenv("VALXEL_CONFIG_DIR")
+    assert config_version(s) == base
     coder = s.roles["coder"]
     assert config_version(replace(s, roles={**s.roles, "coder": replace(coder, max_turns=coder.max_turns + 1)})) != base
     arch = rubrics.RUBRICS["architecture"]

@@ -1588,14 +1588,20 @@ def make_phase_node(phase: str, services):
             repo_of = {t.get("id"): t.get("repo") for t in all_tasks}
             changed = [(repo_of.get(tid), f) for tid, r in (out.get("task_results") or {}).items()
                        for f in r.get("files") or []]
+            from ..integrations.github import listing_complete
+
             unlisted = []
             for rv in reviews.values():
+                repo, number = rv["pr"]["repo"], rv["pr"]["number"]
                 try:
-                    listed = services.github.pr_files(repo=rv["pr"]["repo"], number=rv["pr"]["number"]) or []
-                    changed += [(rv["pr"]["repo"], f["path"]) for f in listed]
-                except Exception:  # unknown files: a person decides at G5, not the plan's list
-                    log.warning("%s: couldn't list the files of %s", state["feature_id"], rv["pr"].get("url"))
-                    unlisted.append(rv["pr"].get("url") or f"{rv['pr']['repo']}#{rv['pr']['number']}")
+                    listed = services.github.pr_files(repo=repo, number=number)
+                    complete = listing_complete(listed, services.github.pull_request(repo=repo, number=number))
+                except Exception:
+                    listed, complete = None, False
+                changed += [(repo, f["path"]) for f in listed or []]
+                if not complete:  # unknown or cut-off files: a person decides at G5, not the plan's list
+                    log.warning("%s: couldn't list every file of %s", state["feature_id"], rv["pr"].get("url"))
+                    unlisted.append(rv["pr"].get("url") or f"{repo}#{number}")
             delta["risk_tier"] = risk_tier(snap.lane_of_repo(), product, all_tasks, changed,
                                            inventory_complete=not unlisted)
             if unlisted:

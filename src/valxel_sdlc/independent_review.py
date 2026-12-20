@@ -38,6 +38,7 @@ from pydantic import BaseModel
 from pydantic import Field as PydanticField
 
 from .agents import structured, untrusted
+from .integrations.github import listing_complete
 
 log = logging.getLogger(__name__)
 
@@ -192,7 +193,7 @@ class IndependentReview:
         snap = self.services.snapshot(product_id)
         extra = list(getattr(snap.product, "high_risk_paths", ()) or ())
         hits = risk([f["path"] for f in files], extra)
-        high = bool(hits)
+        high = bool(hits) or not listing_complete(files, pr)  # files it never saw may be risky
         res = self._ask(product_id, snap, repo, number, pr, files, hits)
         review, why = structured.parse(res.text, Review)
         if review is None:
@@ -200,6 +201,11 @@ class IndependentReview:
                            f"{MARKER}\n**Independent review didn't give a verdict** ({why}): the change hasn't "
                            "been reviewed.")
         cov = coverage(files)
+        if not listing_complete(files, pr):  # past GitHub's 3,000-file list: the rest were never seen
+            expected = pr.get("changed_files") or 0
+            cov["unread"].append(f"{expected - len(files)} files GitHub didn't list" if expected > len(files)
+                                 else "files past GitHub's 3,000-file list")
+            cov["total"] = max(cov["total"], expected)
         # Not reviewed isn't passed: a change with files the agent couldn't read fails as incomplete.
         # shortcut: one call per PR, so a very large PR is incomplete rather than reviewed in parts;
         # split it into several review calls within the budget once large PRs are common.
@@ -214,7 +220,8 @@ class IndependentReview:
             where = f.file + (f":{f.line}" if f.line else "")
             lines.append(f"- **{f.severity}** `{where}`: {f.issue.strip()}")
         if incomplete:
-            lines += ["", f"**Not reviewed** ({len(cov['unread'])} of {cov['total']} files, too large to read): "
+            lines += ["", f"**Not reviewed** ({cov['total'] - cov['reviewed']} of {cov['total']} files, too large "
+                          "to read or not listed): "
                           + ", ".join(f"`{p}`" for p in cov["unread"][:20])
                           + ". Split the change, or have a person review these files and record why."]
         lines += ["", f"_An agent with none of this change's context reviewed it ({res.role or ROLE}, "
@@ -223,7 +230,7 @@ class IndependentReview:
         counts = {s: sum(1 for f in review.findings if f.severity == s) for s in ("blocking", "major")}
         desc = {"incomplete": "Incomplete: ", "changes requested": "Changes requested: "}.get(verdict, "Approved: ") + \
                f"{counts['blocking']} blocking, {counts['major']} major ({'high' if high else 'normal'} risk)" + \
-               (f"; {len(cov['unread'])} of {cov['total']} files not reviewed" if incomplete else "")
+               (f"; {cov['total'] - cov['reviewed']} of {cov['total']} files not reviewed" if incomplete else "")
         return Outcome("failure" if bad else "success", desc, "\n".join(lines), review, hits, cov)
 
     def _ask(self, product_id, snap, repo, number, pr, files, hits):
@@ -374,10 +381,17 @@ def capture(services, repo: str, number: int, pr: dict, product_id: str, hits: l
     from .eval_case import EvalCase
 
     store = _store(services)
-    if store is None or out.review is None:
+    if store is None:
         return
     before = _case(services, repo, number)
     verdicts = list((before.ctx.get("verdicts") if before else None) or [])
+    if out.review is None:
+        # No verdict on this revision (unreadable, no reply, a fork): kept against its head, so an
+        # earlier revision's approval isn't credited to it. With no earlier case there's nothing to credit.
+        if before is not None:
+            before.ctx["verdicts"] = [*verdicts, {"head_sha": pr["head_sha"], "state": "incomplete"}]
+            store.capture(before)
+        return
     # Failing only because files went unread isn't the reviewer asking for changes: kept apart, so it
     # doesn't count as a catch or a false alarm.
     unread_only = out.coverage.get("unread") and not failed(out.review, bool(hits))
@@ -409,12 +423,16 @@ def _relabel(services, case, decision: str, why: str) -> None:
     _store(services).capture(case)
 
 
-def closed(services, repo: str, number: int, merged: bool) -> str:
-    """A PR closed: what its review's case says so far."""
+def closed(services, repo: str, number: int, merged: bool, head_sha: str = "") -> str:
+    """A PR closed: what its review's case says so far. A merge is credited to the verdict on the
+    revision that merged (`head_sha`); a revision with no verdict of its own is unreviewed."""
     case = _case(services, repo, number)
     if case is None or _outcome(case) in FINAL:
         return ""
-    states = [v["state"] for v in case.ctx.get("verdicts") or []]
+    verdicts = case.ctx.get("verdicts") or []
+    states = [v["state"] for v in verdicts]
+    if merged and head_sha and verdicts and verdicts[-1].get("head_sha") != head_sha:
+        states.append("incomplete")
     if not merged:
         decision, why = "abandoned", "closed without merging"
     elif states and states[-1] == "success" and "failure" in states:

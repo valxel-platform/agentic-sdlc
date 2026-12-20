@@ -519,7 +519,7 @@ def build(ctx: SimpleNamespace) -> APIRouter:
 
         services = eng().services
         got = services.github.pull_request(repo=repo, number=number) or {}
-        out = closed(services, repo, number, merged=bool(got.get("merged")))
+        out = closed(services, repo, number, merged=bool(got.get("merged")), head_sha=got.get("head_sha", ""))
         if got.get("merged"):
             for r, n in reverted_by(got.get("body", "")):
                 if eng().upkeep.repos().get(r):
