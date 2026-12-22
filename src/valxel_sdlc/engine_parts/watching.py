@@ -94,6 +94,18 @@ class WatchingMixin:
                 continue
         return out
 
+    def retry_notifications(self) -> int:
+        """Messages a channel didn't take, sent again; not about a decision someone has made since."""
+        def wanted(m: dict) -> bool:
+            if m["kind"] != "needed":
+                return True
+            fid, _, interrupt_id = m["ref"].rpartition(":")
+            try:
+                return any(p["interrupt_id"] == interrupt_id for p in self.pending(fid))
+            except KeyError:
+                return False
+        return self.services.notifier.retry(wanted)
+
     def check_connections(self) -> int:
         """Each workspace's connections, one cheap read each (valxel_sdlc.connections)."""
         conns = getattr(self.services, "connections", None)
@@ -232,6 +244,7 @@ class WatchingMixin:
             Job("recover_stranded", self.recover_stranded, 60),  # threads a replica dropped (recovery.py)
             Job("reload_registry", self.reload_registry, 60),  # a merged registration, live (registry_reload.py)
             Job("scale_estate_mapper", self.scale_estate_mapper, 300, stale_hours=1),  # type: ignore[attr-defined]  # (roadmap.py)
+            Job("retry_notifications", self.retry_notifications, 60, stale_hours=1),  # (notify.py)
             Job("publish_audit", self.services.audit.relay, 0, stale_hours=1),  # the outbox, to the audit sink
             Job("check_tool_metrics", self._metrics_checker().run, 300, stale_hours=1),  # alerts (metrics.py)
             # Alerts sent while the tool couldn't receive them, and resolutions it missed (T-196).

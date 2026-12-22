@@ -88,6 +88,11 @@ dependency's code:
 - **Approvals.** G4, G5 and G6 need a decision from each lane the change set touches: the
   product owner, then each dependency owner. Either one can send the work back. At G5 each lane
   reviews only the PRs in its own org.
+- **Reviewing on GitHub.** While G5 is waiting, a G5 approver can choose "Request changes" on one of
+  its pull requests: their review and line comments go back to the coder, as if they had sent it back
+  in the tool. Their GitHub account has to be linked (Workspace, People). Nobody else's review counts,
+  and neither do plain comments, approvals, a review of older commits, or one left before G5 opened.
+  Approving stays in the tool. An App created before this needs the pull request review event added.
 - **Risk.** The shared lane's data class is `phi` because it serves regulated products, so any
   change set touching shared code is regulated and goes through G5.
 - **Release.**
@@ -1515,7 +1520,8 @@ runtime:
 
 **Going live** (`VALXEL_DELIVERY=live`):
 1. Grant the GitHub App, in each product org: contents, pull requests and commit statuses
-   (write), checks (read). Subscribe it to check runs, check suites, statuses and pull requests,
+   (write), checks (read). Subscribe it to check runs, check suites, statuses, pull requests
+   and pull request reviews,
    with the webhook URL `<VALXEL_PUBLIC_URL>/api/webhooks/github` and `VALXEL_GITHUB_WEBHOOK_SECRET`.
 2. In OpenChoreo, give the confidential service client (`service_mcp_client` by default) a role
    that can trigger workflow runs, manage release bindings and create, list and delete

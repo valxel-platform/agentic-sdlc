@@ -253,9 +253,11 @@ who aren't in a product's GitHub teams join through it (`src/valxel_sdlc/workspa
   and On-call; the owner is in all of them. An admin maps groups to each product's gates
   (`PUT /api/workspaces/{ws}/products/{id}/gates`). Mapped groups *add to* `product.yaml`'s
   approvers as `group:<workspace>/<group>`; the teams there still decide.
-- **A feature keeps its mapping.** Each mapping change is a new version, and a feature pins the
-  version it started on, like its other inputs. Changing approvers mid-flight doesn't move a gate
-  to different people.
+- **Today's approvers decide.** Each mapping change is a new version. A change to the mapping, or to
+  `product.yaml`'s approvers, applies to gates already open: whoever was removed can't decide them any
+  more, and whoever was added can. Pages catch up within 5 minutes; a decision always checks. A
+  feature's other governance (constitution, budget, risk) stays as it was when it started. People
+  added while a gate is open see it in their inbox but aren't sent a message about it.
 - **Checked on every request.** Roles and groups are read from the database on each request, not
   from the cookie, so suspending or removing someone takes effect at once.
 - **Audited.** Every change to members, groups and mappings is in `GET /api/workspaces/{ws}/audit`.

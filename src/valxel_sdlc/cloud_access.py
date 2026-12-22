@@ -440,13 +440,19 @@ def allowed(services, version: Version, product_id: str) -> bool:
     ws = services.workspaces
     approvers = list(services.snapshot(product_id).product.approvers.get(gate, []))
     approvers += [a for a in ws.approvers(product_id).get(gate, []) if a not in approvers]
-    login = version.approved_by.lower()
-    linked = [m for m in ws.members(version.workspace) if (m.get("github_login") or "").lower() == login
+    return gate_approver(services, version.approved_by, approvers, version.workspace)
+
+
+def gate_approver(services, github_login: str, approvers: list[str], workspace: str) -> bool:
+    """Whether this GitHub account is one of `approvers`: linked to an active member of the workspace,
+    with teams checked with GitHub now."""
+    ws = services.workspaces
+    linked = [m for m in ws.members(workspace) if (m.get("github_login") or "").lower() == github_login.lower()
               and m.get("status") == "active"]
-    groups = ws.groups_of({m["id"] for m in linked}, {version.workspace})
+    groups = ws.groups_of({m["id"] for m in linked}, {workspace})
 
     def in_team(team: str, who: str) -> bool:
         org, slug = team.split("/", 1)
         return bool(services.github.team_member(org=org, team=slug, login=who))
 
-    return approver_ok(version.approved_by, approvers, linked=linked, groups=groups, in_team=in_team)
+    return approver_ok(github_login, approvers, linked=linked, groups=groups, in_team=in_team)

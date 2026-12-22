@@ -587,6 +587,10 @@ def build(ctx: SimpleNamespace) -> APIRouter:
                 merged = await run_in_threadpool(eng().upkeep.dependabot, pid, repo)
                 return {"event": kind, "merged": merged}
         record_review_effort(eng(), kind, event)
+        if kind == "pull_request_review":  # "Request changes" sends it back at G5 (valxel_sdlc.pr_feedback)
+            from ...pr_feedback import on_review
+
+            return {"event": kind, "review": await run_in_threadpool(on_review, eng(), event)}
         waiting = set(eng().waiting_on_external())
         poked = [fid for fid in sorted(features & waiting if features else waiting) if eng().poke(fid)]
         return {"event": request.headers.get("x-github-event", ""), "resumed": poked,

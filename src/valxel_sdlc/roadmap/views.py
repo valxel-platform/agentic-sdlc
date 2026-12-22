@@ -16,7 +16,8 @@ def _common(engine, thread_id: str, s: dict, kind: str) -> dict:
     return {
         "feature_id": thread_id, "kind": kind, "product_id": s.get("product_id"), "title": s.get("title"),
         "created_by": s.get("created_by", ""), "status": s.get("status"), "running": engine.is_running(thread_id),
-        "error": engine.errors.get(thread_id), "pending": [{"interrupt_id": i.id, **i.value} for i in snap.interrupts],
+        "error": engine.errors.get(thread_id), "pending": engine.with_approvers(
+            thread_id, [{"interrupt_id": i.id, **i.value} for i in snap.interrupts], s),
         "gate_decisions": s.get("gate_decisions", []), "events": s.get("events", []),
         "cost_usd": round(float(s.get("cost_usd", 0.0)), 4), "record_pr": s.get("record_pr") or {},
     }

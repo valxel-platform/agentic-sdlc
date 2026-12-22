@@ -6,7 +6,9 @@ import logging
 import os
 import threading
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from typing import Any
 
 from langgraph.types import Command
 
@@ -38,6 +40,7 @@ from .waits import WaitChecker
 from .worksync import InMemoryLinkStore, WorkSync
 
 log = logging.getLogger(__name__)
+APPROVERS_S = 300  # how long the approvers read for a page hold; a decision always reads them again
 
 
 def _taken(claim, feature_id: str) -> bool:
@@ -206,6 +209,8 @@ class FeatureEngine(WatchingMixin, RoadmapMixin, OperationsMixin, CostsMixin, Re
         # Asked once, across replicas and repeated steps (cluster.py): what a graph step asks another
         # system to start, so a step run again after a crash doesn't ask twice.
         services.ask_once, services.unask = self.cluster.claim, self.cluster.unclaim
+        if (notifier := getattr(services, "notifier", None)) is not None:
+            notifier.cluster = self.cluster  # what a channel didn't take, for any replica to retry
         services.cluster = self.cluster  # shared notes the pipeline reads (safe mode: valxel_sdlc.safe_mode)
         if getattr(services, "cohort_logs", None) is None:
             from .ops.cohorts import from_env as cohorts_from_env
@@ -241,6 +246,7 @@ class FeatureEngine(WatchingMixin, RoadmapMixin, OperationsMixin, CostsMixin, Re
         self.sync_errors = Notes(self.cluster, "sync_error")
         services.work_sync = self.work  # G6 reconciles the tracker with the traceability matrix
         self.waits = WaitChecker(services, self.cluster)
+        self._governance_now: dict[str, tuple[float, Any]] = {}  # what with_approvers read, and until when
         self._watcher: threading.Thread | None = None
         self._stop = threading.Event()
 
@@ -637,6 +643,7 @@ class FeatureEngine(WatchingMixin, RoadmapMixin, OperationsMixin, CostsMixin, Re
     def pending(self, feature_id: str) -> list[dict]:
         snap = self._g(feature_id).get_state(self._config(feature_id))
         out = [{"interrupt_id": i.id, **i.value} for i in snap.interrupts]
+        out = self.with_approvers(feature_id, out, snap.values)
         for p in out:  # a release's date decision shows where its features are now, not when it opened
             if p.get("gate") == "release_date":
                 p.update(self._date_choices(feature_id))
@@ -647,10 +654,39 @@ class FeatureEngine(WatchingMixin, RoadmapMixin, OperationsMixin, CostsMixin, Re
         can_ship = bool(r.get("ready")) and not r["must"]["missing"]
         return {"readiness": r, "can_ship": can_ship, "allowed": (["ship_ready"] if can_ship else []) + ["move_date"]}
 
-    def item(self, feature_id: str, interrupt_id: str) -> dict:
+    def with_approvers(self, thread_id: str, items: list[dict], state: dict, *, fresh: bool = False) -> list[dict]:
+        """The open questions with today's approvers (engine_parts/approvers.py). To show them, governance
+        read in the last APPROVERS_S will do, and one that can't be read leaves the names it opened with.
+        `fresh`, to decide: governance is read now, and GovernanceError when it can't be."""
+        from .engine_parts import approvers
+        from .governance.errors import GovernanceError
+
+        def read(key: str, load: Callable[[], Any]) -> Any:
+            until, got = self._governance_now.get(key, (0.0, None))
+            if fresh or until <= time.monotonic():
+                self._governance_now[key] = (time.monotonic() + APPROVERS_S, None)  # down: not asked per question
+                got = load()
+                self._governance_now[key] = (time.monotonic() + APPROVERS_S, got)
+            if got is None:
+                raise GovernanceError(f"{key}'s governance couldn't be read a moment ago")
+            return got
+
+        out = []
+        for p in items:
+            try:
+                out.append(p if p.get("type") == "external" else approvers.today(self.services, state, p, read))
+            except Exception as exc:
+                if fresh:
+                    raise GovernanceError(f"{thread_id}: who decides this can't be read: {exc}") from exc
+                log.warning("%s: today's approvers can't be read, showing the earlier ones: %s", thread_id, exc)
+                out.append(p)
+        return out
+
+    def item(self, feature_id: str, interrupt_id: str, *, fresh: bool = False) -> dict:
+        """One open question. `fresh` before a person decides it: see `with_approvers`."""
         for p in self.pending(feature_id):
             if p["interrupt_id"] == interrupt_id:
-                return p
+                return self.with_approvers(feature_id, [p], self._state(feature_id), fresh=True)[0] if fresh else p
         raise KeyError(f"No pending interrupt {interrupt_id} on {feature_id}")
 
     def _oncall_reachable(self, product_id: str) -> None:
@@ -829,6 +865,7 @@ class FeatureEngine(WatchingMixin, RoadmapMixin, OperationsMixin, CostsMixin, Re
         from .independent_review import for_feature as independent_reviews
         from .telemetry import sessions as agent_sessions
         pending = [{"interrupt_id": i.id, **i.value} for i in snap.interrupts]
+        pending = self.with_approvers(feature_id, pending, s)
         return {
             "feature_id": feature_id,
             "product_id": s.get("product_id"),
