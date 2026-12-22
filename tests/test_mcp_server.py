@@ -135,7 +135,7 @@ def test_a_gate_is_decided_by_its_approver_as_themselves(client, engine, monkeyp
     assert err and "403" in msg  # not one of the gate's approvers
 
     real = engine.item
-    monkeypatch.setattr(engine, "item", lambda f, i: {**real(f, i), "approvers": ["ana@example.com"]})
+    monkeypatch.setattr(engine, "item", lambda f, i, **kw: {**real(f, i, **kw), "approvers": ["ana@example.com"]})
     err, out = tool(client, "decide", feature_id=fid, interrupt_id=item["interrupt_id"], decision="approve",
                     feedback="Looks right")
     assert not err, out
@@ -150,7 +150,7 @@ def test_group_approvals_need_the_web_app(client, engine, monkeypatch):
     wait_pending(engine, fid)
     [item] = engine.pending(fid)
     real = engine.item
-    monkeypatch.setattr(engine, "item", lambda f, i: {**real(f, i), "approvers": ["group:clinic/product"]})
+    monkeypatch.setattr(engine, "item", lambda f, i, **kw: {**real(f, i, **kw), "approvers": ["group:clinic/product"]})
     monkeypatch.setattr("valxel_sdlc.web.auth.User.matches", lambda self, a: True)
     err, msg = tool(client, "decide", feature_id=fid, interrupt_id=item["interrupt_id"], decision="approve")
     assert err and "passkey" in msg

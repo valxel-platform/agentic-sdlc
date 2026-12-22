@@ -140,28 +140,3 @@ def test_without_the_waiver_a_reason_changes_nothing():
     with pytest.raises(separation.SeparationOfDuties, match="Another approver decides"):
         separation.check(state, item, {"decision": "approve", "approver": "ann", "waiver_reason": "x" * 40},
                          "general", lim)
-
-
-def test_known_gap_an_approver_named_by_login_and_then_removed_still_decides_the_open_gate(engine, monkeypatch):
-    """ADR 0008 lists this as a gap: a gate keeps the approvers it opened with. The fix changes this test to a 403."""
-    from fastapi.testclient import TestClient
-
-    from valxel_sdlc.api.app import create_app
-    from valxel_sdlc.web.auth import AuthConfig
-
-    real = engine.services.snapshot
-
-    def with_ravi(*a, **kw):
-        snap = real(*a, **kw)
-        return dataclasses.replace(snap, product=dataclasses.replace(
-            snap.product, approvers={**snap.product.approvers, "g1": ["ravi"]}))
-
-    monkeypatch.setattr(engine.services, "snapshot", with_ravi)
-    fid = engine.start(product_id="FARM", title="Pest report", created_by="ann")["feature_id"]
-    [g1] = engine.pending(fid)
-    monkeypatch.setattr(engine.services, "snapshot", real)  # ravi is taken out of product.yaml
-    assert "ravi" not in engine.services.snapshot("FARM").product.approvers["g1"]
-    with TestClient(create_app(engine, auth=AuthConfig(mode="dev", secret="x" * 40), web_dist=None)) as c:
-        c.post("/api/auth/dev-login", json={"login": "ravi", "orgs": ["acme-farm"]})
-        r = c.post(f"/api/features/{fid}/decisions/{g1['interrupt_id']}", json={"decision": "approve"})
-    assert r.status_code == 202

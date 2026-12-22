@@ -76,7 +76,6 @@ def build(ctx: SimpleNamespace) -> APIRouter:
     current_user = ctx.current_user
     lanes_for = ctx.lanes_for
     may_start = ctx.may_start
-    item_approvers = ctx.item_approvers
     confirm_decider = ctx.confirm_decider
     decorate = ctx.decorate
     member_of = ctx.member_of
@@ -312,11 +311,11 @@ def build(ctx: SimpleNamespace) -> APIRouter:
         approved, skipped = [], []
         for ref in body.items:
             try:
-                item = eng().item(ref.feature_id, ref.interrupt_id)
+                item = eng().item(ref.feature_id, ref.interrupt_id, fresh=True)
                 pid = eng().view(ref.feature_id)["product_id"]
                 item = {**item, "safe_mode": safe_mode.get(eng().cluster, pid)}
                 ok, why = low_risk(item, eng().services.snapshot(pid).product.data_class)
-                who = item_approvers(ref.feature_id, {**item, "product_id": pid})
+                who = item["approvers"]
                 if ok and not can_decide(user, {"approvers": who}):
                     ok, why = False, "not yours to decide"
                 if ok:
@@ -351,10 +350,13 @@ def build(ctx: SimpleNamespace) -> APIRouter:
     @api.post("/features/{feature_id}/decisions/{interrupt_id}", status_code=202)
     def decide(feature_id: str, interrupt_id: str, body: DecisionIn, user: User = Depends(current_user)) -> dict:
         try:
-            item = eng().item(feature_id, interrupt_id)
+            item = eng().item(feature_id, interrupt_id, fresh=True)
         except KeyError as exc:
             raise HTTPException(404, str(exc)) from exc
-        approvers = item_approvers(feature_id, {**item, "product_id": eng().view(feature_id)["product_id"]})
+        except GovernanceError as exc:  # who decides it is read now; not knowing means wait
+            log.warning("%s", exc)
+            raise HTTPException(503, "The product's approvers can't be read right now; try again shortly") from exc
+        approvers = item["approvers"]
         if not can_decide(user, {"approvers": approvers}):
             raise HTTPException(403, PASSKEY_NEEDED if needs_passkey(user, approvers)
                                 else f"Only {', '.join(approvers) or 'the listed approvers'} can decide this")

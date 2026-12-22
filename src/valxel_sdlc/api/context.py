@@ -14,7 +14,6 @@ from .. import authz
 from ..engine import FeatureEngine
 from ..intake import IntakeStore
 from ..web.auth import (
-    ESCALATION_GATE,
     SESSION_COOKIE,
     PRIVILEGED_TTL,
     AuthConfig,
@@ -181,28 +180,10 @@ def make_context(engine: FeatureEngine | None, auth: AuthConfig | None, oauth: G
                                      "(add one first from your workspace page), then try again.")
         return role
 
-    def item_approvers(fid: str, item: dict) -> list[str]:
-        """Approvers for an inbox item: the gate's own list, or for an escalation the approvers of
-        the gate that phase leads to."""
-        if item.get("phase") == "fit" and item.get("approvers"):  # the design's and the architecture's approvers
-            return list(item["approvers"])
-        if item["type"] in ("gate", "handback") and item.get("approvers") is not None:
-            return list(item["approvers"])
-        if item["type"] == "handback":  # handback packets carry no approvers: use the lane's gate list
-            lane = item.get("lane") or item.get("product_id")
-        else:
-            lane = item.get("product_id")
-        view = eng().view(fid)
-        snap = eng().services.snapshot(view["product_id"], view["governance"])
-        lanes = snap.lanes()
-        gate = item.get("gate") or ESCALATION_GATE.get(item.get("phase", ""), "g4")
-        approvers = lanes.get(lane or view["product_id"], snap.product).approvers
-        return list(approvers.get(gate) or (approvers.get("g5", []) if gate == "security" else []))
-
     def decorate(fid: str, item: dict, user: User) -> dict:
         if item["type"] == "external":  # CI or OpenChoreo, not a person
             return {**item, "approvers": [], "can_decide": False}
-        approvers = item_approvers(fid, item)
+        approvers = list(item.get("approvers") or [])
         out = {**item, "approvers": approvers, "can_decide": can_decide(user, {"approvers": approvers}),
                "needs_passkey": needs_passkey(user, approvers)}
         if out["can_decide"]:
@@ -239,4 +220,4 @@ def make_context(engine: FeatureEngine | None, auth: AuthConfig | None, oauth: G
                 raise HTTPException(404, f"Unknown product {product_id}")
             raise HTTPException(403, f"You aren't a member of {product_id}'s organization")
 
-    return SimpleNamespace(state=state, auth=auth, signer=signer, oauth=oauth, stores=stores, eng=eng, with_memberships=with_memberships, signed_in=signed_in, session=session, confirm_decider=confirm_decider, current_user=current_user, lanes_for=lanes_for, role_in=role_in, may_start=may_start, founder_of=founder_of, admin_of=admin_of, item_approvers=item_approvers, decorate=decorate, local_path=local_path, independent_review=independent_review, wsx=wsx, member_of=member_of)
+    return SimpleNamespace(state=state, auth=auth, signer=signer, oauth=oauth, stores=stores, eng=eng, with_memberships=with_memberships, signed_in=signed_in, session=session, confirm_decider=confirm_decider, current_user=current_user, lanes_for=lanes_for, role_in=role_in, may_start=may_start, founder_of=founder_of, admin_of=admin_of, decorate=decorate, local_path=local_path, independent_review=independent_review, wsx=wsx, member_of=member_of)

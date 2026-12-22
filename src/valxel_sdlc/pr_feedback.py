@@ -30,6 +30,7 @@ class NotCounted(Exception):
 
 def on_review(engine, event: dict) -> str:
     """What became of a submitted review: 'sent back', or why it wasn't."""
+    fid = ""
     try:
         fid, item, review = _counted(engine, event)
         feedback = with_comments(review["body"], [{"quote": c["at"], "text": c["text"]} for c in review["comments"]])
@@ -39,8 +40,8 @@ def on_review(engine, event: dict) -> str:
                                                   "feedback": feedback[:MAX_FEEDBACK]}, background=True)
     except NotCounted as why:
         return str(why)
-    except (RuntimeError, ValueError) as exc:  # busy or paused; or sent back as often as it may be
-        log.warning("%s: a G5 approver's review wasn't sent back: %s", fid, exc)
+    except (RuntimeError, ValueError) as exc:  # busy, paused, governance unreadable; or sent back too often
+        log.warning("%s: a review wasn't sent back: %s", fid or "G5", exc)
         return f"not sent back: {exc}"
     return "sent back"
 
@@ -67,6 +68,7 @@ def _counted(engine, event: dict) -> tuple[str, dict, dict]:
         item = None
     if item is None:
         raise NotCounted("G5 isn't waiting for it")
+    item = engine.item(fid, item["interrupt_id"], fresh=True)  # today's approvers
     workspace = engine.services.snapshot(item["lane"]).product.workspace
     if not gate_approver(engine.services, review["author"], item.get("approvers") or [], workspace):
         raise NotCounted("not from a G5 approver")
