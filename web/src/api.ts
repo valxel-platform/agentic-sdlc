@@ -127,6 +127,8 @@ export interface SelfProvisioned {
   guarantees: Partial<Record<"security" | "audit" | "observability" | "metrics" | "cost", string>>;
 }
 export interface AwsResources {
+  cloud?: string;
+  cloud_name?: string;
   resources: AwsResource[];
   monthly_usd: Record<string, number>;
   region: string;

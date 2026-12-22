@@ -161,6 +161,7 @@ def test_g4_approves_the_services_and_the_pipeline_creates_them_in_every_environ
     g4 = seen["g4"]
     assert [r["type"] for r in g4["resources"]] == ["key-value-table"] and g4["region"] == "us-east-2"
     assert g4["monthly_usd"]["production"] == 60.0
+    assert seen["g6"]["monthly_usd"] == g4["monthly_usd"]
 
     # The product's Keycloak realm comes with the design's Access section (access_model.py).
     assert set(oc.resources) == {"farm-field-api-identity", "field-log-dynamodb", "farm-realm"}

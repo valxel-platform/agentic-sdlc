@@ -6,6 +6,7 @@ import logging
 
 
 
+from ..ops.cost_plan import monthly
 from .base import kind_of
 
 log = logging.getLogger(__name__)
@@ -110,7 +111,7 @@ class CostsMixin:
         start = at - timedelta(days=window)
         aws_actual = {}
         for env, account in sorted((plan.get("accounts") or {}).items()):
-            if env in (plan.get("aws_monthly_usd") or {}):
+            if env in monthly(plan):
                 aws_actual[env] = src.cloud_costs(product_id=s["product_id"], feature_id=s["feature_id"],
                                                 account=account, start=start, end=at)
         before, after, repo_of = {}, {}, {}
@@ -141,7 +142,7 @@ class CostsMixin:
             return None
         reviews = [r for r in self.services.cost_reviews.for_feature(feature_id) if not r.get("skipped")]
         last = reviews[-1] if reviews else None
-        return {"approved_monthly_usd": plan.get("aws_monthly_usd") or {},
+        return {"approved_monthly_usd": monthly(plan),
                 "projected_monthly_usd": ({e: v["projected_monthly_usd"] for e, v in last["aws"].items()} if last else None),
                 "reviewed_at": last["at"] if last else None,
                 "findings": [f["text"] for f in last["findings"]] if last else [],
@@ -237,7 +238,7 @@ class CostsMixin:
         features = []
         for f in self.feature_summaries(product_id):
             plan = self._state(f["feature_id"]).get("cost_plan") or {}
-            features.append({**f, "approved_monthly_usd": plan.get("aws_monthly_usd") or {}})
+            features.append({**f, "approved_monthly_usd": monthly(plan)})
         return product_rollup(self.services.cost_ledger, product_id, features, month=month)
 
     def focus_export(self, product_id: str, month: str | None = None) -> str:

@@ -129,3 +129,14 @@ describe("SelfProvisionedList", () => {
     expect(screen.getAllByText("not said")).toHaveLength(3); // audit, observability and metrics weren't said
   });
 });
+
+it("distinguishes recurring cloud estimates from agent costs", () => {
+  render(
+    <AwsResourcesTable
+      aws={aws({ cloud: "azure", cloud_name: "Azure", monthly_usd: { dev: 1, production: 12.5 } })}
+    />,
+  );
+  expect(screen.getByText(/Estimated Azure infrastructure/)).toBeInTheDocument();
+  expect(screen.getByText("$13.5 USD per month")).toBeInTheDocument();
+  expect(screen.queryByText(/AWS account/)).not.toBeInTheDocument();
+});

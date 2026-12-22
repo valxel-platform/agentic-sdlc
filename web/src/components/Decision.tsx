@@ -1181,8 +1181,8 @@ export function DecisionPanel({
         <div>
           <h3>
             {item.gate === "g6"
-              ? "Approving also creates these AWS services in production"
-              : "Approving also approves these AWS services"}
+              ? `Approving also creates these ${item.aws_resources.cloud_name || "AWS"} services in production`
+              : `Approving also approves these ${item.aws_resources.cloud_name || "AWS"} services`}
           </h3>
           <AwsResourcesTable aws={item.aws_resources} />
         </div>
