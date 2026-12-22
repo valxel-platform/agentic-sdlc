@@ -73,8 +73,9 @@ suites:
     match: { checks: ["e2e*", "playwright*", "cypress*"] }
     required: true
   # Product acceptance tests (valxel_sdlc.acceptance): the feature end to end across the repos it
-  # changes, run from the product's acceptance repo once the whole change set is deployed. For
-  # change sets touching min_repos runtime repos or more, in products that have an acceptance repo.
+  # changes, run from the product's acceptance repo once the whole change set is deployed. In
+  # products that have an acceptance repo: every feature, even one changing a single repo; an express
+  # change when it spans two runtime repos. A product's min_repos here decides instead.
   # Every acceptance criterion needs a passing test. budget_s: a run that takes longer is reported.
   acceptance:
     kind: test
@@ -82,7 +83,6 @@ suites:
     source: acceptance-runs
     applies_to: acceptance
     required: true
-    min_repos: 2
     budget_s: 600
   acceptance-staging:
     kind: test
@@ -90,7 +90,6 @@ suites:
     source: acceptance-runs
     applies_to: acceptance        # the feature's tests again, plus the product's critical journeys
     required: true
-    min_repos: 2
     budget_s: 900
   # The built screens (valxel_sdlc.screens): after the staging deploy, each screen the approved UX
   # spec names is opened with the staging test account, scanned with axe at desktop and phone widths,

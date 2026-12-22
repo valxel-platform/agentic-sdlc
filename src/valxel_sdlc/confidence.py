@@ -180,17 +180,27 @@ def score(rows: list[dict], gate: str, kind: str, config: str, cfg: Settings) ->
             "rate": round(k / n, 4) if n else None, "lower_bound": lb, "level": level}
 
 
+def gate_config(settings: Any, gate: str) -> str:
+    """The fingerprint of what shapes a gate's document: the roles that write it and the critic that
+    scores it (not shadows, which change nothing). A change to another role leaves this count alone."""
+    from .agents.context import base_role
+    from .agents.roles import PHASE_SPECS
+    from .config import config_version
+
+    producers = {s.role for s in PHASE_SPECS.values() if s.gate == gate} | {"critic"}
+    return config_version(settings, [r for r in settings.roles
+                                     if base_role(r) in producers and not r.endswith("_shadow")])
+
+
 def assess(services: Any, state: dict, gate: str, phase: str) -> dict | None:
     """What the approver sees at the gate, and what's kept with the decision."""
     if gate not in GATES or getattr(services, "gate_outcomes", None) is None:
         return None
-    from .config import config_version
-
     snap = services.feature_snapshot(state)
     data_class = snap.product.data_class
     cfg = Settings.load(services.settings.config_dir)
     s = score(services.gate_outcomes.rows(state["product_id"], gate), gate, kind_of(state, data_class),
-              config_version(services.settings), cfg)
+              gate_config(services.settings, gate), cfg)
     checks = feature_checks(state, phase)
     level = s["level"] if not checks or s["level"] in ("unknown", "low") else "medium"
     out = {**s, "level": level, "category_level": s["level"], "checks": checks,
@@ -250,11 +260,12 @@ def calibration(rows: list[dict]) -> dict:
     return {lvl: {**c, "rate": round(c["held"] / c["decisions"], 4)} for lvl, c in out.items()}
 
 
-def report(store: OutcomeStore, product_id: str, cfg: Settings, config: str) -> dict:
-    """Per gate and kind of change under the current config, and how the predictions held up."""
+def report(store: OutcomeStore, product_id: str, cfg: Settings, configs: dict[str, str]) -> dict:
+    """Per gate and kind of change under each gate's current config (gate_config), and how the
+    predictions held up."""
     rows = store.rows(product_id)
-    cats = sorted({(r["gate"], r["kind"]) for r in rows if r.get("config", "") == config})
-    return {"product_id": product_id, "config": config,
-            "categories": [score(rows, g, k, config, cfg) for g, k in cats],
+    cats = sorted({(r["gate"], r["kind"]) for r in rows if r.get("config", "") == configs.get(r["gate"])})
+    return {"product_id": product_id, "configs": configs,
+            "categories": [score(rows, g, k, configs[g], cfg) for g, k in cats],
             "calibration": calibration(rows),
             "settings": {"min_samples": cfg.min_samples, "high": cfg.high, "medium": cfg.medium}}

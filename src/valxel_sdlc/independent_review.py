@@ -38,6 +38,7 @@ from pydantic import BaseModel
 from pydantic import Field as PydanticField
 
 from .agents import structured, untrusted
+from .integrations.github import listing_complete
 
 log = logging.getLogger(__name__)
 
@@ -74,6 +75,7 @@ class Outcome:
     body: str
     review: Review | None = None
     hits: list[str] = field(default_factory=list)  # the high-risk paths it touched
+    coverage: dict = field(default_factory=dict)  # {"total", "reviewed", "unread": [paths]}
 
 
 def enabled(env=None) -> bool:
@@ -94,6 +96,33 @@ def failed(review: Review, high: bool) -> bool:
     """Blocking findings fail it; on a high-risk change, major ones too; and a request for changes."""
     severities = {f.severity for f in review.findings}
     return review.verdict == "request_changes" or "blocking" in severities or (high and "major" in severities)
+
+
+# Files with no patch that are binary by nature: GitHub never shows a diff for them, and there's no
+# text to review. Any other file without a patch was too large for GitHub to show.
+BINARY = ("*.png", "*.jpg", "*.jpeg", "*.gif", "*.webp", "*.ico", "*.pdf", "*.woff", "*.woff2", "*.ttf",
+          "*.otf", "*.eot", "*.zip", "*.gz", "*.tgz", "*.jar", "*.mp4", "*.mp3", "*.wasm")
+
+
+def chunk(f: dict) -> str:
+    return f"--- {f['path']} ({f['status']})\n{f.get('patch') or '(binary or too large to show)'}\n"
+
+
+def coverage(files: list[dict]) -> dict:
+    """Which changed files the agent reads in full. A file is unread when its patch is past DIFF_CAP
+    or GitHub gave no patch for a file that isn't binary (too large to show)."""
+    used, unread = 0, []
+    for f in files:
+        text = chunk(f)
+        if used + len(text) > DIFF_CAP:
+            unread.append(f["path"])
+            continue
+        used += len(text)
+        # No patch with no line changed (a rename, an empty file, a mode change) has nothing to read.
+        if not f.get("patch") and f.get("changes") != 0 and f.get("status") != "removed" and \
+                not any(fnmatch.fnmatch(f["path"].lower(), b) for b in BINARY):
+            unread.append(f["path"])
+    return {"total": len(files), "reviewed": len(files) - len(unread), "unread": unread}
 
 
 def key(repo: str, number: int) -> str:
@@ -156,31 +185,53 @@ class IndependentReview:
             return Outcome("failure", "A fork's change: a maintainer reviews it",
                            f"{MARKER}\n**Not reviewed by the agent:** this change comes from a fork, so a "
                            "maintainer reviews it.")
-        files = self.github.pr_patches(repo=repo, number=number) or []
+        files = self.github.pr_patches(repo=repo, number=number)
+        if not files:  # nothing read isn't passed
+            return Outcome("failure", "The independent review couldn't read the change: re-run it",
+                           f"{MARKER}\n**Independent review couldn't read this change's files**: it hasn't been "
+                           "reviewed. Push again, or re-run it from the tool.")
         snap = self.services.snapshot(product_id)
         extra = list(getattr(snap.product, "high_risk_paths", ()) or ())
         hits = risk([f["path"] for f in files], extra)
-        high = bool(hits)
+        high = bool(hits) or not listing_complete(files, pr)  # files it never saw may be risky
         res = self._ask(product_id, snap, repo, number, pr, files, hits)
         review, why = structured.parse(res.text, Review)
         if review is None:
             return Outcome("failure", "The independent review gave no verdict: re-run it",
                            f"{MARKER}\n**Independent review didn't give a verdict** ({why}): the change hasn't "
                            "been reviewed.")
-        bad = failed(review, high)
-        lines = [MARKER, f"**Independent review: {'changes requested' if bad else 'approved'}** "
+        cov = coverage(files)
+        if not listing_complete(files, pr):  # past GitHub's 3,000-file list: the rest were never seen
+            expected = pr.get("changed_files") or 0
+            cov["unread"].append(f"{expected - len(files)} files GitHub didn't list" if expected > len(files)
+                                 else "files past GitHub's 3,000-file list")
+            cov["total"] = max(cov["total"], expected)
+        # Not reviewed isn't passed: a change with files the agent couldn't read fails as incomplete.
+        # shortcut: one call per PR, so a very large PR is incomplete rather than reviewed in parts;
+        # split it into several review calls within the budget once large PRs are common.
+        incomplete = bool(cov["unread"])
+        bad = failed(review, high) or incomplete
+        verdict = "incomplete" if incomplete and not failed(review, high) else \
+            "changes requested" if bad else "approved"
+        lines = [MARKER, f"**Independent review: {verdict}** "
                          f"({'high' if high else 'normal'} risk{': ' + ', '.join(hits[:8]) if hits else ''})", "",
                  review.summary.strip(), ""]
         for f in review.findings:
             where = f.file + (f":{f.line}" if f.line else "")
             lines.append(f"- **{f.severity}** `{where}`: {f.issue.strip()}")
+        if incomplete:
+            lines += ["", f"**Not reviewed** ({cov['total'] - cov['reviewed']} of {cov['total']} files, too large "
+                          "to read or not listed): "
+                          + ", ".join(f"`{p}`" for p in cov["unread"][:20])
+                          + ". Split the change, or have a person review these files and record why."]
         lines += ["", f"_An agent with none of this change's context reviewed it ({res.role or ROLE}, "
                       f"{res.model or 'model'}). The tool's build reviewer, if the tool wrote it, judged it "
                       "against the design separately._"]
         counts = {s: sum(1 for f in review.findings if f.severity == s) for s in ("blocking", "major")}
-        desc = ("Changes requested: " if bad else "Approved: ") + \
-               f"{counts['blocking']} blocking, {counts['major']} major ({'high' if high else 'normal'} risk)"
-        return Outcome("failure" if bad else "success", desc, "\n".join(lines), review, hits)
+        desc = {"incomplete": "Incomplete: ", "changes requested": "Changes requested: "}.get(verdict, "Approved: ") + \
+               f"{counts['blocking']} blocking, {counts['major']} major ({'high' if high else 'normal'} risk)" + \
+               (f"; {cov['total'] - cov['reviewed']} of {cov['total']} files not reviewed" if incomplete else "")
+        return Outcome("failure" if bad else "success", desc, "\n".join(lines), review, hits, cov)
 
     def _ask(self, product_id, snap, repo, number, pr, files, hits):
         from .agents.context import build_layers, skills_dir_of
@@ -213,12 +264,12 @@ class IndependentReview:
     def _tail(self, repo, number, pr, files, hits) -> str:
         diff, used, skipped = [], 0, []
         for f in files:
-            chunk = f"--- {f['path']} ({f['status']})\n{f.get('patch') or '(binary or too large to show)'}\n"
-            if used + len(chunk) > DIFF_CAP:
+            text = chunk(f)
+            if used + len(text) > DIFF_CAP:
                 skipped.append(f["path"])
                 continue
-            diff.append(chunk)
-            used += len(chunk)
+            diff.append(text)
+            used += len(text)
         base, used = [], 0
         for f in files:
             if f["status"] in ("added",) or used >= BASE_CAP:
@@ -269,7 +320,8 @@ class IndependentReview:
         rec = {"repo": repo, "number": number, "head_sha": pr["head_sha"], "state": out.state,
                "description": out.description, "at": datetime.now(UTC).isoformat(), "product_id": product_id,
                "findings": [f.model_dump() for f in out.review.findings] if out.review else [],
-               "summary": out.review.summary if out.review else out.description}
+               "summary": out.review.summary if out.review else out.description,
+               "coverage": out.coverage}
         cluster = getattr(self.services, "cluster", None)
         if cluster is None:
             return
@@ -329,11 +381,21 @@ def capture(services, repo: str, number: int, pr: dict, product_id: str, hits: l
     from .eval_case import EvalCase
 
     store = _store(services)
-    if store is None or out.review is None:
+    if store is None:
         return
     before = _case(services, repo, number)
     verdicts = list((before.ctx.get("verdicts") if before else None) or [])
-    verdicts.append({"head_sha": pr["head_sha"], "state": out.state})
+    if out.review is None:
+        # No verdict on this revision (unreadable, no reply, a fork): kept against its head, so an
+        # earlier revision's approval isn't credited to it. With no earlier case there's nothing to credit.
+        if before is not None:
+            before.ctx["verdicts"] = [*verdicts, {"head_sha": pr["head_sha"], "state": "incomplete"}]
+            store.capture(before)
+        return
+    # Failing only because files went unread isn't the reviewer asking for changes: kept apart, so it
+    # doesn't count as a catch or a false alarm.
+    unread_only = out.coverage.get("unread") and not failed(out.review, bool(hits))
+    verdicts.append({"head_sha": pr["head_sha"], "state": "incomplete" if unread_only else out.state})
     data_class = services.snapshot(product_id).product.data_class
     store.capture(EvalCase(
         id=case_id(repo, number), product_id=product_id, feature_id=f"{repo}#{int(number)}", phase=PHASE,
@@ -361,18 +423,24 @@ def _relabel(services, case, decision: str, why: str) -> None:
     _store(services).capture(case)
 
 
-def closed(services, repo: str, number: int, merged: bool) -> str:
-    """A PR closed: what its review's case says so far."""
+def closed(services, repo: str, number: int, merged: bool, head_sha: str = "") -> str:
+    """A PR closed: what its review's case says so far. A merge is credited to the verdict on the
+    revision that merged (`head_sha`); a revision with no verdict of its own is unreviewed."""
     case = _case(services, repo, number)
     if case is None or _outcome(case) in FINAL:
         return ""
-    states = [v["state"] for v in case.ctx.get("verdicts") or []]
+    verdicts = case.ctx.get("verdicts") or []
+    states = [v["state"] for v in verdicts]
+    if merged and head_sha and verdicts and verdicts[-1].get("head_sha") != head_sha:
+        states.append("incomplete")
     if not merged:
         decision, why = "abandoned", "closed without merging"
     elif states and states[-1] == "success" and "failure" in states:
         decision, why = "catch", "it asked for changes, and the author fixed them before merging"
     elif states and states[-1] == "success":
         decision, why = "approved", "approved and merged: correct unless it's reverted or causes an incident"
+    elif states and states[-1] == "incomplete":
+        decision, why = "unreviewed", "merged with files the reviewer couldn't read: not counted"
     else:
         decision, why = "overridden", "merged although it asked for changes"
     _relabel(services, case, decision, why)

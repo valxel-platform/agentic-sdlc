@@ -300,3 +300,105 @@ def test_the_webhook_labels_a_closed_pr_and_the_pr_a_revert_undoes(monkeypatch, 
     client.post("/api/auth/dev-login", json={"login": "po", "teams": ["acme-farm/product-owners"]})
     r = client.get("/api/independent-reviews/accuracy", params={"product_id": "FARM"})
     assert r.status_code == 200 and r.json()["all"]["miss"] == 1
+
+
+# --------------------------------------------------------------------------- coverage
+
+def test_coverage_counts_files_past_the_cap_and_files_github_wouldnt_show():
+    from valxel_sdlc.independent_review import DIFF_CAP, coverage
+
+    files = [{"path": "src/a.py", "status": "modified", "patch": "+x\n"},
+             {"path": "src/huge.py", "status": "modified", "patch": ""},  # too large for GitHub to show
+             {"path": "logo.png", "status": "added", "patch": ""},  # binary: nothing to read
+             {"path": "old.py", "status": "renamed", "patch": "", "changes": 0},  # a rename: nothing to read
+             {"path": "src/gone.py", "status": "removed", "patch": ""},
+             {"path": "src/big.py", "status": "modified", "patch": "+" + "y" * DIFF_CAP}]  # past the cap
+    cov = coverage(files)
+    assert cov["unread"] == ["src/huge.py", "src/big.py"] and cov["total"] == 6 and cov["reviewed"] == 4
+
+
+def test_files_it_couldnt_read_make_an_approval_incomplete(services, monkeypatch):
+    from valxel_sdlc.independent_review import DIFF_CAP
+
+    answer(services, monkeypatch, {"verdict": "approve", "summary": "Looks fine.", "findings": []})
+    number = open_pr(services, {"src/fields.py": "x = 1", "src/auth/big.py": "y" * DIFF_CAP}, branch="c1")
+    run(services, number)
+    status = services.github.statuses[-1]
+    assert status["state"] == "failure" and status["description"].startswith("Incomplete")
+    assert "1 of 2 files not reviewed" in status["description"]
+    rec = services.cluster.get(ir.key(REPO, number))
+    assert rec["coverage"]["unread"] == ["src/auth/big.py"]
+
+
+def test_a_change_whose_files_cant_be_read_isnt_passed(services, monkeypatch):
+    seen = answer(services, monkeypatch, {"verdict": "approve", "summary": "s", "findings": []})
+    number = open_pr(services, {"a.py": "x"}, branch="c2")
+    monkeypatch.setattr(services.github, "pr_patches", lambda *, repo, number: None)
+    run(services, number)
+    assert services.github.statuses[-1]["state"] == "failure" and not seen
+
+
+def test_an_incomplete_review_is_neither_a_catch_nor_a_false_alarm(services, monkeypatch):
+    from valxel_sdlc.independent_review import DIFF_CAP
+
+    answer(services, monkeypatch, {"verdict": "approve", "summary": "s", "findings": []})
+    number = open_pr(services, {"src/a.py": "x", "src/b.py": "y" * DIFF_CAP}, branch="c3")
+    run(services, number)
+    assert [v["state"] for v in ir._case(services, REPO, number).ctx["verdicts"]] == ["incomplete"]
+    assert ir.closed(services, REPO, number, merged=True) == "unreviewed"
+
+
+# --------------------------------------------------------------------------- file lists GitHub cuts off
+
+def test_listing_complete_uses_githubs_own_count():
+    from valxel_sdlc.integrations.github import listing_complete
+
+    files = [{"path": f"f{i}"} for i in range(3000)]
+    assert listing_complete(files, {"changed_files": 3000})  # exactly 3,000, confirmed
+    assert not listing_complete(files, {"changed_files": 3001})  # one past GitHub's list
+    assert not listing_complete(files, {})  # at the limit, count unknown
+    assert listing_complete(files[:5], {})
+    assert not listing_complete([], {}) and listing_complete([], {"changed_files": 0})
+    assert not listing_complete(None, {"changed_files": 2})
+
+
+def test_files_github_didnt_list_make_the_review_incomplete(services, monkeypatch):
+    answer(services, monkeypatch, {"verdict": "approve", "summary": "s", "findings": []})
+    number = open_pr(services, {"src/a.py": "x"}, branch="t1")
+    real = services.github.pull_request
+    monkeypatch.setattr(services.github, "pull_request",
+                        lambda *, repo, number: {**real(repo=repo, number=number), "changed_files": 3001})
+    run(services, number)
+    status = services.github.statuses[-1]
+    assert status["state"] == "failure" and status["description"].startswith("Incomplete")
+    assert "3000 of 3001 files not reviewed" in status["description"]
+
+
+# --------------------------------------------------------------------------- crediting the revision that merged
+
+def test_an_earlier_approval_isnt_credited_to_an_unreadable_revision(services, monkeypatch):
+    answer(services, monkeypatch, {"verdict": "approve", "summary": "s", "findings": []})
+    number = open_pr(services, {"src/a.py": "x"}, branch="t2")
+    run(services, number)  # head A approved
+    services.github.prs[f"{REPO}#{number}"]["head_sha"] = "sha-B"
+    monkeypatch.setattr(services.github, "pr_patches", lambda *, repo, number: None)
+    run(services, number)  # head B couldn't be read
+    verdicts = ir._case(services, REPO, number).ctx["verdicts"]
+    assert [v["state"] for v in verdicts] == ["success", "incomplete"] and verdicts[-1]["head_sha"] == "sha-B"
+    assert ir.closed(services, REPO, number, merged=True, head_sha="sha-B") == "unreviewed"
+
+
+def test_a_successful_retry_on_the_new_revision_is_credited(services, monkeypatch):
+    answer(services, monkeypatch, {"verdict": "approve", "summary": "s", "findings": []})
+    number = open_pr(services, {"src/a.py": "x"}, branch="t3")
+    run(services, number)
+    services.github.prs[f"{REPO}#{number}"]["head_sha"] = "sha-B"
+    run(services, number)  # head B reviewed and approved
+    assert ir.closed(services, REPO, number, merged=True, head_sha="sha-B") == "approved"
+
+
+def test_a_merge_of_a_revision_with_no_verdict_of_its_own_is_unreviewed(services, monkeypatch):
+    answer(services, monkeypatch, {"verdict": "approve", "summary": "s", "findings": []})
+    number = open_pr(services, {"src/a.py": "x"}, branch="t4")
+    run(services, number)
+    assert ir.closed(services, REPO, number, merged=True, head_sha="sha-never-reviewed") == "unreviewed"

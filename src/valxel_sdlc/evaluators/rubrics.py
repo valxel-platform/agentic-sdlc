@@ -59,6 +59,9 @@ RUBRICS: dict[str, tuple[Item, ...]] = {
              must=False),
         Item("performance", "States the expected load and whether the feature adds traffic or data volume",
              must=False),
+        Item("simplest", "The recommended option is the simplest design that meets the requirements, expected load, "
+                         "availability and data class, and every new component or cloud service it adds names the "
+                         "requirement, policy or measured need behind it"),
     ),
     "plan": (
         Item("small", "Each task changes one repo and is small enough for one pull request"),

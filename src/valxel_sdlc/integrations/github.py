@@ -37,6 +37,21 @@ PROVISIONING_PERMISSIONS = {"administration": "write", "contents": "write", "pul
                             "workflows": "write"}
 
 
+LIST_LIMIT = 3000  # GitHub lists at most 3,000 of a pull request's files
+
+
+def listing_complete(listed: list | None, pr: dict | None) -> bool:
+    """Whether `listed` (pr_files or pr_patches) is every file the pull request changes: compared
+    with GitHub's own count for it. Without that count, a list at GitHub's limit or an empty one
+    can't be told apart from a cut-off one, so it isn't complete."""
+    if listed is None:
+        return False
+    expected = (pr or {}).get("changed_files")
+    if expected is None:
+        return 0 < len(listed) < LIST_LIMIT
+    return len(listed) >= int(expected)
+
+
 class GitHubError(RuntimeError):
     def __init__(self, message: str, status: int = 0) -> None:
         super().__init__(message)
@@ -146,8 +161,8 @@ class GitHub(Protocol):
     def open_pull_requests(self, *, repo: str) -> list[dict]: ...
     # A pull request's files: {path, status (added|modified|removed|renamed), additions}; None if unknown.
     def pr_files(self, *, repo: str, number: int) -> list[dict] | None: ...
-    # One pull request: {number, title, body, author, branch, head_sha, base_sha, draft, state, merged, fork};
-    # None if there's no such pull request (independent_review.py).
+    # One pull request: {number, title, body, author, branch, head_sha, base_sha, draft, state, merged, fork,
+    # changed_files}; None if there's no such pull request (independent_review.py).
     def pull_request(self, *, repo: str, number: int) -> dict | None: ...
     # Its files with their patches: {path, status, patch} (patch "" for a binary or too-large file).
     def pr_patches(self, *, repo: str, number: int) -> list[dict] | None: ...
@@ -340,7 +355,8 @@ class StubGitHub:
                 "author": pr.get("author", "valxel[bot]"),
                 "branch": pr["branch"], "head_sha": pr["head_sha"], "base_sha": pr.get("base_sha", "base"),
                 "draft": bool(pr.get("draft")), "state": pr["state"], "fork": bool(pr.get("fork")),
-                "merged": pr["state"] == "merged", "mergeable": pr.get("mergeable", True)}
+                "merged": pr["state"] == "merged", "mergeable": pr.get("mergeable", True),
+                "changed_files": len(pr["files"])}
 
     def pr_patches(self, *, repo, number):
         pr = self.prs.get(f"{repo}#{number}")
@@ -803,7 +819,8 @@ class GitHubRest:
                 "head_sha": head.get("sha", ""), "base_sha": base.get("sha", ""), "draft": bool(p.get("draft")),
                 "state": p.get("state", ""), "merged": bool(p.get("merged_at")),
                 "mergeable": p.get("mergeable"),  # None while GitHub is still working it out
-                "fork": (head.get("repo") or {}).get("full_name", repo) != repo}
+                "fork": (head.get("repo") or {}).get("full_name", repo) != repo,
+                "changed_files": p.get("changed_files")}
 
     def pr_patches(self, *, repo, number):
         out: list[dict] = []
@@ -811,7 +828,8 @@ class GitHubRest:
             rows = self._call("GET", repo, f"/pulls/{int(number)}/files?per_page=100&page={page}", ok404=True)
             if rows is None:
                 return None
-            out += [{"path": f["filename"], "status": f.get("status", "modified"), "patch": f.get("patch") or ""}
+            out += [{"path": f["filename"], "status": f.get("status", "modified"), "patch": f.get("patch") or "",
+                     "changes": f.get("changes")}
                     for f in rows]
             if len(rows) < 100:
                 break

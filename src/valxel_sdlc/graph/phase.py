@@ -178,7 +178,11 @@ def feature_ctx(services, state: FeatureState, phase: str) -> dict:
         "instrumentation": instrumentation_events(services, arts),
         # Product acceptance tests: what exists (so plans extend rather than duplicate) and when needed.
         "acceptance_catalog": _acceptance_catalog(services, product) if phase in ("plan", "build") else [],
-        "acceptance_min_repos": int(((product.quality or {}).get("acceptance") or {}).get("min_repos", 2)),
+        # A feature is tested end to end even when it changes one repo (a solo founder's app is often
+        # just one); an express change (copy, a label, a setting) only when it spans two. The product's
+        # quality.acceptance.min_repos, when set, decides instead.
+        "acceptance_min_repos": int(((product.quality or {}).get("acceptance") or {}).get(
+            "min_repos", 2 if state.get("profile") == "express" else 1)),
         # The product owners' critical journeys (product.yaml quality.acceptance.critical_journeys).
         "critical_journeys": list(((product.quality or {}).get("acceptance") or {}).get("critical_journeys") or []),
         # AWS services (VX-19): what the platform offers, where the product runs them, what exists.
@@ -370,6 +374,17 @@ def second_line(review: dict) -> str:
         return ""
     verdict = "approves" if so["approve"] else "blocks: " + "; ".join(so["blocking"])
     return f"; second opinion ({so['model']}) {verdict}" + ("" if so["counts"] else " (advisory)")
+
+
+# The second opinion reads the same PR with the same rules, but looks where a first review misses
+# most: it sees nothing of the first review's verdict, so it can't anchor on it.
+SECOND_OPINION_FOCUS = (
+    "\n\nYou are the second, independent reviewer of this change. Another reviewer covers whether it does "
+    "what the plan says; you look for what it misses: inputs and states the tests don't exercise (empty, "
+    "duplicate, out of order, concurrent, retried, interrupted half-way), dependencies that fail or time "
+    "out, partial writes and how the change recovers from them, acceptance criteria or error cases the "
+    "code doesn't handle, and anything that fails open. Each blocking finding names the scenario that "
+    "breaks and its evidence (a file and line, a test, a criterion).")
 
 
 def merge_second_opinion(review: dict, res: AgentResult, role: str, model: str, *, blocking: bool) -> dict:
@@ -1328,9 +1343,10 @@ def build_build_subgraph(services):
                              "blocking": [f"The review reply didn't fit its schema: {error}"]})
             second = services.second_opinion("reviewer", product_data_class(services, ctx), reviewed_by=res.role)
             if second.role:
-                # Another model reads the same PR with the same instructions and reply format.
+                # Another model reads the same PR and rules, focused on failure modes, blind to the first verdict.
                 sres = call_agent(services, role=second.role, phase="build", ctx=for_task(ctx, r), skills=spec.critic_skills,
-                                  tail=review_tail, max_tokens=1024, schema=structured.schema(structured.ReviewReply),
+                                  tail=review_tail + SECOND_OPINION_FOCUS, max_tokens=1024,
+                                  schema=structured.schema(structured.ReviewReply),
                                   stub_text=json.dumps({"approve": True, "blocking": [], "notes": [], "score": 0.9}))
                 reviews[tid] = merge_second_opinion(
                     reviews[tid], sres, second.role, services.settings.role(sres.role or second.role).model,
@@ -1420,24 +1436,30 @@ def agent_instructions(paths) -> list[str]:
 
 
 def risk_tier(lane_of_repo: dict[str, ProductConfig], product: ProductConfig, tasks: list[dict],
-              changed: list[str] = ()) -> str:
+              changed: list = (), *, inventory_complete: bool = True) -> str:
     """Regulated if this product, or any lane whose repos the change set touches, handles PHI or
-    payments; high if a task changes a high-risk path of the lane that owns its repo, a
-    dependency manifest (valxel_sdlc.dependencies), or a file agents read as instructions
-    (planned, or among the files its pull requests actually changed)."""
-    lanes = [product] + [lane_of_repo[t["repo"]] for t in tasks if t.get("repo") in lane_of_repo]
+    payments; high if a file the change set touches is a high-risk path of the lane that owns its
+    repo, a dependency manifest (valxel_sdlc.dependencies), or a file agents read as instructions.
+    The files are the plan's and the ones its pull requests actually changed, so an unplanned edit
+    counts the same as a planned one. `changed` holds (repo, path) pairs; a bare path is taken as
+    the product's own. When the pull requests' files couldn't all be listed, the change set is at
+    least high: a person decides at G5 rather than the plan's list."""
+    files = [(t.get("repo"), f) for t in tasks for f in t.get("files", [])]
+    files += [c if isinstance(c, tuple) else (None, c) for c in changed]
+    repos = {t.get("repo") for t in tasks} | {r for r, _ in files}
+    lanes = [product] + [lane_of_repo[r] for r in repos if r in lane_of_repo]
     if any(lane.data_class in ("phi", "payments") for lane in lanes):
         return "regulated"
     from ..dependencies import is_manifest
 
-    for task in tasks:
-        lane = lane_of_repo.get(task.get("repo"), product)
-        if any(f.startswith(p) for f in task.get("files", []) for p in lane.high_risk_paths):
+    for repo, f in files:
+        lane = lane_of_repo.get(repo, product)
+        if any(f.startswith(p) for p in lane.high_risk_paths):
             return "high"
         # Dependency manifests: what a change brings in is a person's decision (G5), for every product.
-        if any(is_manifest(f) for f in task.get("files", [])):
+        if is_manifest(f):
             return "high"
-    if agent_instructions([f for t in tasks for f in t.get("files", [])] + list(changed)):
+    if agent_instructions([f for _, f in files]) or not inventory_complete:
         return "high"
     return "low"
 
@@ -1562,16 +1584,31 @@ def make_phase_node(phase: str, services):
             prs = {**(state.get("pull_requests") or {}), **delta["pull_requests"]}
             repos = sorted({(p["role"], p["repo"]) for p in prs.values() if p.get("role")},
                            key=lambda x: (REPO_ORDER.get(x[0], 9), x[1]))
-            # What the pull requests actually changed, beyond the plan: instruction files the coder touched.
-            changed = [f for tid, r in (out.get("task_results") or {}).items() for f in r.get("files") or []]
+            # What the pull requests actually changed, beyond the plan: risk counts unplanned files too.
+            repo_of = {t.get("id"): t.get("repo") for t in all_tasks}
+            changed = [(repo_of.get(tid), f) for tid, r in (out.get("task_results") or {}).items()
+                       for f in r.get("files") or []]
+            from ..integrations.github import listing_complete
+
+            unlisted = []
             for rv in reviews.values():
+                repo, number = rv["pr"]["repo"], rv["pr"]["number"]
                 try:
-                    changed += [f["path"] for f in services.github.pr_files(repo=rv["pr"]["repo"],
-                                                                            number=rv["pr"]["number"]) or []]
-                except Exception:  # unknown files: the plan's list still decides
-                    log.warning("%s: couldn't list the files of %s", state["feature_id"], rv["pr"].get("url"))
-            delta["risk_tier"] = risk_tier(snap.lane_of_repo(), product, all_tasks, changed)
-            touched = agent_instructions(changed)
+                    listed = services.github.pr_files(repo=repo, number=number)
+                    complete = listing_complete(listed, services.github.pull_request(repo=repo, number=number))
+                except Exception:
+                    listed, complete = None, False
+                changed += [(repo, f["path"]) for f in listed or []]
+                if not complete:  # unknown or cut-off files: a person decides at G5, not the plan's list
+                    log.warning("%s: couldn't list every file of %s", state["feature_id"], rv["pr"].get("url"))
+                    unlisted.append(rv["pr"].get("url") or f"{repo}#{number}")
+            delta["risk_tier"] = risk_tier(snap.lane_of_repo(), product, all_tasks, changed,
+                                           inventory_complete=not unlisted)
+            if unlisted:
+                delta["events"].append(event("build", "change_inventory_incomplete",
+                                             "couldn't list the files these pull requests change, so people "
+                                             "approve it at G5: " + ", ".join(unlisted[:10])))
+            touched = agent_instructions([f for _, f in changed])
             if touched:
                 delta["events"].append(event("build", "agent_instructions_changed",
                                              "changes files coding agents read as instructions, so people approve "
