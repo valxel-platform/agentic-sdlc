@@ -11,7 +11,8 @@ Channels, configured by the operator:
                                                              for the team, naming who's needed
 
 Messages carry the thread id, its title, what's waiting and a link: never document contents, so
-nothing from a PHI product's documents leaves the tool. Each question is announced once.
+nothing from a PHI product's documents leaves the tool. Each question is announced once. A message a
+channel didn't take is kept in the shared notes and tried again (`retry`), only on that channel.
 Preferences are kept in <artifact dir>/notify.json (one replica); the outbox keeps the last 200
 messages for the page that shows what was sent.
 """
@@ -25,6 +26,8 @@ import os
 import re
 import smtplib
 import threading
+import time
+import uuid
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timezone
@@ -37,6 +40,9 @@ from .secret_ring import get as secret_get
 
 log = logging.getLogger(__name__)
 OUTBOX = 200
+UNSENT = "notify:unsent"  # the shared note: what a channel didn't take
+RETRY_S, RETRY_MAX_S = 60, 3600  # the wait doubles from one to the other
+GIVE_UP_S = 24 * 3600
 
 
 @dataclass
@@ -62,6 +68,7 @@ class Notifier:
         self._send_email = send_email or _smtp
         self._post = post or _webhook
         self.prefs: dict[str, Prefs] = {}
+        self.cluster: Any = None  # shared notes (cluster.py), set by the engine: any replica can retry
         self.announced: set[str] = set()
         self.outbox: list[dict] = []
         if self.path.exists():
@@ -158,18 +165,61 @@ class Notifier:
         to = [p for p in people if p.email]
         msg = {"at": datetime.now(timezone.utc).isoformat(), "kind": kind, "ref": ref, "subject": subject,
                "to": [p.login for p in people], "emailed": [p.login for p in to]}
+        failed: list[dict] = []
         for p in to:
             try:
                 self._send_email(p.email, subject, text)
             except Exception as exc:  # a failed email never stops the work
                 msg.setdefault("errors", []).append(f"{p.login}: {type(exc).__name__}")
+                failed.append({"email": p.email, "subject": subject, "text": text})
         if secret_get("VALXEL_NOTIFY_WEBHOOK") or self._post is not _webhook:
+            chat = f"{subject} ({', '.join('@' + p.login for p in people)})\n{text}"
             try:
-                self._post(f"{subject} ({', '.join('@' + p.login for p in people)})\n{text}")
+                self._post(chat)
                 msg["posted"] = True
             except Exception as exc:
                 msg.setdefault("errors", []).append(f"webhook: {type(exc).__name__}")
+                failed.append({"text": chat})
         self.outbox = (self.outbox + [msg])[-OUTBOX:]
+        if failed and self.cluster is not None:
+            now = time.time()
+            # shortcut: one list, read then written (as grader/requests.py): two replicas failing in the
+            # same instant can lose an entry; a table of its own if that ever shows.
+            self.cluster.put(UNSENT, [*(self.cluster.get(UNSENT) or []), *(
+                {**f, "id": uuid.uuid4().hex[:12], "kind": kind, "ref": ref, "first": now, "tries": 1,
+                 "due": now + RETRY_S} for f in failed)][-OUTBOX:])
+
+    def retry(self, wanted: Callable[[dict], bool] = lambda m: True, clock: Callable[[], float] = time.time) -> int:
+        """Send again what a channel didn't take, once it's due. `wanted` says whether a message still
+        matters (its decision may have been made meanwhile). Returns how many went out; raises when one
+        is given up, so the watcher's job health shows it."""
+        kept: dict[str, dict | None] = {}  # id -> as it stands now, None once it's done with
+        sent, gave_up = 0, []
+        for m in (self.cluster.get(UNSENT) or []) if self.cluster is not None else []:
+            if m["due"] > clock():
+                continue
+            kept[m["id"]] = None
+            if not wanted(m):
+                continue
+            try:
+                if m.get("email"):
+                    self._send_email(m["email"], m["subject"], m["text"])
+                else:
+                    self._post(m["text"])
+                sent += 1
+            except Exception as exc:  # the next message still goes
+                log.exception("notification about %s not delivered (try %d)", m["ref"], m["tries"] + 1)
+                if clock() - m["first"] >= GIVE_UP_S:
+                    gave_up.append(f"{m['kind']} {m['ref']} ({type(exc).__name__})")
+                else:
+                    kept[m["id"]] = {**m, "tries": m["tries"] + 1,
+                                     "due": clock() + min(RETRY_MAX_S, RETRY_S * 2 ** m["tries"])}
+        if kept:  # read again: a message may have failed while these were being sent
+            now_there = self.cluster.get(UNSENT) or []
+            self.cluster.put(UNSENT, [x for m in now_there if (x := kept.get(m["id"], m)) is not None])
+        if gave_up:
+            raise RuntimeError("notifications given up after a day: " + ", ".join(gave_up))
+        return sent
 
     def needed(self, item: dict, thread_title: str = "") -> list[str]:
         """A decision is waiting: tell each person who can make it and asked to be told. Once."""

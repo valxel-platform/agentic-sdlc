@@ -206,6 +206,8 @@ class FeatureEngine(WatchingMixin, RoadmapMixin, OperationsMixin, CostsMixin, Re
         # Asked once, across replicas and repeated steps (cluster.py): what a graph step asks another
         # system to start, so a step run again after a crash doesn't ask twice.
         services.ask_once, services.unask = self.cluster.claim, self.cluster.unclaim
+        if (notifier := getattr(services, "notifier", None)) is not None:
+            notifier.cluster = self.cluster  # what a channel didn't take, for any replica to retry
         services.cluster = self.cluster  # shared notes the pipeline reads (safe mode: valxel_sdlc.safe_mode)
         if getattr(services, "cohort_logs", None) is None:
             from .ops.cohorts import from_env as cohorts_from_env

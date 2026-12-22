@@ -103,7 +103,7 @@ Register two GitHub Apps in the customer's organization. Both are private to tha
 
 | App | Permissions | Webhook |
 |---|---|---|
-| Delivery | Contents, pull requests and commit statuses: write. Checks, metadata, code scanning alerts, secret scanning alerts and Dependabot alerts: read. Organization members: read, so gates re-check team membership when someone decides | `https://<domain>/api/webhooks/github`, events: pull request, check suite, check run, status, push. Set a webhook secret |
+| Delivery | Contents, pull requests and commit statuses: write. Checks, metadata, code scanning alerts, secret scanning alerts and Dependabot alerts: read. Organization members: read, so gates re-check team membership when someone decides | `https://<domain>/api/webhooks/github`, events: pull request, pull request review, check suite, check run, status, push. Set a webhook secret |
 | Provisioning | Administration, contents, pull requests, workflows, code scanning alerts, secret scanning alerts, Dependabot alerts and repository custom properties: write. Organization custom properties: admin. Members and metadata: read | None |
 
 For both Apps, the callback URL is `https://<domain>/api/connections/github/callback`. Note each App's id, slug and client id, and generate a client secret.

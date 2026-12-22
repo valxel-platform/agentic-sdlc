@@ -152,6 +152,8 @@ class GitHub(Protocol):
     # Its files with their patches: {path, status, patch} (patch "" for a binary or too-large file).
     def pr_patches(self, *, repo: str, number: int) -> list[dict] | None: ...
     # The pull request's one comment that starts with `marker`: made, or rewritten in place.
+    # A submitted review as GitHub has it now: {"author", "state", "commit", "body", "comments": [{"at", "text"}]}.
+    def pr_review(self, *, repo: str, number: int, review_id: int) -> dict | None: ...
     def upsert_comment(self, *, repo: str, number: int, marker: str, body: str) -> None: ...
     # Provisioning new repositories (see valxel_sdlc.provisioning); each call is idempotent.
     def get_file(self, *, repo: str, path: str, ref: str) -> str | None: ...  # ref '' = default branch
@@ -219,6 +221,7 @@ class StubGitHub:
         # Team membership (valxel_sdlc.web.auth live checks): "org/team" -> logins removed from it, or
         # None for a GitHub that can't answer. Unset, everyone their sign-in names is still a member.
         self.comments: dict[str, list[str]] = {}  # "repo#number" -> comment bodies (upsert_comment)
+        self.reviews: dict[tuple[str, int], dict] = {}  # ("repo#number", review id) -> pr_review's answer
         self.removed_from_team: dict[str, set[str]] = {}
         self.teams_unknown = False
         self.team_checks: list[tuple[str, str, str]] = []
@@ -353,6 +356,9 @@ class StubGitHub:
             hunk = f"@@ -0,0 +1,{len(content.splitlines())} @@\n{patch}"
             out.append({"path": path, "status": "added", "patch": hunk})
         return out
+
+    def pr_review(self, *, repo, number, review_id):
+        return self.reviews.get((f"{repo}#{number}", review_id))
 
     def upsert_comment(self, *, repo, number, marker, body):
         with self._lock:
@@ -816,6 +822,18 @@ class GitHubRest:
             if len(rows) < 100:
                 break
         return out
+
+    def pr_review(self, *, repo, number, review_id):
+        path = f"/pulls/{int(number)}/reviews/{int(review_id)}"
+        r = self._call("GET", repo, path, ok404=True)
+        if r is None:
+            return None
+        # shortcut: a review's first 100 line comments; page through when someone leaves more.
+        rows = self._call("GET", repo, f"{path}/comments?per_page=100") or []
+        return {"author": (r.get("user") or {}).get("login", ""), "state": str(r.get("state") or "").lower(),
+                "commit": r.get("commit_id") or "", "body": r.get("body") or "",
+                "comments": [{"at": f"{c.get('path', '')}:{c.get('line') or c.get('original_line') or ''}".rstrip(":"),
+                              "text": c.get("body") or ""} for c in rows]}
 
     def upsert_comment(self, *, repo, number, marker, body):
         found = None

@@ -40,7 +40,7 @@ APPS = {
 }
 # The Provisioning App hears rule and settings changes (it has the administration read GitHub
 # wants for them); the tool puts a repo back on the standards when one arrives (standards_upkeep).
-EVENTS = {"delivery": ["pull_request", "check_suite", "check_run", "status", "push"],
+EVENTS = {"delivery": ["pull_request", "pull_request_review", "check_suite", "check_run", "status", "push"],
           "provisioner": ["repository_ruleset", "branch_protection_rule", "repository"]}
 
 
