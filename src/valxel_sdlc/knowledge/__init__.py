@@ -234,6 +234,11 @@ def design_review(hld: str, pack: dict, feature_id: str = "") -> dict:
                             "(expand, migrate consumers, then contract) (VX-4)")
         contracts.append({"repo": repo, "current": current, "next": to, "breaking": breaking, "note": line})
 
+    # 3b. Calls to an API: an operation its spec has, unless this design changes that API (api_contracts.py).
+    from ..api_contracts import design_findings as api_calls
+
+    findings += api_calls(hld, apis, {r for r, line in lines.items() if "unchanged" not in line.lower()})
+
     # 4. For reviewers: decisions on the repos this design touches that it doesn't mention.
     mentioned = {x["id"] for x in builds_on} | {s["supersedes"] for s in supersedes}
     related = [{k: a[k] for k in ("id", "title", "status")} for a in accepted

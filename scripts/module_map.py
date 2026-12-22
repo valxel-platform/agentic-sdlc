@@ -318,6 +318,7 @@ CAPS = [
             "product_security",
             "catalog_info",
             "datasets",
+            "api_contracts",
         ],
     ),
     (
