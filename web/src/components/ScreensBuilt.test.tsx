@@ -81,3 +81,17 @@ describe("ScreensBuilt", () => {
     expect(screen.queryByText("No accessibility problems found")).not.toBeInTheDocument();
   });
 });
+
+it("shows the G6 diff and missing baseline independently of accessibility", () => {
+  const s = built();
+  s.screens[0].staging = {
+    visual: { desktop: { status: "unexpected", percent: 3.25 }, phone: { status: "missing" } },
+  };
+  render(<ScreensBuilt featureId="CLN-1" s={s} />);
+  expect(screen.getByText("Unexpected desktop change (3.25%)")).toBeInTheDocument();
+  expect(screen.getByText(/No approved phone baseline/)).toBeInTheDocument();
+  expect(screen.getByAltText("M1 desktop visual difference")).toHaveAttribute(
+    "src",
+    "/api/features/CLN-1/screens/M1/desktop-diff",
+  );
+});

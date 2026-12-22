@@ -488,8 +488,8 @@ def build(ctx: SimpleNamespace) -> APIRouter:
         """A screenshot of a built screen from the staging scan, for the people at G6."""
         from ... import screens
 
-        if width not in ("desktop", "phone"):
-            raise HTTPException(404, "desktop or phone")
+        if width not in ("desktop", "phone", "desktop-diff", "phone-diff"):
+            raise HTTPException(404, "desktop, phone or corresponding diff")
         try:
             state = eng()._state(feature_id)
         except KeyError as exc:

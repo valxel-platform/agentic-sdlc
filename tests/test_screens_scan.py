@@ -111,3 +111,27 @@ def test_a_screen_that_did_not_load_fails_the_suite_even_with_findings():
     r = screens.result("screens", "staging", {"repo": "a/b", "screens": [{"id": "S1"}, {"id": "S2"}]}, summary, "failure", "u")
     assert r.state == "failed" and "didn't load: S2" in r.message
     assert [f.rule for f in r.findings] == ["color-contrast"]
+
+
+def test_visual_diff_reviewed_against_approved_ux():
+    ux = "## Screens\n- S1: Home (web: acme/web) [/]\n## Visual changes\n- S1: new layout\n"
+    svc = SimpleNamespace(artifacts=SimpleNamespace(load=lambda ref: ux))
+    items = screens.wanted(svc, {"artifacts": {"UX": "ux"}})
+    assert items[0]["expected_change"]
+    target = {"feature_id": "F", "repo": "acme/acc", "screens": items}
+    report = ("- S1 /: passed; desktop: F/staging/S1-desktop.png\n"
+              "- S1 visual desktop 3.25 F/staging/S1-desktop-diff.png\n- S1 visual phone missing\n")
+    expected = screens.result("screens", "staging", target, report, "success", "")
+    assert expected.findings == []
+    shot = expected.details["screens"]["S1"]
+    assert shot["visual"]["desktop"]["status"] == "expected"
+    assert shot["visual"]["phone"]["status"] == "missing"
+    items[0].pop("expected_change")
+    diff = screens.result("screens", "staging", target, report, "success", "")
+    assert diff.findings[0].tool == "visual" and diff.findings[0].severity == "medium"
+    state = {"mockups": {"screens": items}, "quality": {"staging": {"suites": [
+        {"suite": "screens", "details": diff.details, "repo": target["repo"]}]}}}
+    svc.github = SimpleNamespace(get_bytes=lambda **kw: kw["path"])
+    assert screens.screenshot(svc, state, "S1", "desktop-diff") == "F/staging/S1-desktop-diff.png"
+    other = report.replace("F/staging/S1-desktop-diff.png", "OTHER/staging/S1-desktop-diff.png")
+    assert not screens.result("screens", "staging", target, other, "success", "").findings

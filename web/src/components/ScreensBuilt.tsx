@@ -64,6 +64,25 @@ export function ScreensBuilt({ featureId, s }: { featureId: string; s: ScreensAt
               </figure>
             </div>
           </div>
+          {(["desktop", "phone"] as const).map((width) => {
+            const change = x.staging?.visual?.[width];
+            if (!change) return null;
+            if (change.status === "missing") return <p key={width}>No approved {width} baseline yet.</p>;
+            return (
+              <figure key={width}>
+                <figcaption>
+                  {change.status === "expected" ? "Expected" : "Unexpected"} {width} change ({change.percent}
+                  %)
+                </figcaption>
+                <img
+                  style={{ maxWidth: "100%" }}
+                  loading="lazy"
+                  alt={`${x.id} ${width} visual difference`}
+                  src={`/api/features/${encodeURIComponent(featureId)}/screens/${x.id}/${width}-diff`}
+                />
+              </figure>
+            );
+          })}
           {x.violations.length > 0 ? (
             <ul className="findings small">
               {x.violations.map((v) => (
@@ -71,7 +90,13 @@ export function ScreensBuilt({ featureId, s }: { featureId: string; s: ScreensAt
                   <span
                     className={`chip ${v.severity === "high" || v.severity === "critical" ? "stop" : "plain"}`}
                   >
-                    {v.severity === "critical" ? "Critical" : v.severity === "high" ? "Serious" : "Minor"}
+                    {v.rule === "visual-change"
+                      ? "Visual"
+                      : v.severity === "critical"
+                        ? "Critical"
+                        : v.severity === "high"
+                          ? "Serious"
+                          : "Minor"}
                   </span>{" "}
                   {v.rule}: {v.title.replace(`${x.id}: `, "")}
                 </li>
