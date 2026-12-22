@@ -292,7 +292,16 @@ function People({ w, me, admin, run }: { w: WorkspaceView; me: Me; admin: boolea
                     <tr key={m.id}>
                       <td>
                         <strong>{m.name}</strong>
-                        <div className="small muted">{who(m)}</div>
+                        <div className="small muted">
+                          {who(m)}
+                          {m.github_id ? " · GitHub linked" : ""}
+                        </div>
+                        {self && !m.github_id && (
+                          // Approvals in GitHub (AWS permission changes) count only from a linked account.
+                          <a className="small" href="/api/me/github/link">
+                            Link your GitHub account
+                          </a>
+                        )}
                       </td>
                       <td>
                         {editable ? (

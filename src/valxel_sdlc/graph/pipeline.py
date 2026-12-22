@@ -65,6 +65,12 @@ def build_pipeline(services, checkpointer=None):
     g.add_node("fit_gate", node, destinations=dest)
     node, dest = make_provision(services)
     g.add_node("provision", node, destinations=dest)
+    from ..cloud_access_flow import make_node as cloud_access_node
+
+    for kind, after in (("nonprod", "provision"), ("prod", "production_wait")):  # cloud_access_flow
+        (node, dest), (wait, wait_dest) = cloud_access_node(services, kind, after)
+        g.add_node(f"cloud_access_{kind}", node, destinations=dest)
+        g.add_node(f"cloud_access_{kind}_wait", wait, destinations=wait_dest)
     node, dest = make_provision_wait(services)
     g.add_node("provision_wait", node, destinations=dest)
     g.add_node("merge_train", make_merge_train(services))

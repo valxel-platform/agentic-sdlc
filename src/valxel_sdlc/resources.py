@@ -261,6 +261,9 @@ def _access_line(entry: dict, line: str) -> None:
     if key in GUARANTEES:  # a whole line: its text may hold ';' and ','
         entry.setdefault("guarantees", {})[key] = line.split(":", 1)[1].strip()
         return
+    if key == "iam":  # what its OpenTofu may do, granted by the connect stack (valxel_sdlc.cloud_access)
+        entry["iam"] = [a.strip() for a in line.split(":", 1)[1].replace(";", ",").split(",") if a.strip()]
+        return
     for clause in line.split(";"):
         if ":" not in clause:
             continue
@@ -306,6 +309,23 @@ def check(hld: str, repos: list[dict], ctx: dict) -> list[str]:
     return own + _check_catalog(hld, repos, ctx, catalog, bool(own) or bool(self_provisioned(hld)))
 
 
+_IAM_ACTION = re.compile(r"^[a-z0-9-]+:[A-Za-z0-9*]+$")
+
+
+def _iam_findings(e: dict) -> list[str]:
+    """Its OpenTofu runs as the connect stack's product role, which may do only what a version of the
+    stack grants: the actions the design names, each one a service's, none IAM's or everything."""
+    acts = e.get("iam") or []
+    if not acts:
+        return [f"{e['name']}: say which AWS actions its OpenTofu needs, one indented line: 'iam: es:CreateDomain, "
+                "es:DescribeDomain, es:UpdateDomainConfig, es:DeleteDomain, es:AddTags' (granted in the connect "
+                "stack after an approval in GitHub)"]
+    bad = [a for a in acts if not _IAM_ACTION.match(a) or a.split(":")[0] in ("iam", "sts", "organizations")
+           or a.split(":")[1] == "*"]
+    return [f"{e['name']}: {', '.join(bad)}: name each action (service:Action); a service's '*' or IAM's own "
+            "actions aren't granted to a product"] if bad else []
+
+
 def _check_self_provisioned(hld: str, repos: list[dict], ctx: dict) -> list[str]:
     """A service the catalog doesn't offer: an ADR names it, one component writes it (and provisions
     it), and its lines say how it keeps each of the platform's guarantees and what it costs."""
@@ -325,6 +345,7 @@ def _check_self_provisioned(hld: str, repos: list[dict], ctx: dict) -> list[str]
                        + " (encryption and least-privilege access; its audit trail; its logs, metrics and alarms"
                          " in the platform's observability; the product events counted around it; a monthly"
                          " estimate per environment)")
+        out += [] if e.get("module") else _iam_findings(e)  # an offered one's were granted when it was approved
         writers = sorted(c for c, a in e["access"].items() if "write" in a)
         if len(writers) != 1:
             out.append(f"{name}: one component writes it and provisions it (infra/{name}/ in its repo); "
@@ -476,7 +497,7 @@ def summary(hld: str, catalog: dict, pipeline: list[str], aws: dict | None, offe
     own = [{"name": e["name"], "service": e["type"],
             "provisioned_by": next((c for c, a in sorted(e["access"].items()) if "write" in a), ""),
             "access": {c: sorted(a) for c, a in sorted(e["access"].items())},
-            "guarantees": dict(e.get("guarantees") or {}),
+            "guarantees": dict(e.get("guarantees") or {}), "iam": list(e.get("iam") or []),
             "module": e.get("module", ""), "module_owner": e.get("module_owner", "")}
            for e in self_provisioned(hld, offers)]
     if not entries and not own:
@@ -792,7 +813,8 @@ def catalog_guide(catalog: dict, data_class: str) -> str:
              f" '- <name>: new <service>' (an {cloud} service name, such as opensearch): the component that writes it"
              " provisions it as OpenTofu in its repo, and indented 'security:', 'audit:', 'observability:',"
              " 'metrics:' and 'cost:' lines say how it keeps each of the platform's guarantees and what it costs a"
-             " month per environment."]
+             " month per environment, and an 'iam:' line names the actions its OpenTofu needs (service:Action,"
+             " no '*'), which the connect stack grants after an approval in GitHub."]
     for name, t in sorted(types.items()):
         if data_class and data_class not in t["data_classes"]:
             continue

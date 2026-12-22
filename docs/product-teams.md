@@ -229,7 +229,13 @@ service. Once the same kind has been approved in three features:
   or "Catalog service: <service>" in the platform's own product (`VALXEL_PLATFORM_PRODUCT`), for
   everyone.
 
-Each runs with people at its gates like any feature. When a "Product template" or "Product
+Each runs with people at its gates like any feature.
+
+On AWS, a service the product provisions itself also names what its OpenTofu may do, one indented
+line: `iam: es:CreateDomain, es:DescribeDomain, es:UpdateDomainConfig, es:DeleteDomain, es:AddTags`
+(each a service's action: no `*`, nothing of IAM's). G4 shows them. After G4 they're proposed in the
+workspace's cloud-access repository and applied to the non-production account once a G4 approver
+approves in GitHub; after G6, to production once a G6 approver does (`deploy/cloud-access/README.md`). When a "Product template" or "Product
 service" feature is released, the tool opens a pull request on the product's governance repo adding
 it to `offerings.yaml` (kind, base role, repo, use for, data classes; or the module and its
 guarantees). The product's architects review it and merge it: merging is what offers it to the

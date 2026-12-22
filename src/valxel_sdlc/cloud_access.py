@@ -167,7 +167,8 @@ def _statement_findings(name: str, sid: str, s: dict, was: dict | None) -> list[
         out.append(Finding(name, f"{verb} {sid}: {', '.join(data)}", True, "reads data or uses keys"))
     rest = [a for a in new if a not in power and a not in data]
     cond = json.dumps(s.get("Condition") or {})
-    scoped = "valxel:workspace" in cond or s.get("Resource") not in ("*", ["*"], None)
+    looks = all(a.split(":")[-1].startswith(("Describe", "List")) for a in new)  # reading settings, not data
+    scoped = "valxel:workspace" in cond or s.get("Resource") not in ("*", ["*"], None) or looks
     if rest:
         out.append(Finding(name, f"{verb} {sid}: {', '.join(rest)}", not scoped,
                            "" if scoped else "not limited to the workspace's tag or named resources"))
@@ -288,6 +289,7 @@ class StackClient(Protocol):
     def object_sha256(self, bucket: str, key: str) -> str: ...
     def current_template(self, stack: str) -> str: ...
     def current_parameters(self, stack: str) -> list[str]: ...
+    def parameters(self, stack: str) -> dict[str, str]: ...  # values; a NoEcho one reads as ****
     def create_change_set(self, stack: str, name: str, url: str, params: list[dict], role_arn: str) -> None: ...
     def describe_change_set(self, stack: str, name: str) -> dict: ...  # {status, reason, changes: [...]}
     def execute_change_set(self, stack: str, name: str) -> None: ...
@@ -421,7 +423,7 @@ def from_run(github, *, repo: str, run_id: int, path: str, environment: str, wor
     if not approved:
         raise CloudAccessError(f"Nobody has approved {environment} for that run in GitHub yet")
     # A prod run is started at G6 for the commit non-prod applied; its name carries that commit
-    # (`run-name` in deploy/cloud-access/workflow.yml), shown to the approver in GitHub.
+    # (`run-name` in valxel_sdlc/cloud_access_workflow.yml), shown to the approver in GitHub.
     named = (run.get("display_title") or "").split()[-1:] or [""]
     sha = named[0] if re.fullmatch(r"[0-9a-f]{40}", named[0]) else run.get("head_sha") or ""
     text = github.get_file(repo=repo, path=path, ref=sha) if sha else None

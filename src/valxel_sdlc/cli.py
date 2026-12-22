@@ -727,7 +727,6 @@ def _main(argv: list[str] | None = None, *, github=None) -> int:
     cx.add_argument("--new", help="review: the proposed version")
     cx.add_argument("--repo", help="apply: the cloud-access repository (owner/repo)")
     cx.add_argument("--run", type=int, help="apply: the GitHub Actions run that uploaded the version")
-    cx.add_argument("--path", default="aws/customer-stack.yaml", help="apply: the file in that repository")
     cx.add_argument("--environment", choices=["cloud-access-nonprod", "cloud-access-prod"])
     cx.add_argument("--workspace")
     cx.add_argument("--account")
@@ -1138,23 +1137,11 @@ def _cloud_access(args) -> int:
         if args.action == "review":
             print(ca.summary(ca.review(Path(args.old).read_text(), Path(args.new).read_text())))
             return 0
-        services: Any = build_services(load_settings())
-        v = ca.from_run(services.github, repo=args.repo, run_id=args.run, path=args.path, environment=args.environment,
-                        workspace=args.workspace, account=args.account, region=args.region)
-        ok = ca.allowed(services, v, args.product)
-        ext = services.connections.external_id(args.workspace)
-        from .cloud.aws.stacks import AwsStackClient
+        from .cloud_access_flow import apply_run
 
-        client = AwsStackClient(workspace=args.workspace, account=args.account, region=args.region, external_id=ext)
-        detail = {"account": args.account, "environment": v.environment, "commit": v.commit, "allowed": ok}
-        # Recorded before anything changes: a change that can't be recorded doesn't happen.
-        services.workspaces.store.audit(args.workspace, f"github:{v.approved_by}", "cloud_access.apply", detail)
-        got = ca.apply(client, v, approver_allowed=ok)
-        services.workspaces.store.audit(args.workspace, f"github:{v.approved_by}", "cloud_access.applied",
-                                        {**detail, "status": got["status"]})
-        if v.environment == "cloud-access-nonprod":  # what the prod job waits for (deploy/cloud-access/workflow.yml)
-            services.github.set_status(repo=args.repo, sha=v.commit, context="cloud-access / nonprod", state="success",
-                                       description="Applied to the non-prod account")
+        services: Any = build_services(load_settings())
+        got = apply_run(services, repo=args.repo, run_id=args.run, environment=args.environment,
+                        workspace=args.workspace, account=args.account, region=args.region, product_id=args.product)
         print(json.dumps({k: got[k] for k in ("status", "change_set") if k in got}))
         return 0
     except ca.CloudAccessError as exc:

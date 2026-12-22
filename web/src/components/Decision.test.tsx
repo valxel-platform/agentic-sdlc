@@ -2869,3 +2869,27 @@ describe("postmortem alert verdicts", () => {
     expect(apiMock.decide.mock.calls[0][2]).not.toHaveProperty("product_cause");
   });
 });
+
+describe("AWS permissions at G4", () => {
+  it("lists the actions each of the design's own services needs, the data-reading ones marked", async () => {
+    renderPanel(
+      gateItem({
+        gate: "g4",
+        aws_access: [
+          {
+            service: "product-search",
+            type: "opensearch",
+            actions: ["es:CreateDomain", "es:ESHttpGet"],
+            careful: ["es:ESHttpGet"],
+          },
+        ],
+      }),
+    );
+    const list = await screen.findByRole("list", { name: "AWS permissions it needs" });
+    expect(list).toHaveTextContent("product-search (opensearch): es:CreateDomain, es:ESHttpGet");
+    expect(screen.getByRole("note")).toHaveTextContent("Reads data or uses keys: es:ESHttpGet");
+    expect(
+      screen.getByText(/a G4 approver for non-production, a G6 approver for production/),
+    ).toBeInTheDocument();
+  });
+});

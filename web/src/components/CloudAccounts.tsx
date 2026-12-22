@@ -131,11 +131,11 @@ export function CloudAccounts({
     timers.current.push(t);
   }
 
-  async function open(account: string) {
+  async function open(account: string, kind: "non_production" | "production") {
     const r = region.trim() || ex.region;
     try {
       if (cloud === "aws") {
-        const out = await api.awsLaunch(ws, "full", r, account);
+        const out = await api.awsLaunch(ws, "full", r, account, kind === "production" ? "prod" : "nonprod");
         window.open(out.url, "_blank", "noopener");
         setConnect((c) => ({ ...c, [account]: { state: "opened", note: out.sign_in } }));
       } else {
@@ -276,7 +276,7 @@ export function CloudAccounts({
                     type="button"
                     className="btn small"
                     disabled={disabled}
-                    onClick={() => open(account)}
+                    onClick={() => open(account, k)}
                   >
                     {c.state === "opened" ? "Open again" : "Connect"}
                   </button>

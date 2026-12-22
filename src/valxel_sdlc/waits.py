@@ -222,6 +222,10 @@ class WaitChecker:
                     "mapper_job"):  # a mapping's Estate Mapper job
             fn = getattr(self.services, "release_waits", None)
             return fn(packet) if callable(fn) else None
+        if wait == "cloud_access":  # a design's AWS actions, approved in GitHub (valxel_sdlc.cloud_access_flow)
+            from .cloud_access_flow import check as cloud_access
+
+            return cloud_access(self.services, packet)
         if wait == "today_screens":  # today's screens for the G3 prototype (valxel_sdlc.current_screens)
             return self._today(packet)
         if wait == "provisioning":  # repos the provisioning worker is creating (security S4)

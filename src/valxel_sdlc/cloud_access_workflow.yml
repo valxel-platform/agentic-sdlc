@@ -1,6 +1,7 @@
 # The cloud-access repository's one workflow (.github/workflows/cloud-access.yml there): it uploads
 # an approved version of the connect stack to each AWS account's cloud-access bucket, nothing else.
-# Valxel applies it from there (valxel_sdlc.cloud_access). See deploy/cloud-access/README.md.
+# Valxel applies it from there (valxel_sdlc.cloud_access). Written into the repository when the
+# provisioning worker sets it up (valxel_sdlc.cloud_access_flow). See deploy/cloud-access/README.md.
 #
 #   Non-prod  Merging a change to aws/nonprod.yaml starts it. It waits for the approval its
 #             environment requires (the feature's G4 approver, in GitHub) before it uploads.

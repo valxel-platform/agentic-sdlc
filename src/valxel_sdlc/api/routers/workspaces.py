@@ -449,7 +449,7 @@ def build(ctx: SimpleNamespace) -> APIRouter:
 
     @api.get("/workspaces/{workspace}/connections/aws/launch")
     def aws_launch(workspace: str, mode: str = "", region: str = "us-east-1", account: str = "",
-                   user: User = Depends(current_user)) -> dict:
+                   environment: str = "nonprod", user: User = Depends(current_user)) -> dict:
         """The AWS console's page that creates the stack, its parameters filled in for this workspace.
         With `account` (a new product's, from inception) Valxel then checks it by itself (poll)."""
         from ...connections import ConnectionError_
@@ -457,7 +457,8 @@ def build(ctx: SimpleNamespace) -> APIRouter:
         admin_of(user, workspace)
         mode = mode or (wsx().get(workspace) or {}).get("plan", "lite")
         try:
-            url = conns().aws_launch(workspace, mode=mode, region=region, actor=user.login, account=account)
+            url = conns().aws_launch(workspace, mode=mode, region=region, actor=user.login, account=account,
+                                     environment=environment)
             return {"url": url, "mode": mode,
                     **({"sign_in": f"Sign in to AWS account {account.strip()} before you create the stack"}
                        if account.strip() else {})}
