@@ -83,7 +83,13 @@ def context_for(services, vision: Vision, doc: str, *, brief: str = "", architec
     if vision.existing and vision.product_id:
         ctx["product_id"] = vision.product_id
         try:
-            repos = services.snapshot(vision.product_id).product.repos
+            snap = services.snapshot(vision.product_id)
+            if doc == "architecture":
+                from ..knowledge import design_knowledge
+
+                arch = design_knowledge(services, snap)[0].get("architecture") or {}
+                ctx["adr_ids"] = [a["id"] for a in arch.get("adrs") or []]
+            repos = snap.product.repos
             ctx["prefix"] = ctx["prefix"] or (repos[0].name.split("/", 1)[1].split("-", 1)[0] + "-" if repos else "")
         except Exception:
             pass

@@ -88,6 +88,8 @@ def plan_components(v: Vision, prefix: str) -> list[tuple[str, str, str]]:
 def architecture(v: Vision, ctx: dict) -> str:
     pid, org, prefix, dc = ctx["product_id"], ctx["org"], ctx["prefix"], ctx.get("data_class", "general")
     comps = plan_components(v, prefix)
+    taken = [int(m.group(1)) for i in ctx.get("adr_ids") or [] if (m := re.fullmatch(rf"ADR-{pid}-(\d+)", i))]
+    n = max(taken, default=0)
     lines = [f"# Product architecture: {v.name}", "", "## Context",
              f"People reach {v.name} through its {'mobile app' if any(r == 'mobile' for _, r, _ in comps) else 'web app'}; "
              "everything runs on the platform's OpenChoreo, with records in Postgres and events on Kafka.",
@@ -101,9 +103,9 @@ def architecture(v: Vision, ctx: dict) -> str:
               "- NFR-2 (availability): 99.9% a month in production",
               "- NFR-3 (accessibility): WCAG 2.1 AA for every screen",
               "", "## ADRs",
-              f"- ADR-{pid}-1: keep records in Postgres through the platform's catalog (alternatives: DynamoDB; "
+              f"- ADR-{pid}-{n + 1}: keep records in Postgres through the platform's catalog (alternatives: DynamoDB; "
               "consequences: one relational store to back up and migrate)",
-              f"- ADR-{pid}-2: one provider owns every record; clients reach it only through its API "
+              f"- ADR-{pid}-{n + 2}: one provider owns every record; clients reach it only through its API "
               "(alternatives: a database per client; consequences: one place for rules and audit)"]
     lines += diagram_lines(comps)
     if dc in ("phi", "payments"):

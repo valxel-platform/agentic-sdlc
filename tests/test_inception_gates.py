@@ -146,3 +146,59 @@ def test_the_records_setup_writes_load_as_a_product(services):
     text = "products:\n  FARM: { kind: product }\n\nother: 1\n"
     once = setup.add_to_registry(text, setup.registry_line(b.text))
     assert once.index("  AW:") < once.index("other: 1") and setup.add_to_registry(once, setup.registry_line(b.text)) == once
+
+
+def test_a_feature_can_build_on_the_founding_decisions(services):
+    """Inception's ADRs reach the record later designs read: citing one is no longer a finding."""
+    from types import SimpleNamespace as NS
+
+    from valxel_sdlc.inception import Vision
+    from valxel_sdlc.inception.run import run
+    from valxel_sdlc.knowledge import design_review, render
+    from valxel_sdlc.knowledge.sources import GovernanceArchitecture
+
+    v = Vision(name="Aqua Watch", org="acme-water", vision="Alert farm managers when fields run dry.",
+               goals=["Fewer dry fields (measure: under 2 a month)"], users=["Farm managers"], budget_usd=1500)
+    [b] = run(services, v)
+    a, r = run(services, v, brief=b.text)
+    files = setup.governance_files(v, b.text, a.text, r.text, "lead")
+
+    src = NS(resolve=lambda *_: "abc1234", read=lambda o, repo, path, sha, optional=False: files.get(path),
+             list=lambda o, repo, d, sha: sorted(p for p in files if p.startswith(d + "/")))
+    gov = NS(org="acme-water", repo="aw-governance", ref="main", full_name="acme-water/aw-governance")
+    source = GovernanceArchitecture(NS(governance=NS(source=src), settings=NS(entry=lambda _: NS(governance=gov))))
+    pack = {"architecture": source.collect(NS(product=NS(product_id="AW"), dependencies={}), {})}
+
+    assert [x["id"] for x in pack["architecture"]["adrs"]] == ["ADR-AW-1", "ADR-AW-2"]
+    record = files["architecture/decisions/ADR-AW-1.md"]
+    assert "## Alternatives\n\nDynamoDB\n" in record and "one relational store to back up" in record
+    assert "ADR-AW-1 (accepted): keep records in Postgres" in render(pack) and "NFR-1" in render(pack)
+    hld = "# HLD: x\n## Builds on\n- ADR-AW-1: keep records in Postgres\n## ADRs\n- ADR-AW-FEAT-1-1: y\n"
+    assert design_review(hld, pack)["findings"] == []
+
+
+def test_an_existing_products_decisions_are_never_written_over(services):
+    from valxel_sdlc.inception import Vision, checks, formats
+    from valxel_sdlc.inception.run import context_for, run
+
+    v = Vision(name="Clinic", org="acme-clinic", vision="Patients book their own visits.", product_id="CLN",
+               goals=["Fewer calls (measure: under 20 a day)"], users=["Patients"], budget_usd=1500, existing=True)
+    [b] = run(services, v)
+    ctx = context_for(services, v, "architecture", brief=b.text)
+    assert "ADR-CLN-0001" in ctx["adr_ids"]
+    a, r = run(services, v, brief=b.text)
+    new = [x["id"] for x in formats.adrs(a.text)]
+    assert not set(new) & set(ctx["adr_ids"])
+    files = setup.governance_files(v, b.text, a.text, r.text, "lead")
+    assert f"architecture/decisions/{new[0]}.md" in files and "architecture/overview.md" not in files
+    reused = a.text.replace(new[0] + ":", "ADR-CLN-0001:")
+    assert "ADR-CLN-0001 is already used: give this decision the next free number" in checks.architecture(reused, ctx)
+
+
+def test_an_adr_line_splits_into_its_parts():
+    from valxel_sdlc.inception.formats import adr_parts
+
+    full = "use X (fast) (alternatives: Y; Z (old); consequences: cost)"
+    assert adr_parts(full) == ("use X (fast)", "Y; Z (old)", "cost")
+    assert adr_parts("use X (alternatives: Y).") == ("use X", "Y", "")
+    assert adr_parts("use X, alternatives: Y") == ("use X, alternatives: Y", "", "")

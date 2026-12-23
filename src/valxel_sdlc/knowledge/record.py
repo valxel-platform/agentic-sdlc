@@ -19,6 +19,7 @@ reads them as data:
     ---
     ## Context
     ## Decision
+    ## Alternatives            (when the decision says what else was weighed)
     ## Consequences
 """
 
@@ -66,7 +67,8 @@ def parse_adr(text: str, path: str = "") -> dict | None:
     }
 
 
-def render_adr(adr: dict, *, context: str = "", decision: str = "", consequences: str = "") -> str:
+def render_adr(adr: dict, *, context: str = "", decision: str = "", alternatives: str = "",
+               consequences: str = "") -> str:
     meta = {k: adr.get(k) for k in ("id", "title", "status", "date", "repos", "supersedes", "superseded_by",
                                     "feature")}
     meta = {k: v for k, v in meta.items() if v not in (None, "", [])}
@@ -74,6 +76,7 @@ def render_adr(adr: dict, *, context: str = "", decision: str = "", consequences
     return (f"---\n{front}\n---\n# {adr['id']}: {adr['title']}\n\n"
             f"## Context\n\n{context.strip() or 'See the feature HLD.'}\n\n"
             f"## Decision\n\n{decision.strip() or adr['title']}\n\n"
+            + (f"## Alternatives\n\n{alternatives.strip()}\n\n" if alternatives.strip() else "") +
             f"## Consequences\n\n{consequences.strip() or 'See the feature HLD.'}\n")
 
 

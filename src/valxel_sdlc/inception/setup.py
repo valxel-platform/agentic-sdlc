@@ -3,6 +3,7 @@ each as a pull request, so the platform owners review the setup before it takes 
 
     <org>/<prefix>governance     product.yaml, constitution.md, context.md, CODEOWNERS,
                                  architecture/brief.md, architecture/product-architecture.md,
+                                 architecture/overview.md, architecture/decisions/ADR-<PID>-<n>.md,
                                  architecture/diagrams/*.drawio (draw.io products),
                                  roadmap/goals.yaml, roadmap/initiatives/<PID>-INI-<n>.md
     the deployment's registry    registry.yaml gains the product's line (VALXEL_REGISTRY_REPO)
@@ -187,6 +188,33 @@ def capacity_file(brief: str, architecture: str, plat: dict | None) -> str:
     return capacity.capacity_yaml(p, ids(brief)["product_id"]) if p["components"] else ""
 
 
+def decision_files(architecture: str) -> dict[str, str]:
+    """The approved architecture's founding ADRs as records, where features read decisions and cite them."""
+    from ..knowledge.record import render_adr
+
+    repos = [c["repo"] for c in formats.components(architecture) if c.get("repo")]
+    out = {}
+    for a in formats.adrs(architecture):
+        if not a["id"]:
+            continue
+        decision, alternatives, consequences = formats.adr_parts(a["text"])
+        out[f"architecture/decisions/{a['id']}.md"] = render_adr(
+            {"id": a["id"], "title": decision[:120], "status": "accepted", "date": _today(), "repos": repos},
+            context="Decided at product inception. See architecture/product-architecture.md.", decision=decision,
+            alternatives=alternatives, consequences=consequences or "See architecture/product-architecture.md.")
+    return out
+
+
+def overview_md(vision: Vision, architecture: str) -> str:
+    """The current design, as features first read it. Each release logs its changes here (knowledge.writeback)."""
+    from ..agents.parse import section
+
+    parts = "".join(f"\n## {h}\n\n{body}\n" for h in ("Context", "Components", "NFRs")
+                    if (body := section(architecture, h).strip()))
+    return (f"# {vision.name}: architecture overview\n\nFrom the approved product architecture "
+            f"(architecture/product-architecture.md).\n{parts}")
+
+
 def governance_files(vision: Vision, brief: str, architecture: str, roadmap: str, approved_by: str,
                      research: str = "", plat: dict | None = None, launch: dict | None = None) -> dict[str, str]:
     i = ids(brief)
@@ -196,6 +224,7 @@ def governance_files(vision: Vision, brief: str, architecture: str, roadmap: str
         **({"runtime/capacity.yaml": sized} if sized else {}),
         "architecture/brief.md": brief,
         "architecture/product-architecture.md": architecture,
+        **decision_files(architecture),
         "roadmap/goals.yaml": goals,
         **initiative_files(brief, roadmap, approved_by, launch),
         **({"architecture/research.md": research} if research else {}),
@@ -206,6 +235,7 @@ def governance_files(vision: Vision, brief: str, architecture: str, roadmap: str
         files |= starter_files()  # the design record starts here; releases add screens and components
         files |= {"product.yaml": product_yaml(vision, brief), "constitution.md": constitution_md(vision, brief),
                   "context.md": context_md(vision, brief, architecture),
+                  "architecture/overview.md": overview_md(vision, architecture),
                   "CODEOWNERS": f"* @{i['org']}/product-owners\n"}
     return files
 
