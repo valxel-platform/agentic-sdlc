@@ -30,6 +30,7 @@ from ..evaluators import critique, run_checks, weakening
 from ..agents import formats, structured, untrusted
 from ..agent_calls import NO_LESSON_ROLES, call_agent, handoff_text  # noqa: F401  (the core's; patched and read here)
 from ..knowledge import design_knowledge  # the core's; inception reads it too
+from ..knowledge.select import for_agent, unresolved_reason
 from ..graph_events import event, now  # the core's; kept importable from here
 from ..repo_roles import REPO_ORDER
 from ..runtime import AgentResult
@@ -297,7 +298,7 @@ def session_record(services, ctx: dict, task: dict, res, handoff) -> dict | None
 def for_task(ctx: dict, task: dict, where: str = "") -> dict:
     """The build context with the feature's documents cut down to what this task needs (L5,
     agents.context.task_texts)."""
-    return {**ctx, "parent_texts": task_texts(ctx.get("parent_texts") or {}, task, where)}
+    return {**ctx, "parent_texts": task_texts(ctx.get("parent_texts") or {}, task, where), "knowledge_task": task}
 
 
 def feature_folder(box, parent_texts: dict) -> str:
@@ -1517,12 +1518,20 @@ def make_phase_node(phase: str, services):
         # This phase's share of the budget, with what earlier phases left (valxel_sdlc.budgets).
         left, reason = budgets.over(phase, state, spent=spent, budget=budget,
                                     base=float(state.get("budget_base_usd") or budget), shares=product.budget_shares)
-        if reason:
+        def stop(why: str) -> dict:
             return {"phase_status": {phase: "escalated"},
-                    "escalations": {phase: {"phase": phase, "reason": reason, "findings": []}},
-                    "events": [event(phase, "escalated", reason)]}
+                    "escalations": {phase: {"phase": phase, "reason": why, "findings": []}},
+                    "events": [event(phase, "escalated", why)]}
+
+        if reason:
+            return stop(reason)
 
         ctx = feature_ctx(services, state, phase)
+        # What binds this work must fit before any agent starts on it (ADR 0019).
+        for c in [for_task(ctx, t) for t in ctx["tasks"]] if phase == "build" else [ctx]:
+            chosen = for_agent(services, c, spec.role)
+            if chosen is not None and chosen.unresolved:
+                return stop(unresolved_reason(chosen))
         ctx["budget_remaining_usd"] = left
         all_tasks = list(ctx["tasks"])
         if phase == "build" and state.get("rerun_repos"):

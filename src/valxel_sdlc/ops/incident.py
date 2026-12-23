@@ -453,7 +453,9 @@ def build_incident_graph(services, checkpointer=None):
         seen = sorted(set().union(*(trace_ids(sig) for sig in ctx["signals"])) if ctx["signals"] else set())
         with labels(incident_id=state["incident_id"], incident_trace_ids=",".join(seen[:MAX_LINKED])):
             res = run_agent(services, role="ops", product_id=state["product_id"], thread_id=state["incident_id"],
-                            phase="incident", skills=TRIAGE_SKILLS, tail=tail, stub_text=stub)
+                            phase="incident", skills=TRIAGE_SKILLS, tail=tail, stub_text=stub,
+                            about={"title": state.get("title") or "", "repo": ctx.get("component") or "",
+                                   "description": " ".join(s["title"] for s in ctx["signals"][-20:])})
         actions = parse_actions(res.text)
         odd = unverified(actions, tail, components(state))
         keep_case(state, ctx, tail, [logs, *([trace_logs] if traced_logs else [])], stub, res.text,

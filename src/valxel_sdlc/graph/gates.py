@@ -11,6 +11,7 @@ from ..state import FeatureState
 from ..trace_links import deployed_image
 from .. import lessons, profiles, separation
 from ..independent_review import for_feature as independent_reviews
+from ..knowledge.select import at_gate
 from .phase import capability_id, design_knowledge, event, gates_status, now, touched_lanes
 from .briefs import hotfix_approvers
 from .infra import _alarms_firing, _apply_capacity, _build_cost, _capacity_change, aws_plan, aws_summary, bind_resource, env_for, oc_target
@@ -206,6 +207,8 @@ def make_gate(gate: str, services):
                 "aws_access": (_aws_access(services.artifacts.load(ref))
                                if gate == "g4" and ref and lane_id == state["product_id"] else []),
                 "design_review": review,
+                # What the phase's agents had in front of them, and what was left out (ADR 0019).
+                "knowledge": at_gate(services, state["feature_id"], phase, PHASE_SPECS[phase].role),
                 # G6 sees each screen built in staging beside the mockup G3 approved (valxel_sdlc.screens).
                 "screens": (__import__("valxel_sdlc.screens", fromlist=["g6"]).g6(state) if gate == "g6" else None),
                 # G3 looks at a mockup of each screen, with what their checks found.

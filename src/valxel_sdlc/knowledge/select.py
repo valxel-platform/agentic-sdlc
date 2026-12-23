@@ -1,0 +1,409 @@
+"""What an agent sees of the existing design (ADR 0019): the records that bind its task always, then
+the ones closest to it, with a minimum per kind, and the names of what was left out.
+
+`select` is plain data in, plain data out. `for_agent` reads its task from a phase's context, and a
+store keeps which ids each agent was shown (never their content), so a bad result can be traced to
+missing knowledge or to a bad decision. On when knowledge.yaml's settings say `selector: on`.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+import threading
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from typing import Protocol
+
+from ..agents import untrusted
+from ..duplicates import similarity
+
+# kind -> its heading, which says whose word it is (ADR 0019, section 3), in the prompt's order.
+HEADINGS = {
+    "decision": "Decisions (approved: follow them, or supersede one with a new ADR that says so)",
+    "contract": "API contracts (implemented: as merged on each repo's default branch)",
+    "capability": "Capabilities (live, or approved and in flight)",
+    "roadmap": "Roadmap (approved goals and initiatives)",
+    "feature": "Features of this product (don't redo one; extend it)",
+    "incident": "Production incidents (observed, with likely causes: avoid repeating them)",
+    "overview": "Architecture overview (approved)",
+}
+# Titles and causes that began outside the tool: requests, alerts, repo content (ADR 0008).
+OUTSIDE = ("contract", "capability", "feature", "incident")
+FAVORS = {
+    "discovery": ("capability", "feature", "roadmap"), "spec": ("capability", "feature"),
+    "designer": ("capability", "feature"), "architect": ("decision", "contract", "incident"),
+    "planner": ("contract", "decision"), "coder": ("decision", "contract"), "reviewer": ("decision", "contract"),
+    "release": ("contract", "incident"), "ops": ("incident", "capability", "decision"),
+}
+SHARE, FAVORED = 0.04, 0.12  # of the budget, kept for each kind before the rest is filled by rank
+LEFT_OUT_CHARS = 1000  # how much of the prompt may name what was left out
+UI_ROLES = ("consumer", "site", "mobile")
+
+
+@dataclass(frozen=True)
+class Record:
+    id: str
+    kind: str
+    title: str
+    line: str  # its id and title
+    full: str  # with everything known about it
+    where: str = ""
+    repos: tuple[str, ...] = ()
+    always: bool = False
+    group: str = ""  # an API operation's repo: its operations share a line
+
+
+@dataclass
+class Selection:
+    text: str = ""
+    shown: list[dict] = field(default_factory=list)
+    left_out: list[dict] = field(default_factory=list)
+    unread: list[dict] = field(default_factory=list)
+    unresolved: bool = False
+
+
+def _one_line(text) -> str:
+    return " ".join(str(text or "").split())
+
+
+def _record(kind, ident, title, note="", detail="", **kw) -> Record:
+    title = _one_line(title)
+    line = f"- {ident}{f' ({note})' if note else ''}: {title}"
+    return Record(ident, kind, title, line, line + detail, **kw)
+
+
+def _decisions(pack: dict, scope: set[str]) -> Iterator[Record]:
+    arch = pack.get("architecture") or {}
+    adrs = [(a, arch.get("repo") or "") for a in arch.get("adrs") or []]
+    for dep in (arch.get("dependencies") or {}).values():
+        adrs += [(a, dep.get("repo") or "") for a in dep.get("adrs") or [] if a["status"] == "accepted"]
+    for a, repo in adrs:
+        repos, accepted = tuple(a.get("repos") or ()), a["status"] == "accepted"
+        note = a["status"] + (f"; superseded by {a['superseded_by']}" if a.get("superseded_by") else "")
+        names = f" [{', '.join(r.split('/', 1)[-1] for r in repos)}]" if repos else ""
+        said = f"\n  {a['decision']}" if accepted and a.get("decision") else ""
+        # A decision naming no repo is the whole product's.
+        yield _record("decision", a["id"], a["title"], note, names + said, repos=repos,
+                      where=f"{repo}/{a.get('path') or ''}".strip("/"),
+                      always=accepted and bool(scope) and (not repos or bool(set(repos) & scope)))
+
+
+def _contracts(pack: dict, changing: set[str]) -> Iterator[Record]:
+    for name, api in sorted(((pack.get("contracts") or {}).get("apis") or {}).items()):
+        if api.get("error"):
+            continue  # unread()
+        title = f"{api.get('title') or 'API'} {api['version']}" if api.get("version") else "no OpenAPI document found"
+        where = f"{name}/{api.get('path') or ''}".strip("/")
+        yield _record("contract", name, title, where=where, repos=(name,), always=name in changing)
+        for op in api.get("operations") or []:
+            yield Record(f"{name} {op}", "contract", op, op, op, where, (name,), group=name)
+
+
+def _capabilities(pack: dict) -> Iterator[Record]:
+    caps = pack.get("capabilities") or {}
+    for c in caps.get("live") or []:
+        yield _record("capability", c["id"], c["name"], "live")
+    for c in caps.get("in_design") or []:
+        changes = c.get("contracts") or []
+        what = "; changing " + ", ".join(f"{x['repo']} -> {x['next']}" for x in changes) if changes else ""
+        yield _record("capability", c["id"], c["name"], f"approved design, in flight: {c.get('feature', '')}", what,
+                      repos=tuple(x["repo"] for x in changes))
+
+
+def _roadmap(pack: dict) -> Iterator[Record]:
+    road = pack.get("roadmap") or {}
+    for g in road.get("goals") or []:
+        measure = f" (measure: {_one_line(g['measure'])})" if g.get("measure") else ""
+        yield _record("roadmap", g["id"], g["title"], "goal", measure)
+    for i in road.get("initiatives") or []:
+        if i.get("status") in ("approved", "active"):
+            yield _record("roadmap", i["id"], i["title"], f"initiative, {i.get('horizon') or '?'}",
+                          f", goal {i.get('goal') or '?'}")
+
+
+def _history(pack: dict) -> Iterator[Record]:
+    """Features and incidents, newest first, so the newer wins between equals."""
+    ended = {"released": "released", "stopped": "stopped"}
+    for f in reversed((pack.get("features") or {}).get("features") or []):
+        where = ended.get(f["status"], f"in progress, at {f.get('stage') or '?'}")
+        yield _record("feature", f["feature_id"], f["title"], where)
+    for i in (pack.get("incidents") or {}).get("incidents") or []:
+        cause = f". Likely cause: {_one_line(i['cause'])}" if i.get("cause") else ""
+        yield _record("incident", i["id"], i["title"], f"{i.get('severity')}, {i.get('status')}", cause,
+                      repos=(i["component"],) if i.get("component") else ())
+
+
+def _overview(pack: dict) -> Iterator[Record]:
+    arch = pack.get("architecture") or {}
+    for part in re.split(r"(?m)^(?=## )", (arch.get("overview") or "").strip()):
+        if part.strip():
+            title = _one_line(part.strip().splitlines()[0].lstrip("# "))
+            yield Record(f"overview: {title}", "overview", "", "", part.strip(),
+                         f"{arch.get('repo') or ''}/architecture/overview.md".strip("/"))
+
+
+def records(pack: dict, task: dict) -> list[Record]:
+    scope, changing = set(task.get("repos") or ()), set(task.get("changing") or ())
+    return [*_decisions(pack, scope), *_contracts(pack, changing), *_capabilities(pack), *_roadmap(pack),
+            *_history(pack), *_overview(pack)]
+
+
+def unread(pack: dict) -> list[dict]:
+    out = [{"source": s, "error": str(e)} for s, e in (pack.get("errors") or {}).items()]
+    out += [{"source": f"architecture of {lane}", "error": str(d["error"])}
+            for lane, d in ((pack.get("architecture") or {}).get("dependencies") or {}).items() if d.get("error")]
+    out += [{"source": f"contract of {n}", "error": str(a["error"])}
+            for n, a in ((pack.get("contracts") or {}).get("apis") or {}).items() if a.get("error")]
+    return out
+
+
+FRAME = 66  # a section's heading marks and, around text from outside, its block tags
+LEFT_OUT_FRAME = 180  # the left-out section's heading, block tags and "and N more"
+
+
+class _Page:
+    """What has been chosen and the room it takes (never less than it will take when rendered)."""
+
+    def __init__(self, head: str, room: int, must: list[Record]) -> None:
+        self.room, self.used = room, len(head) + 1
+        self.chosen: dict[Record, bool] = {}  # record -> in full, or its id and title only
+        self._kinds: set[str] = set()
+        self._groups: set[str] = set()
+        for r in must:
+            self._put(r, False, self._cost(r, False))
+        self.fits = self.used <= room
+
+    def _cost(self, r: Record, full: bool) -> int:
+        if r in self.chosen:
+            return len(r.full) - len(r.line)
+        n = len(r.full if full else r.line) + 2
+        if r.kind not in self._kinds:
+            n += len(HEADINGS[r.kind]) + 2 * len(r.kind) + FRAME
+        return n + (len(r.group) + 18 if r.group and r.group not in self._groups else 0)
+
+    def _put(self, r: Record, full: bool, cost: int) -> None:
+        self.chosen[r] = full
+        self._kinds.add(r.kind)
+        self._groups.add(r.group)
+        self.used += cost
+
+    def take(self, r: Record, full: bool, limit: int | None = None) -> int:
+        """The room it took; 0 when it doesn't fit."""
+        cost = self._cost(r, full)
+        if self.used + cost > self.room or (limit is not None and cost > limit):
+            return 0
+        self._put(r, full, cost)
+        return cost
+
+    def fill(self, ranked: list[Record], role: str, budget: int) -> None:
+        favors = FAVORS.get(role, ())
+        for kind in HEADINGS:  # each kind's own share first, so none crowds out another
+            left = int(budget * (FAVORED if kind in favors else SHARE))
+            for r in ranked:
+                if r.kind == kind:
+                    left -= self.take(r, True, left)
+        for r in sorted(ranked, key=lambda r: not r.always):  # then what binds, then the closest
+            if not self.chosen.get(r) and not self.take(r, True) and r.line and r not in self.chosen:
+                self.take(r, False)
+
+
+def _section(kind: str, mine: list[tuple[Record, bool]]) -> str:
+    lines = [r.full if full else r.line for r, full in mine if not r.group]
+    for repo in dict.fromkeys(r.group for r, _ in mine if r.group):
+        lines.append(f"- {repo} operations: " + ", ".join(r.title for r, _ in mine if r.group == repo))
+    return untrusted.lines(f"record-{kind}", lines) if kind in OUTSIDE else "\n".join(lines)
+
+
+def _name(r: Record) -> str:
+    title = f": {r.title}" if r.title and not r.group else ""
+    return f"- {r.id}{title}" + (f" ({r.where})" if r.where else "")
+
+
+def _left_out(left: list[Record], room: int) -> list[str]:
+    if not left or room <= LEFT_OUT_FRAME:
+        return []
+    names, used = [], 0
+    for name in map(_name, left):
+        used += len(name) + 1
+        if used > room - LEFT_OUT_FRAME:
+            break
+        names.append(name)
+    more = len(left) - len(names)
+    return [f"\n## Left out for space ({len(left)}; say so if your work depends on one)",
+            *([untrusted.lines("record-left-out", names)] if names else []),
+            *([f"And {more} more."] if more else [])]
+
+
+def _head(pack: dict, missing: list[dict]) -> str:
+    arch = pack.get("architecture") or {}
+    head = "# Existing design (build on it; supersede a decision only with a new ADR that says so)"
+    if arch.get("repo"):
+        head += f"\nArchitecture record: {arch['repo']}@{str(arch.get('sha', ''))[:7]}"
+    if missing:
+        head += ("\nCouldn't be read, so not below (say so if your work depends on it): "
+                 + ", ".join(_one_line(m["source"]) for m in missing))
+    return head
+
+
+def select(pack: dict, task: dict, role: str, budget: int) -> Selection:
+    """task: {"title", "description", "repos": [...], "changing": [...]}; `repos` is empty before the
+    architecture names them, and then everything is ranked. The text stays within `budget`, except that
+    every binding record keeps its id and title even when they alone go over it: then it's `unresolved`,
+    and a phase asks a person before it starts (graph/phase.py)."""
+    if not pack:
+        return Selection()
+    scope = set(task.get("repos") or ())
+
+    def score(r: Record) -> float:
+        words = similarity(task.get("title") or "", task.get("description") or "", r.title, r.full)
+        return words + (1.0 if scope & set(r.repos) else 0.0)
+
+    found, missing = records(pack, task), unread(pack)
+    ranked, head = sorted(found, key=score, reverse=True), _head(pack, missing)
+    must = [r for r in ranked if r.always]
+    page, aside = _Page(head, budget, must), 0
+    fits, bare = page.fits, page.used
+    page.fill(ranked, role, budget)
+    if len(page.chosen) < len(set(found)):  # name what's left out, never at a binding record's cost
+        aside = max(0, min(LEFT_OUT_CHARS, budget // 8, budget - bare))
+        page = _Page(head, budget - aside, must)
+        page.fill(ranked, role, budget)
+    left = [r for r in ranked if r not in page.chosen]
+    picked = [(r, page.chosen[r]) for r in dict.fromkeys(found) if r in page.chosen]
+    sections = [f"\n## {heading}\n{_section(kind, mine)}" for kind, heading in HEADINGS.items()
+                if (mine := [x for x in picked if x[0].kind == kind])]
+    return Selection(
+        text="\n".join([head, *sections, *_left_out(left, aside)]) + "\n",
+        shown=[{"id": r.id, "kind": r.kind, "full": full or r.full == r.line} for r, full in picked],
+        left_out=[{"id": r.id, "kind": r.kind, "title": r.title, "where": r.where} for r in left],
+        unread=missing, unresolved=not fits)
+
+
+# --------------------------------------------------------------------------- for one agent
+
+
+def enabled(services) -> bool:
+    kn = getattr(services, "knowledge", None)
+    return kn is not None and bool(kn.cfg.settings.get("selector"))
+
+
+def task_of(ctx: dict) -> dict:
+    """What the work is and which repos it touches: the approved architecture's, or a build task's own."""
+    from ..agents.parse import parse_affected_repos
+    from . import _contract_lines
+
+    hld = ctx.get("hld_text") or (ctx.get("parent_texts") or {}).get("HLD") or ""
+    repos = [r["name"] for r in parse_affected_repos(hld)] if hld else []
+    changing = [r for r, line in _contract_lines(hld).items() if "unchanged" not in line.lower()] if hld else []
+    title, mine = ctx.get("title") or "", ctx.get("knowledge_task") or {}
+    if mine:
+        title = f"{mine.get('title') or ''} {title}".strip()
+        repos = [mine["repo"]] if mine.get("repo") else []
+        changing = [r for r in changing if r in repos]
+    return {"title": title, "description": ctx.get("description") or "", "repos": repos, "changing": changing}
+
+
+def for_agent(services, ctx: dict, role: str) -> Selection | None:
+    """This agent's selection from the pack in its context; None while the selector is off."""
+    pack = ctx.get("knowledge") or {}
+    if not pack or not enabled(services):
+        return None
+    from ..agents.context import base_role
+
+    role, budget = base_role(role), int(services.knowledge.cfg.settings.get("max_chars", 12000))
+    design = ""
+    if "design" in pack and (role == "designer" or (ctx.get("knowledge_task") or {}).get("role") in UI_ROLES):
+        from ..design_record import render as render_design
+
+        design = render_design(pack["design"], budget // 3)
+    sel = select(pack, task_of(ctx), role, budget - len(design))
+    sel.text += design
+    return sel
+
+
+def unresolved_reason(sel: Selection) -> str:
+    return (f"The decisions and contracts this work must follow ({len(sel.shown)} records) don't fit in what an agent "
+            "is given, even as titles. Split the work, or raise max_chars in knowledge.yaml, then retry")
+
+
+def keep(services, sel: Selection, ctx: dict, *, phase: str, role: str) -> None:
+    """Which ids this agent was shown. Losing the row never stops the work."""
+    store = getattr(services, "knowledge_selections", None)
+    if store is None:
+        return
+    arch = (ctx.get("knowledge") or {}).get("architecture") or {}
+    try:
+        store.add({"product_id": ctx["product_id"], "feature_id": ctx["feature_id"], "phase": phase, "role": role,
+                   "task": (ctx.get("knowledge_task") or {}).get("id") or "", "commit": str(arch.get("sha") or ""),
+                   "shown": sel.shown, "left_out": [{"id": r["id"], "kind": r["kind"]} for r in sel.left_out],
+                   "unread": [u["source"] for u in sel.unread]})
+    except Exception:
+        logging.getLogger(__name__).warning("%s %s/%s: knowledge selection not kept", ctx.get("feature_id"), phase,
+                                            role, exc_info=True)
+
+
+def at_gate(services, feature_id: str, phase: str, role: str) -> dict | None:
+    """For the approver: what the writers of this phase had in front of them, each task's latest."""
+    store = getattr(services, "knowledge_selections", None)
+    rows = [r for r in store.rows(feature_id) if r["phase"] == phase and r["role"] == role] if store else []
+    latest = {r["task"]: r for r in rows}
+    if not latest:
+        return None
+    shown = {(x["kind"], x["id"]) for r in latest.values() for x in r["shown"]}
+    left = {(x["kind"], x["id"]) for r in latest.values() for x in r["left_out"]} - shown
+    return {"shown": len(shown), "left_out": [{"kind": k, "id": i} for k, i in sorted(left)],
+            "titles_only": sorted({x["id"] for r in latest.values() for x in r["shown"] if not x["full"]}),
+            "unread": sorted({u for r in latest.values() for u in r["unread"]})}
+
+
+class SelectionStore(Protocol):
+    def add(self, row: dict) -> None: ...
+    def rows(self, feature_id: str) -> list[dict]: ...
+
+
+class InMemorySelectionStore:
+    def __init__(self) -> None:
+        self._rows: list[dict] = []
+        self._lock = threading.Lock()
+
+    def add(self, row: dict) -> None:
+        with self._lock:
+            self._rows.append(dict(row))
+
+    def rows(self, feature_id: str) -> list[dict]:
+        with self._lock:
+            return [dict(r) for r in self._rows if r["feature_id"] == feature_id]
+
+
+class PostgresSelectionStore:
+    DDL = (
+        """CREATE TABLE IF NOT EXISTS valxel_knowledge_selections (
+             id BIGSERIAL PRIMARY KEY, product_id TEXT NOT NULL, feature_id TEXT NOT NULL, phase TEXT NOT NULL,
+             role TEXT NOT NULL, task TEXT NOT NULL DEFAULT '', commit TEXT NOT NULL DEFAULT '',
+             shown JSONB NOT NULL, left_out JSONB NOT NULL, unread JSONB NOT NULL,
+             at TIMESTAMPTZ NOT NULL DEFAULT now())""",
+        "CREATE INDEX IF NOT EXISTS valxel_knowledge_selections_feature "
+        "ON valxel_knowledge_selections (feature_id, id)",
+    )
+
+    def __init__(self, pool) -> None:
+        self.pool = pool
+        with pool.connection() as conn:
+            for stmt in self.DDL:
+                conn.execute(stmt)
+
+    def add(self, row: dict) -> None:
+        with self.pool.connection() as conn:
+            conn.execute(
+                "INSERT INTO valxel_knowledge_selections (product_id, feature_id, phase, role, task, commit, shown, "
+                "left_out, unread) VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s::jsonb)",
+                (*(row[k] for k in ("product_id", "feature_id", "phase", "role", "task", "commit")),
+                 *(json.dumps(row[k]) for k in ("shown", "left_out", "unread"))))
+
+    def rows(self, feature_id: str) -> list[dict]:
+        with self.pool.connection() as conn:
+            got = conn.execute("SELECT * FROM valxel_knowledge_selections WHERE feature_id = %s ORDER BY id",
+                               (feature_id,)).fetchall()
+        return [dict(r) for r in got]

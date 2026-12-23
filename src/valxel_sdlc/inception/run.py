@@ -57,13 +57,17 @@ def platform(services) -> dict:
     return {"constitution": constitution, "catalog": catalog, "sha": sha, "capacity": sizing}
 
 
-def existing_context(services, product_id: str) -> str:
+def existing_context(services, vision: Vision) -> str:
     """For an existing product: what it is today, its repos and the decisions already made."""
-    from ..knowledge import design_knowledge
+    from ..knowledge import design_knowledge, select
 
+    product_id = vision.product_id
     snap = services.snapshot(product_id)
     p = snap.product
-    _, knowledge = design_knowledge(services, snap)
+    pack, knowledge = design_knowledge(services, snap)
+    chosen = select.for_agent(services, {"knowledge": pack, "title": vision.name, "description": "\n".join(
+        [vision.vision, *vision.goals])}, "architect")
+    knowledge = knowledge if chosen is None else chosen.text
     repos = "\n".join(f"- {r.name} ({r.role})" for r in p.repos)
     return (f"# The product today: {p.name} ({product_id}, org {p.org}, data class {p.data_class})\n"
             f"Repositories:\n{repos}\n\n{snap.product_context or ''}\n\n{knowledge or ''}").strip()
@@ -198,7 +202,7 @@ def draft(services, vision: Vision, doc: str, *, brief: str = "", architecture: 
     # Strictest until the brief gate approves a data class; then the approved one.
     data_class = ctx["data_class"] if doc != "brief" and ctx["data_class"] else STRICTEST
     constitution = plat["constitution"]
-    product_context = existing_context(services, vision.product_id) if vision.existing and vision.product_id else ""
+    product_context = existing_context(services, vision) if vision.existing and vision.product_id else ""
     parents = {"research": research if doc == "brief" else "", "brief": brief, "architecture": architecture}
     loops = max_loops or services.settings.limits.max_loops
     # A gate's feedback starts the loop: the people's words first, then the draft they read.
@@ -266,7 +270,7 @@ def research(services, vision: Vision, max_loops: int | None = None):
     from .. import research as rs
 
     plat = platform(services)
-    product_context = existing_context(services, vision.product_id) if vision.existing and vision.product_id else ""
+    product_context = existing_context(services, vision) if vision.existing and vision.product_id else ""
     role = ROLE["brief"]
 
     def layers_for(skills, tail):

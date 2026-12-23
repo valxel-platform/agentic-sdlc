@@ -8,6 +8,7 @@ import {
   Delivery,
   DesignReviewPanel,
   Diagrams,
+  KnowledgePanel,
   NewRepos,
   RepoPlans,
   SimilarList,
@@ -400,7 +401,50 @@ it("falls back to in progress for an unknown status with no stage", () => {
   expect(screen.getByText(/\(in progress\)/)).toBeInTheDocument();
 });
 
+describe("KnowledgePanel", () => {
+  it("names what was left out, shown by title only, and not read", () => {
+    render(
+      <KnowledgePanel
+        knowledge={{
+          shown: 12,
+          titles_only: ["ADR-7"],
+          left_out: [{ kind: "feature", id: "FEAT-3" }],
+          unread: ["incidents"],
+        }}
+      />,
+    );
+    expect(screen.getByText(/shown 12 records from this product; 1 left out/)).toBeInTheDocument();
+    expect(screen.getByText(/By title only: ADR-7/)).toBeInTheDocument();
+    expect(screen.getByText(/FEAT-3/)).toBeInTheDocument();
+    expect(screen.getByText(/worked without: incidents\. Approving accepts that/)).toBeInTheDocument();
+  });
+
+  it("warns of nothing when everything was read and fits", () => {
+    render(<KnowledgePanel knowledge={{ shown: 3, titles_only: [], left_out: [], unread: [] }} />);
+    expect(screen.queryByText(/Not read/)).not.toBeInTheDocument();
+  });
+});
+
 describe("DesignReviewPanel", () => {
+  it("shows the decisions the design says don't apply, and why", () => {
+    render(
+      <DesignReviewPanel
+        review={{
+          findings: [],
+          builds_on: [],
+          supersedes: [],
+          contracts: [],
+          related: [],
+          in_flight: [],
+          not_applicable: [{ id: "ADR-4", title: "Exports", why: "no export here" }],
+          record: {},
+          errors: {},
+        }}
+      />,
+    );
+    expect(screen.getByText(/Exports: no export here/)).toBeInTheDocument();
+  });
+
   it("renders findings, builds-on, contracts and the record", () => {
     render(
       <DesignReviewPanel

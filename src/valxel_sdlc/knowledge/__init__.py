@@ -45,7 +45,7 @@ class Knowledge:
     def collect(self, snap) -> dict:
         """Plain data (it travels in checkpointed phase state). A source that fails reports its
         error instead of failing the phase; G4 shows what could not be read."""
-        pack: dict = {"errors": {}}
+        pack: dict = {"errors": {}, **({"selector": True} if self.cfg.settings.get("selector") else {})}
         for name, source in self.sources.items():
             try:
                 pack[name] = source.collect(snap, self.cfg.settings)
@@ -163,7 +163,7 @@ def design_review(hld: str, pack: dict, feature_id: str = "") -> dict:
     findings: list[str] = []
 
     # 1. The decisions it builds on must exist and be current.
-    builds_on = []
+    builds_on, not_applicable = [], []
     cited = bullets(section(hld, "Builds on"))
     accepted = [a for a in adrs.values() if a["status"] == "accepted"]
     if accepted and not cited:
@@ -171,6 +171,9 @@ def design_review(hld: str, pack: dict, feature_id: str = "") -> dict:
                         "(or '- None: <why>')")
     for b in cited:
         ids = ADR_ID.findall(b)
+        if ids and (why := re.search(r"doesn.t apply:\s*(\S.*)", b, re.I)):
+            not_applicable += [{"id": i, "title": adrs[i]["title"], "why": why.group(1)} for i in ids if i in adrs]
+            continue
         if not ids and not b.lower().startswith("none"):
             findings.append(f"'Builds on' entry {b!r} names no ADR")
         for i in ids:
@@ -240,9 +243,12 @@ def design_review(hld: str, pack: dict, feature_id: str = "") -> dict:
     findings += api_calls(hld, apis, {r for r, line in lines.items() if "unchanged" not in line.lower()})
 
     # 4. For reviewers: decisions on the repos this design touches that it doesn't mention.
-    mentioned = {x["id"] for x in builds_on} | {s["supersedes"] for s in supersedes}
+    mentioned = {x["id"] for x in builds_on + not_applicable} | {s["supersedes"] for s in supersedes}
     related = [{k: a[k] for k in ("id", "title", "status")} for a in accepted
                if set(a["repos"]) & affected and a["id"] not in mentioned]
+    if pack.get("selector"):  # the architect answers for each one too (ADR 0019): nobody read past a cut
+        findings += [f"{a['id']} ({a['title']}) decides on a repo this design changes: cite it under Builds on, or "
+                     f"write there '- {a['id']} doesn't apply: <why>'" for a in related]
 
     # 5. Other approved designs in flight that change the same APIs.
     in_flight = []
@@ -255,6 +261,7 @@ def design_review(hld: str, pack: dict, feature_id: str = "") -> dict:
                               "contracts": c.get("contracts")})
 
     return {"findings": findings, "builds_on": builds_on, "supersedes": supersedes, "contracts": contracts,
+            "not_applicable": not_applicable,
             "related": related, "in_flight": in_flight, "record": {"repo": arch.get("repo"), "sha": arch.get("sha")},
             "errors": dict(pack.get("errors") or {})}
 

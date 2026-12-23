@@ -380,6 +380,7 @@ export interface PendingItem {
     title: string;
   }[];
   design_review?: DesignReview | null;
+  knowledge?: KnowledgeShown | null;
   related_features?: SimilarItem[];
   kind?: "feature" | "initiative" | "release";
   initiative?: InitiativeDraft;
@@ -793,12 +794,21 @@ export interface ContractChange {
   breaking: boolean;
   note: string;
 }
+/** What a phase's agents were given of the product's record, by id. */
+export interface KnowledgeShown {
+  shown: number;
+  titles_only: string[];
+  left_out: { kind: string; id: string }[];
+  unread: string[];
+}
 export interface DesignReview {
   findings: string[];
   builds_on: AdrRef[];
   supersedes: { adr: string; supersedes: string; title: string }[];
   contracts: ContractChange[];
   related: AdrRef[];
+  /** Decisions on these repos the design says don't apply, and why. */
+  not_applicable?: { id: string; title: string; why: string }[];
   in_flight: {
     feature: string;
     title: string;

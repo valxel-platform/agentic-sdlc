@@ -146,12 +146,14 @@ select(pack: dict, task: dict, role: str, budget: int) -> Selection
 #            .unresolved  bool                             the always-in ids and titles alone don't fit
 # id         the record's own id; for an API operation, "<repo> POST /refunds"
 # kind       rule | term | decision | contract | dataset | capability | feature | incident | roadmap | domain
+#            | overview (a section of architecture/overview.md)
 ```
 
 1. **Always in:** rules and accepted decisions that apply to the repos in scope, and the contracts being
    changed. If these alone exceed the budget, every one keeps its id and title, and the full text goes to
-   the closest matches. If even the ids and titles don't fit, the selection is unresolved: the agent isn't
-   run on part of them, and the gate shows it so a person can split the work or raise the budget.
+   the closest matches. A changed API is always named with its version; its operations are ranked, so a
+   large API can't use up the budget. If even the ids and titles don't fit, the selection is unresolved: the
+   agent isn't run on part of them, and a person is asked to split the work or raise the budget.
 2. **Ranked:** everything else, by words shared with the request (the matcher in `duplicates.py`) and repos
    in common. No weighted score until the evals show a need.
 3. **A minimum per section**, so no kind of record can crowd out another.
@@ -170,6 +172,11 @@ select(pack: dict, task: dict, role: str, budget: int) -> Selection
 | Operations | Incidents, capabilities, decisions of the affected component |
 
 Intake, the strategist and the program orchestrator gain theirs with the links in section 5.
+
+The stop for an unresolved selection is at the start of a phase, where a person can answer it. A helper
+between phases, or an incident's triage, isn't stopped: it gets every always-in id and title, over budget.
+
+Titles and causes that began outside the tool (requests, alerts, repo content) go in as untrusted text.
 
 Before the architecture phase the repos in scope aren't known, so earlier phases rely on ranking.
 
