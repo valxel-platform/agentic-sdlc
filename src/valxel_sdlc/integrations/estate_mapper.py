@@ -121,6 +121,15 @@ class EstateMapperClient:
             raise EstateMapperError(f"Estate Mapper answered {r.status_code} to {method} {path}: {r.text[:300]}")
         return r.json() if r.content else None
 
+    def coverage(self, workspace: str) -> dict:
+        return self._call("GET", "/v1/estate/coverage", workspace)
+
+    def consumers(self, workspace: str, component: str) -> dict:
+        return self._call("GET", "/v1/query/consumers", workspace, params={"of": component})
+
+    def impact(self, workspace: str, component: str) -> dict:
+        return self._call("GET", "/v1/query/impact", workspace, params={"of": component, "depth": 2})
+
     def start(
         self, workspace: str, repos: list[str], credentials: dict[str, str], *, data_class: str = "general"
     ) -> dict:

@@ -313,6 +313,37 @@ products:
   them). Its architects approve it at G1-P; each domain accepts or declines its share at its own G0;
   a wave's releases launch together after one portfolio release gate, approved by each product's
   release approvers, and are rolled back together.
+- **Breaking contracts.** G1-P compares the declared migrations with the provider's `used_by`
+  and other domains' `depends_on` entries. With Estate Mapper connected, the preview includes
+  repository commits, mapping times, caller details, indirect impact and shared tables. Review
+  indirect dependencies and shared tables separately. A snapshot cannot show later changes.
+- **Unaffected consumers.** If CRM only reads prices, keep its dependency on Shop in the domain
+  map. Submit the following entry in the program's `contracts` list. The architects review the
+  reason at G1-P and the program record retains it.
+
+  ```json
+  {"contract":"orders","provider":"shop","breaking":true,"consumers":["farm"],
+   "unaffected":{"crm":"Calls GET /prices only"}}
+  ```
+
+  Each exception needs a reason and applies only to that direct consumer and contract change.
+  A migrating domain cannot also be exempt. The preview shows commits and mapping times.
+  A new commit alone leaves the exception in force. Changes to observed calls, component
+  ownership, product assignments or dependency evidence require fresh architect review.
+- **Coverage and release holds.** Review the approved component map at G1-P. Map missing
+  repositories and re-run incomplete mappings. An empty inventory with no declared migrations
+  blocks removal. Without live mapping, evidence is limited to approved edges and declared
+  migrations. If the approved plan used Mapper, losing that coverage also blocks removal.
+  Calls matching the provider or its components, missing coverage and unshipped migrations
+  must be resolved before removal. Review other unresolved calls because aliases may differ.
+- **Reviewing changed evidence.** Before a removal starts, the program sends changed exceptions
+  to the estate architects at G1-P. If the release is already dark, choose **Retry checks** on
+  the release hold to do the same. Architects can confirm an exception against the new evidence.
+  They must explain any dismissal of a call matching only the contract name (for example,
+  `purchase-orders` matching `orders`) or a review backlog in an otherwise mapped, unrelated
+  repository. The decision records the listed gaps and reason. A new gap requires another review.
+  The program checks again and requests fresh portfolio approvals without rebuilding the wave.
+  No flags turn on from G1-P approval alone. Abort and resubmit if a migration must be added.
 
 #### Connections
 

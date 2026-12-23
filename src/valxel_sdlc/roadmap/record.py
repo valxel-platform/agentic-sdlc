@@ -192,6 +192,7 @@ def parse_program(text: str, path: str = "") -> dict | None:
             kind = str(st.get("kind") or "change").lower()
             steps.append({"id": str(st["id"]), "domain": str(st["domain"]),
                           "kind": kind if kind in STEP_KINDS else "change", "what": str(st.get("what") or ""),
+                          **({"unaffected": dict(st["unaffected"])} if isinstance(st.get("unaffected"), dict) else {}),
                           "contract": str(st.get("contract") or ""), "needs": [str(n) for n in st.get("needs") or []]})
     return {"id": str(meta["id"]), "title": str(meta.get("title") or ""), "scope": "portfolio",
             "workspace": str(meta.get("workspace") or ""),

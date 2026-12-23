@@ -2914,3 +2914,39 @@ describe("AWS permissions at G4", () => {
     ).toBeInTheDocument();
   });
 });
+
+describe("Program removal review", () => {
+  it("offers retry instead of approval during a release hold", async () => {
+    const user = userEvent.setup();
+    renderPanel(gateItem({ gate: "program_release", allowed: ["retry", "abort"] }));
+    await user.click(await screen.findByRole("button", { name: "Retry checks" }));
+    expect(screen.queryByRole("button", { name: /approve/i })).toBeNull();
+    expect(apiMock.decide).toHaveBeenCalledWith(
+      "CLN-1",
+      "int-1",
+      expect.objectContaining({ decision: "retry" }),
+    );
+  });
+
+  it("requires a reason when architects dismiss a named gap", async () => {
+    const user = userEvent.setup();
+    renderPanel(
+      gateItem({
+        gate: "g1p",
+        allowed: ["approve", "abort"],
+        preview: "GET /prices",
+        impact_questions: ["Unresolved call to purchase-orders"],
+      }),
+    );
+    expect(await screen.findByText("GET /prices")).toBeInTheDocument();
+    const approve = screen.getByRole("button", { name: "Approve at G1-P" });
+    expect(approve).toBeDisabled();
+    await user.type(screen.getByLabelText(/Why do these gaps/), "Different service");
+    await user.click(approve);
+    expect(apiMock.decide).toHaveBeenCalledWith(
+      "CLN-1",
+      "int-1",
+      expect.objectContaining({ decision: "approve", feedback: "Different service" }),
+    );
+  });
+});
