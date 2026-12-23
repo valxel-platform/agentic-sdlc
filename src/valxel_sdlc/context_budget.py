@@ -63,9 +63,11 @@ class Budget:
     window: int = 0
     held_by: str = "fixed"  # what set `extra`
 
-    def as_row(self, text: str) -> dict:
-        return {"l4": self.l4, "allocated": -(-self.chars * 2 // 7), "used": cap_tokens(text),
-                "extra": self.extra, "window": self.window, "held_by": self.held_by}
+    def as_row(self, text: str, chars: int) -> dict:
+        """The sizes to keep, in tokens. `chars` is what the selection was made for: `most` when what binds
+        the work needed it."""
+        return {"l4": self.l4, "initial": -(-self.chars * 2 // 7), "effective": -(-chars * 2 // 7),
+                "used": cap_tokens(text), "extra": self.extra, "window": self.window, "held_by": self.held_by}
 
 
 def _usd_per_token(settings, role) -> float | None:

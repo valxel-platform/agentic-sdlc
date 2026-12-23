@@ -324,16 +324,18 @@ ROW = {"product_id": "CLN", "feature_id": "CLN-FEAT-1", "phase": "plan", "role":
        "unread": ["incidents"]}
 
 
-def test_a_retry_replaces_what_the_gate_shows():
+def test_the_gate_counts_only_the_runs_whose_work_stands():
     from types import SimpleNamespace
 
     store = InMemorySelectionStore()
-    store.add(ROW)
-    store.add({**ROW, "shown": [{"id": "ADR-1", "kind": "decision", "full": True}], "left_out": [], "unread": []})
+    store.add({**ROW, "budget": {"run": "one"}})
+    store.add({**ROW, "shown": [{"id": "ADR-1", "kind": "decision", "full": True}], "left_out": [],
+               "budget": {"run": "two"}})
     svc = SimpleNamespace(knowledge_selections=store)
-    assert ks.at_gate(svc, "CLN-FEAT-1", "plan", "planner") == {
+    state = {"feature_id": "CLN-FEAT-1", "knowledge_read": {"plan": {"runs": ["two"], "unread": []}, "spec": {}}}
+    assert ks.at_gate(svc, state, "plan", "planner") == {
         "shown": 1, "left_out": [], "titles_only": [], "unread": [], "must_accept": []}
-    assert ks.at_gate(svc, "CLN-FEAT-1", "spec", "spec") is None
+    assert ks.at_gate(svc, state, "spec", "spec") is None  # the selector was off
 
 
 @pytest.mark.skipif(not os.environ.get("VALXEL_TEST_DATABASE_URL"), reason="needs Postgres")

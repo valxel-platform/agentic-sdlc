@@ -12,7 +12,8 @@ import json
 import logging
 import re
 import threading
-from collections.abc import Iterator
+import uuid
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Protocol
 
@@ -347,11 +348,13 @@ def for_agent(services, ctx: dict, role: str, skills: tuple[str, ...] = ()) -> S
 
         design = render_design(pack["design"], budget.chars // 3)
     task = task_of(ctx)
-    sel = select(pack, task, base, budget.chars - len(design))
-    if sel.unresolved and budget.most > budget.chars:
-        sel = select(pack, task, base, budget.most - len(design))
+    chars = budget.chars
+    sel = select(pack, task, base, chars - len(design))
+    if sel.unresolved and budget.most > chars:
+        chars = budget.most
+        sel = select(pack, task, base, chars - len(design))
     sel.text += design
-    sel.l4, sel.budget = budget.l4, budget.as_row(sel.text)
+    sel.l4, sel.budget = budget.l4, budget.as_row(sel.text, chars)
     return sel
 
 
@@ -373,26 +376,48 @@ def keep(services, sel: Selection, ctx: dict, *, phase: str, role: str, escalate
                    "task": (ctx.get("knowledge_task") or {}).get("id") or "", "commit": str(arch.get("sha") or ""),
                    "shown": sel.shown, "left_out": [{"id": r["id"], "kind": r["kind"]} for r in sel.left_out],
                    "unread": [u["source"] for u in sel.unread],
-                   "budget": {**sel.budget, **({"escalated": True} if escalated else {})}})
+                   "budget": {**sel.budget, "run": ctx.get("knowledge_run") or "",
+                              **({"escalated": True} if escalated else {})}})
     except Exception:
         logging.getLogger(__name__).warning("%s %s/%s: knowledge selection not kept", ctx.get("feature_id"), phase,
                                             role, exc_info=True)
 
 
-def at_gate(services, feature_id: str, phase: str, role: str) -> dict | None:
-    """For the approver: what the writers of this phase had in front of them, each task's latest."""
+def read_by(services, ctx: dict, before: Mapping | None = None) -> dict:
+    """This phase run's entry in the feature's state (`knowledge_read`), and its name in `ctx` for the rows
+    it keeps. `before`: the state, when part of the last run's work stands beside this one's."""
+    if not enabled(services):
+        return {}
+    ctx["knowledge_run"] = ctx.get("knowledge_run") or uuid.uuid4().hex
+    old = ((before or {}).get("knowledge_read") or {}).get("build") or {}
+    return {"runs": [*(old.get("runs") or []), ctx["knowledge_run"]],
+            "unread": sorted({u["source"] for u in unread(ctx.get("knowledge") or {})} | set(old.get("unread") or []))}
+
+
+def _rows(services, feature_id: str) -> list[dict]:
     store = getattr(services, "knowledge_selections", None)
-    rows = [r for r in store.rows(feature_id) if r["phase"] == phase and r["role"] == role
-            and not (r.get("budget") or {}).get("escalated")] if store else []
-    latest = {r["task"]: r for r in rows}
-    if not latest:
+    try:
+        return store.rows(feature_id) if store else []
+    except Exception:
+        logging.getLogger(__name__).warning("%s: knowledge selections not read", feature_id, exc_info=True)
+        return []
+
+
+def at_gate(services, state, phase: str, role: str) -> dict | None:
+    """For the approver: what the writers of this phase had in front of them, each task's latest. What was
+    unread comes from the feature's state; the kept rows, which may be missing, only add which records were
+    shown (`shown` is None without them)."""
+    read = (state.get("knowledge_read") or {}).get(phase)
+    if not read:
         return None
+    rows = [r for r in _rows(services, state["feature_id"]) if r["phase"] == phase and r["role"] == role
+            and (r.get("budget") or {}).get("run") in read["runs"] and not r["budget"].get("escalated")]
+    latest = {r["task"]: r for r in rows}
     shown = {(x["kind"], x["id"]) for r in latest.values() for x in r["shown"]}
     left = {(x["kind"], x["id"]) for r in latest.values() for x in r["left_out"]} - shown
-    unread = sorted({u for r in latest.values() for u in r["unread"]})
-    return {"shown": len(shown), "left_out": [{"kind": k, "id": i} for k, i in sorted(left)],
+    return {"shown": len(shown) if latest else None, "left_out": [{"kind": k, "id": i} for k, i in sorted(left)],
             "titles_only": sorted({x["id"] for r in latest.values() for x in r["shown"] if not x["full"]}),
-            "unread": unread, "must_accept": [u for u in unread if u.startswith(BINDING)]}
+            "unread": read["unread"], "must_accept": [u for u in read["unread"] if u.startswith(BINDING)]}
 
 
 class SelectionStore(Protocol):

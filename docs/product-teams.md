@@ -2129,8 +2129,9 @@ don't fit even then, the phase asks a person before any agent runs.
 | With $0.50 left in the feature | 11,582 | 12,100 |
 
 The coder's row counts its fallbacks too, so give each one a window and a price or the coder keeps the fixed
-budgets. `valxel_knowledge_selections.budget` keeps, for each call, the tokens allocated and used, the window and
-what held it, and for a phase that stopped, `escalated`. It never keeps content.
+budgets. `valxel_knowledge_selections.budget` keeps, for each call, the tokens first allocated (`initial`), the
+allocation the selection was made for (`effective`, more when what binds the work needed it) and those `used`,
+the window and what held it, and for a phase that stopped, `escalated`. It never keeps content.
 
 **Each build task gets its own feature context.** The planner tags each task with the criteria
 (`acs`), decisions (`adrs`), files and screens it covers. A coder or reviewer then sees:

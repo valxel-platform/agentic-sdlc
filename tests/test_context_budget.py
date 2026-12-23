@@ -103,7 +103,7 @@ def test_a_tight_cost_ceiling_holds_it(ready):
     assert 0 < left["extra"] * usd <= 0.05 * 0.50
     spent = for_agent(svc, ctx_of(svc, budget_remaining_usd=0.0), "architect").budget
     svc.settings.adaptive_context = None
-    assert spent["extra"] == 0 and spent["allocated"] == for_agent(svc, ctx_of(svc), "architect").budget["allocated"]
+    assert spent["extra"] == 0 and spent["initial"] == for_agent(svc, ctx_of(svc), "architect").budget["initial"]
 
 
 def test_the_price_counts_every_turn_a_session_takes(ready):
@@ -173,7 +173,7 @@ def test_the_prompt_the_row_the_critic_and_the_gate_agree(ready):
         assert "Example convention" in p and "was cut to fit" not in p  # with room for both, neither gives way
     assert g4["knowledge"]["shown"] == len(row["shown"])
     assert len(g4["knowledge"]["left_out"]) == len(row["left_out"]) > 0
-    assert set(row["budget"]) == {"l4", "allocated", "used", "extra", "window", "held_by"}  # sizes, no content
+    assert set(row["budget"]) == {"l4", "initial", "effective", "used", "extra", "window", "held_by", "run"}  # sizes, no content
 
 
 def test_what_binds_may_take_the_role_s_whole_limit_and_no_more(ready):
@@ -201,7 +201,8 @@ def test_an_oversized_set_stops_the_phase_and_is_recorded(ready):
     assert last["phase"] == "plan" and last["budget"]["escalated"] is True
     from valxel_sdlc.knowledge.selector import at_gate
 
-    assert at_gate(svc, fid, "plan", "planner") is None  # nothing was delivered, so nothing is claimed
+    # Nothing was delivered, so nothing is claimed.
+    assert at_gate(svc, eng._state(fid), "plan", "planner")["shown"] is None
 
 
 def test_triage_uses_its_own_budget(ready):
@@ -243,6 +244,78 @@ def test_an_unread_binding_source_is_accepted_by_name_or_not_at_all(ready):
     eng.decide(fid, gate["interrupt_id"], {"decision": "approve", "approver": "maria", "accept_unread": True})
     rec = [g for g in eng.view(fid)["gate_decisions"] if g["gate"] == "g4"][-1]
     assert rec["accepted_unread"] == ["contracts"]
+
+
+UNREAD = {"contracts": {}, "errors": {"contracts": "TimeoutError: x"}}
+
+
+@pytest.mark.parametrize("row", ["never written", "stale", "unreadable"])
+def test_a_lost_row_never_clears_what_was_unread(ready, row):
+    """The selection log is best effort: the requirement comes from the feature's own state."""
+    from valxel_sdlc.decisions import low_risk
+    from valxel_sdlc.graph import InvalidDecision
+
+    eng, svc = ready
+    fid = eng.start(product_id="CLN", title="Consent capture at intake")["feature_id"]
+    inner, store = svc.knowledge.collect, svc.knowledge_selections
+    add, rows = store.add, store.rows
+
+    def lost(*a):
+        raise OSError("disk")
+
+    if row == "stale":  # the architect read everything the first time, and its row says so
+        gate = until_gate_accepting(eng, fid, "g4")
+        assert gate["knowledge"]["must_accept"] == [] and gate["knowledge"]["shown"] > 0
+    svc.knowledge.collect = lambda snap: {**inner(snap), **UNREAD}
+    if row == "unreadable":
+        store.rows = lost
+    else:
+        store.add = lost
+    if row == "stale":
+        eng.decide(fid, gate["interrupt_id"], {"decision": "revise", "approver": "maria", "feedback": "again"})
+    gate = until_gate_accepting(eng, fid, "g4")
+    assert gate["knowledge"]["must_accept"] == ["contracts"] and gate["knowledge"]["shown"] is None
+    assert low_risk({**gate, "low_risk": True}, "general")[0] is False
+    with pytest.raises(InvalidDecision, match="worked without contracts"):
+        eng.decide(fid, gate["interrupt_id"], {"decision": "approve", "approver": "maria"})
+    # Sent back and read again, it is cleared, still with no row to say so.
+    svc.knowledge.collect = inner
+    eng.decide(fid, gate["interrupt_id"], {"decision": "revise", "approver": "maria", "feedback": "read it"})
+    again = until_gate_accepting(eng, fid, "g4")
+    assert again["knowledge"]["unread"] == [] and again["knowledge"]["must_accept"] == []
+    store.add, store.rows = add, rows
+    eng.decide(fid, again["interrupt_id"], {"decision": "approve", "approver": "maria"})
+
+
+def test_work_that_stands_keeps_what_it_was_done_without():
+    from types import SimpleNamespace
+
+    from valxel_sdlc.knowledge.selector import read_by
+
+    svc = SimpleNamespace(knowledge=SimpleNamespace(cfg=SimpleNamespace(settings={"selector": True})))
+    first = read_by(svc, {"knowledge": UNREAD})
+    part = read_by(svc, {"knowledge": {"errors": {}}}, {"knowledge_read": {"build": first}})  # CI sent one repo back
+    assert part["unread"] == ["contracts"] and part["runs"][0] == first["runs"][0] and len(part["runs"]) == 2
+    assert read_by(svc, {"knowledge": {"errors": {}}})["unread"] == []
+    svc.knowledge.cfg.settings["selector"] = False
+    assert read_by(svc, {"knowledge": UNREAD}) == {}
+
+
+def test_the_row_says_what_was_allocated_at_first_and_in_the_end(ready):
+    from valxel_sdlc.agent_calls import call_agent
+
+    _, svc = ready
+    adaptive(svc)
+    long_context(svc, "x" * 120000)
+    kw = {"budget_remaining_usd": 50.0, "governance": None}
+    task = {"id": "T-1", "repo": "acme-clinic/cln-intake-api", "title": "x", "role": "provider"}
+    call = dict(role="coder", phase="build", tail="t", skills=(), stub_text="s")
+    call_agent(svc, ctx=ctx_of(svc, **kw), **call)
+    call_agent(svc, ctx=ctx_of(svc, **kw, knowledge_task=task), **call)
+    ordinary, retried = [r["budget"] for r in svc.knowledge_selections.rows("CLN-FEAT-1")]
+    assert ordinary["initial"] == ordinary["effective"] == 3429 and ordinary["used"] <= 3429
+    assert retried["initial"] == 3429 and retried["effective"] == 9000
+    assert 3429 < retried["used"] <= 9000 and "escalated" not in retried
 
 
 def until_gate_accepting(eng, fid, gate):

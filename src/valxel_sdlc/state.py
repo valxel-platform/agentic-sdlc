@@ -121,6 +121,9 @@ class FeatureState(TypedDict, total=False):
     sessions: Annotated[dict[str, dict], merge_dict]
     diaries: Annotated[dict[str, list[dict]], merge_dict]  # phase -> the agents' notes for the gate (valxel_sdlc.diary)
     trace_links: Annotated[list[list[str]], operator.add]  # [parent_id, child_id]
+    # phase -> {"runs": the runs whose work stands, "unread": sources they worked without}; {} with the
+    # selector off. The gate asks for acceptance from this, never from the selection log (ADR 0019).
+    knowledge_read: Annotated[dict[str, dict], merge_dict]
     phase_status: Annotated[dict[str, str], merge_dict]  # passed | escalated | resolved
     scores: Annotated[dict[str, float], merge_dict]
     findings: Annotated[dict[str, list[str]], merge_dict]

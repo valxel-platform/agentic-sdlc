@@ -283,7 +283,9 @@ export function KnowledgePanel({ knowledge: k }: { knowledge: KnowledgeShown }) 
       )}
       <details>
         <summary>
-          The agents were shown {k.shown} records from this product; {k.left_out.length} left out for space
+          {k.shown === null
+            ? "Which records the agents were shown could not be recorded"
+            : `The agents were shown ${k.shown} records from this product; ${k.left_out.length} left out for space`}
         </summary>
         {k.titles_only.length > 0 && <p className="small">By title only: {k.titles_only.join(", ")}</p>}
         {k.left_out.length > 0 && (
