@@ -796,11 +796,16 @@ def test_a_just_created_mapping_is_listed_before_its_first_step_is_saved(tmp_pat
     assert eng.mapping_summaries(["wrkspc-farm"]) == []
 
 
-def test_blocked_package_is_prepared_at_g1p_until_released_for_the_approved_map(tmp_path, gov_root, monkeypatch):
+@pytest.mark.parametrize("outcome", ["replan", "retry", "abort"])
+def test_blocked_package_preparation_and_approval_recovery(tmp_path, gov_root, monkeypatch, outcome):
+    from test_programs import _approve_children, _ship_dark
+
     eng, svc = make(tmp_path, gov_root)
     root = gov_root / "acme-estate/estate-governance"
     domain = root / "domains/farm.yaml"
     domain.write_text(domain.read_text() + "\ncomponents: [legacy/orders, legacy/fields]\n")
+    shop = root / "domains/shop.yaml"
+    shop.write_text(shop.read_text() + "\nrepos: {acme-shop/cart: old}\n")
     monkeypatch.setenv("VALXEL_MIGRATION_EXECUTION", "1")
     package = {"source_commits": {"legacy/orders": "abc"}, "id": "farm-01", "status": "blocked",
                "blocked_by": "tests missing",
@@ -830,17 +835,48 @@ def test_blocked_package_is_prepared_at_g1p_until_released_for_the_approved_map(
         eng.decide(pid, g["interrupt_id"], {"decision": "retry", "approver": "arch"})
         g = gate(eng, pid, "g1p")
         assert ("approve" in g["allowed"]) is allowed
-    domain.write_text(domain.read_text().replace("legacy/orders", "legacy/returns"))
-    eng.decide(pid, g["interrupt_id"], {"decision": "retry", "approver": "arch"})
-    assert "approve" not in gate(eng, pid, "g1p")["allowed"]
-    from valxel_sdlc.roadmap import programs
+    original = domain.read_text()
+    moved = original.replace("legacy/orders", "legacy/returns")
+    if outcome == "replan":
+        domain.write_text(moved)
+    else:
+        shop.write_text(shop.read_text().replace("cart: old", "cart: new"))
+    eng.decide(pid, g["interrupt_id"], {"decision": "approve", "approver": "arch"})
+    idle(eng)
+    if outcome == "replan":
+        assert gate(eng, pid, "g1p")["allowed"] == ["retry", "abort"]
+        assert not eng._state(pid).get("children")
+        assert eng._state(pid)["gate_decisions"][-1]["decision"] == "approve"
+        return
 
-    state = eng._state(pid)
-    with pytest.raises(sequence.SequenceError, match="approval changed"):
-        programs.asks(svc, state)
-    monkeypatch.setattr(programs, "interrupt", lambda _: {"decision": "approve", "approver": "lead"})
-    with pytest.raises(sequence.SequenceError, match="approval changed"):
-        programs.release_gate(svc, state)
+    iid = eng._state(pid)["children"]["farm-01"]
+    _approve_children(eng, pid)
+    _ship_dark(eng, iid)
+    eng.poke_now(pid)
+    idle(eng)
+
+    def decide(action):
+        packet = gate(eng, pid, "program_release")
+        eng.decide(pid, packet["interrupt_id"], {"decision": action, "approver": "rm-farm"})
+        idle(eng)
+
+    domain.write_text(moved)
+    decide("approve")
+    assert eng._state(pid)["gate_decisions"][-1]["approver"] == "rm-farm"
+    assert eng._state(pid)["status"] == "releasing"
+    assert gate(eng, pid, "program_release")["allowed"] == ["retry", "abort"]
+    if outcome == "abort":
+        decide("abort")
+        assert eng._state(pid)["status"] == "dropped"
+        return
+    decide("retry")
+    assert "approve" not in gate(eng, pid, "program_release")["allowed"]
+    domain.write_text(original)
+    decide("retry")
+    assert "approve" in gate(eng, pid, "program_release")["allowed"]
+    decide("approve")
+    assert eng._state(pid)["status"] in ("launching", "done")
+    assert eng._state(pid)["gate_decisions"][-1]["decision"] == "approve"
 
 
 def test_remap_uses_approved_component_and_catalog(tmp_path, gov_root):

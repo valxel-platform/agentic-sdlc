@@ -825,7 +825,11 @@ class RoadmapMixin:
                 raise estate.EstateError("The draft does not match the requested program and approved map")
             more = sequence.steps_from_plan(domain, draft)
             for step in more:
-                step["migration"]["map_id"] = estate.mapping_id(approved)
+                migration = step["migration"]
+                migration["domain"] = domain
+                migration["map_id"] = estate.mapping_id(approved, domain, migration["package"])
+                if not migration["map_id"]:
+                    raise estate.EstateError(f"{step['id']} has no verified component scope in {domain}")
             if have & {st["id"] for st in more}:
                 raise sequence.SequenceError(f"{ask['domain']}'s plan repeats a step id already in this program")
             steps += more

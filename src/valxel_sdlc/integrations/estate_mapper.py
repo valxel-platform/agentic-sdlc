@@ -213,13 +213,14 @@ class StubEstateMapper:
         return {"domains": domains, "catalogs": catalogs}
 
     def plan(self, workspace: str, domain: str, program: str, *, components: dict[str, str], revision: str) -> dict:
+        scope = {"components": sorted(c for c, owner in components.items() if owner == domain)}
         return {
             "brief": {"program": program, "domain": domain, "path": "rebuild", "mapping_revision": revision},
             "packages": [
-                {"id": f"{domain}-01-skeleton", "status": "released",
+                {"id": f"{domain}-01-skeleton", "status": "released", "scope": scope,
                  "capabilities": [f"{domain}#skeleton"], "depends_on": []},
                 {
-                    "id": f"{domain}-02-core", "status": "released",
+                    "id": f"{domain}-02-core", "status": "released", "scope": scope,
                     "capabilities": [f"{domain}#core"],
                     "depends_on": [f"{domain}-01-skeleton"],
                 },

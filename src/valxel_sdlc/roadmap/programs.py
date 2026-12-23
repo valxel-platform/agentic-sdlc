@@ -197,21 +197,26 @@ def g1p(services, state: ProgramState) -> Command:
                                         "events": [event("g1p", "approved", approver=d["approver"]), *evs]})
 
 
-def _verify_wave(services, state: ProgramState) -> None:
+def _wave_valid(services, state: ProgramState) -> bool:
     """Check again after a human wait, before any child or portfolio launch."""
     migrations = [step["migration"] for step in state["steps"]
                   if step["id"] in _wave(state) and "migration" in step]
-    if migrations:
+    if not migrations:
+        return True
+    try:
         est = read_estate(services, state["workspace"])
-        if any(not _can_implement(services, state, est, m) for m in migrations):
-            raise sequence.SequenceError("Migration approval changed. Replan before implementation or cutover.")
+        return all(_can_implement(services, state, est, m) for m in migrations)
+    except Exception:  # noqa: BLE001 - an unreadable approval is a recoverable hold
+        return False
 
 
-def asks(services, state: ProgramState) -> dict:
+def asks(services, state: ProgramState) -> Command:
     """Ask each domain of the current wave for its share: a child initiative in its product."""
     children = dict(state.get("children") or {})
     wave = _wave(state)
-    _verify_wave(services, state)
+    if not _wave_valid(services, state):
+        return Command(goto="plan", update={"events": [
+            event("asks", "migration_changed", "Recheck migration approval at G1-P before starting children.")]})
     found = sequence.check_wave(services, [_step(state, sid) for sid in wave])
     asked, events = [], []
     for sid in wave:
@@ -230,7 +235,8 @@ def asks(services, state: ProgramState) -> dict:
         events.append(event("asks", "asked", "; ".join(asked)))
     if found:
         events.append(event("asks", "contract_findings", "; ".join(found)))
-    return {"children": children, "status": "waiting", "declined": [], "events": events}
+    return Command(goto="wait_children", update={
+        "children": children, "status": "waiting", "declined": [], "events": events})
 
 
 def wait_children(services, state: ProgramState) -> Command:
@@ -309,10 +315,32 @@ def release_gate(services, state: ProgramState) -> Command:
         return Command(goto=END, update={"gate_decisions": records, "status": "dropped", "record_pr": pr, "events": [
             event("program_release", "cancelled", decision.get("feedback", ""), approver=decision["approver"]), *evs]})
     approvers = ", ".join(r["approver"] for r in records)
-    _verify_wave(services, state)
+    if not _wave_valid(services, state):
+        return Command(goto="migration_hold", update={"gate_decisions": records, "events": [
+            event("program_release", "migration_changed", "Cutover paused. Recheck migration approval.")]})
     return Command(goto="wait_launched", update={
         "gate_decisions": records, "status": "launching", "approved_by": approvers,
         "events": [event("program_release", "approved", approver=approvers, lanes=products)]})
+
+
+def migration_hold(services, state: ProgramState) -> Command:
+    """Keep releases dark. A successful retry still needs fresh portfolio approvals."""
+    products = list(dict.fromkeys(state["domains"][_step(state, sid)["domain"]] for sid in _wave(state)))
+    pid = products[0]
+    allowed = ("retry", "abort")
+    packet = _gate(state, "program_release", phase="release", lane=pid, lanes=products,
+                   releases=state.get("releases") or {}, allowed=list(allowed),
+                   approvers=lane_approvers(services.snapshot(pid).product, "release"),
+                   summary="Migration approval changed or is unavailable. Releases remain dark. "
+                           "Restore the approved package and retry, or abort the program.")
+    d = _decide(interrupt(packet), allowed)
+    record = {"gate": "program_release", "lane": pid, "at": now(), **d}
+    if d["decision"] == "abort":
+        pr, evs = _record(services, state, "dropped", f"Migration stopped by {d['approver']}.")
+        return Command(goto=END, update={"gate_decisions": [record], "status": "dropped",
+                                        "record_pr": pr, "events": evs})
+    return Command(goto="release_gate" if _wave_valid(services, state) else "migration_hold",
+                   update={"gate_decisions": [record]})
 
 
 def wait_launched(services, state: ProgramState) -> Command:
@@ -343,15 +371,16 @@ def build_program_graph(services, checkpointer=None):
     g = StateGraph(ProgramState)
     g.add_node("plan", partial(plan, services))
     g.add_node("g1p", partial(g1p, services), destinations=("plan", "asks", END))
-    g.add_node("asks", partial(asks, services))
+    g.add_node("asks", partial(asks, services), destinations=("plan", "wait_children"))
     g.add_node("wait_children", partial(wait_children, services), destinations=("replan", "wait_ready"))
     g.add_node("replan", partial(replan, services), destinations=("asks", END))
     g.add_node("wait_ready", partial(wait_ready, services), destinations=("release_gate", "roll_back"))
-    g.add_node("release_gate", partial(release_gate, services), destinations=("wait_launched", END))
+    g.add_node("release_gate", partial(release_gate, services), destinations=("wait_launched", "migration_hold", END))
+    g.add_node("migration_hold", partial(migration_hold, services),
+               destinations=("release_gate", "migration_hold", END))
     g.add_node("wait_launched", partial(wait_launched, services), destinations=("asks", "roll_back", END))
     g.add_node("roll_back", partial(roll_back, services))
     g.add_edge(START, "plan")
     g.add_edge("plan", "g1p")
-    g.add_edge("asks", "wait_children")
     g.add_edge("roll_back", END)
     return g.compile(checkpointer=checkpointer, name="valxel_program")

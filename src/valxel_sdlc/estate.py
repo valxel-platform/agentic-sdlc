@@ -164,15 +164,26 @@ def redraft_inputs(services, workspace: str, accepted: dict) -> tuple[dict, dict
     return component_map(est), catalogs
 
 
-def mapping_id(est: dict) -> str:
-    """Changes to program records must not invalidate the map that authorized them."""
-    data = [(d["id"], d["product"], sorted(d.get("components", [])), d.get("repos")) for d in est["domains"]]
-    return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
+def mapping_id(est: dict, domain: str, package: dict) -> str:
+    """Bind approval to the package's component owners and product. Source pins stay on the package."""
+    scope = set((package.get("scope") or {}).get("components") or [])
+    scope.update(package.get("source_commits") or {})
+    matches = [d for d in est["domains"] if d["id"] == domain]
+    if len(matches) != 1 or not scope:
+        return ""
+    for d in est["domains"]:
+        owned = scope.intersection(d.get("components") or [])
+        if owned != (scope if d["id"] == domain else set()):
+            return ""
+    data = [domain, matches[0]["product"], sorted(scope)]
+    return hashlib.sha256(json.dumps(data).encode()).hexdigest()
 
 
 def released_package(services, workspace: str, est: dict, migration: dict) -> bool:
     """Only an exact reviewed package for this map can lift a draft's preparation hold."""
-    if est["workspace"] != workspace or mapping_id(est) != migration["map_id"]:
+    domain = migration.get("domain")
+    if (not domain or est["workspace"] != workspace or not migration.get("map_id")
+            or mapping_id(est, domain, migration["package"]) != migration["map_id"]):
         return False
     pkg = migration["package"]
     program = migration["program"]
