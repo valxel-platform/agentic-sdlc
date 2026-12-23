@@ -1,6 +1,7 @@
 import os
 
 import pytest
+from ci_shards import WorkerReport, history, partition
 from langgraph.checkpoint.memory import InMemorySaver
 
 from valxel_sdlc.config import load_settings
@@ -9,21 +10,28 @@ from valxel_sdlc.services import build_services
 
 
 def pytest_addoption(parser):
-    parser.addoption("--shard", default="", help="Run one share of the tests, e.g. 2/3 (CI splits the suite "
-                                                 "across parallel jobs)")
+    parser.addoption("--shard", default="", help="Run share i/n of the collected suite")
+    parser.addoption("--shard-history", help="Optional JSON mapping node IDs to seconds")
+    parser.addoption("--shard-report", help="Directory for per-worker execution manifests")
 
 
+@pytest.hookimpl(trylast=True)
 def pytest_collection_modifyitems(config, items):
-    """--shard i/n keeps every n-th test, starting at the i-th, in collection order: dealt round-robin,
-    so the slow end-to-end tests spread evenly instead of landing in one share."""
     shard = config.getoption("shard")
     if not shard:
         return
     i, n = (int(x) for x in shard.split("/"))
     if not 1 <= i <= n:
         raise ValueError(f"--shard {shard}: want i/n with 1 <= i <= n")
-    keep = [it for k, it in enumerate(items) if k % n == i - 1]
-    config.hook.pytest_deselected(items=[it for it in items if it not in keep])
+    ids = [it.nodeid for it in items]
+    assignments = partition(ids, n, history(config.getoption("shard_history")))
+    keep, drop = [], []
+    for item in items:
+        (keep if assignments[item.nodeid] == i - 1 else drop).append(item)
+    if directory := config.getoption("shard_report"):
+        worker = os.environ.get("PYTEST_XDIST_WORKER", "local")
+        config.pluginmanager.register(WorkerReport(directory, worker, ids, [it.nodeid for it in keep]))
+    config.hook.pytest_deselected(items=drop)
     items[:] = keep
 
 

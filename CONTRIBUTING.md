@@ -25,6 +25,23 @@ valxel demo --product CLN --fault spec=1 --revise   # offline, no keys needed
 The offline demo and the test suite run deterministically without model keys. For the web
 interface, see the README's "Without Docker" section.
 
+## Python CI
+
+CI runs six shards, each with its own PostgreSQL service and one database per xdist worker.
+Change `COUNT` in the workflow's `plan` step to adjust the runner count. The required `test`
+job checks worker reports against the full collection before combining coverage. A skipped
+test is recorded as finished, not as a pass. Missing, duplicate or unfinished tests fail the check.
+
+Every run publishes `pytest-timings` for 14 days. CI takes a single snapshot from the latest
+successful push to main. Tests with longer setup, execution and teardown times are assigned
+first to the lightest shard. New tests use the median duration of known tests. When history
+is unavailable or invalid, CI distributes the collection round-robin.
+
+To reproduce a shard, download the run's `shard-input` artifact and run
+`pytest -n auto --shard 2/6 --shard-history timings.json`. Omit the history option for a
+cold run. Compare the slowest shard, total CI time and summed runner minutes across
+several similar PRs before changing the count again.
+
 ## Pull requests
 
 - Keep the change scoped to one concern; small PRs get reviewed faster.

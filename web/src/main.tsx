@@ -1,4 +1,4 @@
-import { StrictMode, useCallback, useEffect, useRef, useState } from "react";
+import { StrictMode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Link, Navigate, NavLink, Route, Routes, useLocation } from "react-router-dom";
 import "./styles.css";
@@ -67,7 +67,8 @@ function Shell({ me, onSignOut, onChanged }: { me: Me; onSignOut: () => void; on
         )
         .catch(() => {});
   }, [me.roles]);
-  useEffect(() => {
+  // Layout effect: listening by the time the page shows, so an early ⌘K isn't lost.
+  useLayoutEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
