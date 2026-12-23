@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import textwrap
 
 import yaml
 
@@ -53,7 +54,9 @@ def parse_rule(text: str, path: str) -> dict:
         ("repos", applies.get("repos")), ("capabilities", applies.get("capabilities")),
         ("verified_by", raw.get("verified_by")),
         ("motivated_by", raw.get("motivated_by")), ("supersedes", raw.get("supersedes")))}
+    approved = raw.get("approved")
     return {"id": str(raw["id"]), "statement": str(raw["statement"]), "why": str(raw.get("why") or ""),
+            "approved": {k: str(v) for k, v in approved.items()} if isinstance(approved, dict) else {},
             "status": raw["status"], "feature": str(raw.get("feature") or ""), **many,
             "superseded_by": str(raw.get("superseded_by") or ""), "path": path, "digest": digest(text)}
 
@@ -68,8 +71,10 @@ def parse_glossary(text: str) -> list[dict]:
     if not isinstance(rows, list) or any(not isinstance(t, dict) or not t.get("term") or not t.get("meaning")
                                          for t in rows):
         raise ValueError("needs 'terms:', each with a term and a meaning")
-    return [{"term": str(t["term"]), "meaning": str(t["meaning"]), "feature": str(t.get("feature") or "")}
-            for t in rows]
+    out = [{"term": str(t["term"]), "meaning": str(t["meaning"]), "feature": str(t.get("feature") or "")} for t in rows]
+    if len({(t["term"].casefold(), t["meaning"]) for t in out}) != len({t["term"].casefold() for t in out}):
+        raise ValueError("a term has two meanings")
+    return out
 
 
 def parse(doc: str) -> dict:
@@ -301,7 +306,15 @@ def same(approved: str, path: str, have: dict) -> bool:
 
 
 def mark_superseded(text: str, by: str) -> str:
-    return _yaml({**yaml.safe_load(text), "status": "superseded", "superseded_by": by})
+    """The rule file, superseded. Indented, so that it shares no line with the file it replaces: git then
+    can't merge it cleanly with any other change to that file, however far apart the edits are."""
+    body = _yaml({**yaml.safe_load(text), "status": "superseded", "superseded_by": by})
+    return f"# Superseded by {by}\n" + textwrap.indent(body, "  ")
+
+
+def always_conflicts(old: str, new: str) -> bool:
+    """Whether git refuses to merge `new` with any other change to `old`: they have no line in common."""
+    return not set(old.splitlines()) & set(new.splitlines())
 
 
 def render_glossary(rows: list[dict]) -> str:

@@ -123,7 +123,8 @@ def record_rules(services, state: dict, capability: str, merge) -> tuple[str, st
              for r in approved["rules"]}
     old = {i: r["id"] for r in approved["rules"] for i in r["supersedes"]}
     if (all(i in have and rules.same(text, f"rules/{i}.yaml", have[i]) for i, text in texts.items())
-            and all(i in have and have[i]["superseded_by"] == new for i, new in old.items())
+            and all(i in have and (have[i]["status"], have[i]["superseded_by"]) == ("superseded", new)
+                    for i, new in old.items())
             and all(any(g["term"].casefold() == t["term"].casefold() and g["meaning"] == t["meaning"] for g in glossary)
                     for t in approved["terms"])):
         return "rules_recorded", "Already in the record", {"merged": True}
@@ -139,8 +140,12 @@ def record_rules(services, state: dict, capability: str, merge) -> tuple[str, st
     held = list(dict.fromkeys(held))
 
     files = {f"rules/{i}.yaml": text for i, text in texts.items() if i not in have}
-    files |= {have[i]["path"]: rules.mark_superseded(src.read(gov.org, gov.repo, have[i]["path"], sha), new)
-              for i, new in old.items() if i in have and have[i]["status"] == "in_force"}
+    replaced = {have[i]["path"]: (src.read(gov.org, gov.repo, have[i]["path"], sha) or "", new)
+                for i, new in old.items() if i in have and have[i]["status"] == "in_force"}
+    files |= {path: rules.mark_superseded(now, new) for path, (now, new) in replaced.items()}
+    # What makes merging without a person safe: git must refuse if a replaced rule changes meanwhile.
+    held += [f"a change made to {path} meanwhile might merge unnoticed" for path, (now, _) in replaced.items()
+             if not rules.always_conflicts(now, files[path])]
     taken = {g["term"].casefold() for g in glossary}
     first = {t["term"].casefold(): {**t, "feature": fid} for t in reversed(approved["terms"])}
     if new_terms := [t for key, t in reversed(first.items()) if key not in taken]:
@@ -152,9 +157,10 @@ def record_rules(services, state: dict, capability: str, merge) -> tuple[str, st
     for path, content in files.items():  # nothing goes to Git that the next feature couldn't read
         rules.parse_glossary(content) if path == "glossary.yaml" else rules.parse_rule(content, path)
 
+    # The branch starts at the commit these were checked against, so GitHub's merge compares main with exactly
+    # that: a replaced rule changed since then conflicts, and the pull request waits (rules.always_conflicts).
     gh, branch = services.github, f"valxel/records/{fid}-rules"
-    # From the commit these were checked against: a change made since then conflicts instead of being undone.
-    gh.create_branch(repo=gov.full_name, branch=branch, sha=sha)
+    gh.reset_branch(repo=gov.full_name, branch=branch, sha=sha)
     for path, content in files.items():
         gh.put_file(repo=gov.full_name, branch=branch, path=path, content=content, message=f"{fid}: record {path}")
     body = (f"Released {fid} ({state['title']}). {approved['by'] or 'unknown'} approved these at "
@@ -164,7 +170,7 @@ def record_rules(services, state: dict, capability: str, merge) -> tuple[str, st
                          for r in approved["rules"]] + [f"- {t['term']}: {t['meaning']}" for t in approved["terms"]])
             + ("\n\nNot merged by the tool, because:\n" + "\n".join(f"- {h}" for h in held) if held else ""))
     pr = gh.open_pr(repo=gov.full_name, branch=branch, title=f"{fid}: record business rules", body=body,
-                    files=sorted(files), labels=["valxel", "rules"])
+                    files=sorted(files), labels=["valxel", "rules"], reopen_merged=False)
     status, pr = ("open", pr) if held else merge(gh, gov.full_name, pr, approved["by"])
     waits = "; ".join(held) or pr.get("why", "")
     return ("rules_recorded", f"{len(files)} files to {gov.full_name}"

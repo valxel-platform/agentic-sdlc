@@ -230,13 +230,21 @@ def write_from(svc, gov, branch):
     """What main holds once the rules pull request is in."""
     for (_, b, path), text in list(svc.github.files.items()):
         if b == branch:
-            (gov / path).parent.mkdir(exist_ok=True)
+            (gov / path).parent.mkdir(parents=True, exist_ok=True)
             (gov / path).write_text(text)
 
 
-@pytest.mark.parametrize("edit", [None, ("statement", "Something else"), ("verified_by", ["X/AC-9"]),
-                                  ("applies_to", {"repos": ["o/other"]}), ("supersedes", [])])
-def test_a_retry_succeeds_only_when_git_holds_what_was_approved(made, monkeypatch, edit):
+SUPERSEDED = {"status": "superseded", "superseded_by": "BR-LATER-1"}
+
+
+@pytest.mark.parametrize("which, edit, said", [
+    ("new", {}, ""), ("new", SUPERSEDED, ""), ("new", {"statement": "Something else"}, "isn't the rule that was"),
+    ("new", {"verified_by": ["X/AC-9"]}, "isn't the rule"),
+    ("new", {"applies_to": {"repos": ["o/x"]}}, "isn't the rule"),
+    ("new", {"supersedes": []}, "isn't the rule"), ("new", {"approved": None}, "isn't the rule"),
+    ("new", {"approved": {"by": "sam", "at": "2026-01-01", "gate": "g2"}}, "isn't the rule"),
+    ("old", {"status": "in_force"}, "BR-CLN-1 has changed since"), ("old", SUPERSEDED, "BR-CLN-1 has changed since")])
+def test_a_retry_succeeds_only_when_git_holds_what_was_approved(made, monkeypatch, which, edit, said):
     from valxel_sdlc.graph.phase import capability_id
     from valxel_sdlc.graph.spec_rules import at_release
 
@@ -248,17 +256,15 @@ def test_a_retry_succeeds_only_when_git_holds_what_was_approved(made, monkeypatc
     eng.auto_drive(fid, approver="maria")
     [pr] = rules_pr(svc)
     write_from(svc, gov, pr["branch"])
-    mine = gov / "rules" / f"BR-{fid}-1.yaml"
-    if edit:
-        mine.write_text(yaml.safe_dump({**yaml.safe_load(mine.read_text()), edit[0]: edit[1]}, sort_keys=False))
-    before, prs = mine.read_text(), len(svc.github.prs)
+    path = gov / "rules" / (f"BR-{fid}-1.yaml" if which == "new" else "BR-CLN-1.yaml")
+    path.write_text(yaml.safe_dump({**yaml.safe_load(path.read_text()), **edit}, sort_keys=False))
     svc.github.files.clear()
     [e] = at_release(svc, eng._state(fid), capability_id(eng._state(fid)))
-    assert mine.read_text() == before and not svc.github.files and len(svc.github.prs) == prs
-    if edit:
-        assert e["kind"] == "rules_not_recorded" and "isn't the rule that was approved" in e["detail"]
+    assert not [k for k in svc.github.files if k[1] == "main"]  # whatever it proposes, a person merges
+    if said:
+        assert not e.get("merged") and said in e["detail"]
     else:
-        assert e["merged"] and e["detail"] == "Already in the record"
+        assert e["merged"] and e["detail"] == "Already in the record" and not svc.github.files
 
 
 def test_nothing_unreadable_is_written(made, monkeypatch):
@@ -270,8 +276,8 @@ def test_nothing_unreadable_is_written(made, monkeypatch):
 
 def test_the_rules_branch_starts_at_the_commit_they_were_checked_against(made, monkeypatch):
     eng, svc, _ = made
-    seen, cut = [], svc.github.create_branch
-    monkeypatch.setattr(svc.github, "create_branch", lambda **kw: seen.append(
+    seen, cut = [], svc.github.reset_branch
+    monkeypatch.setattr(svc.github, "reset_branch", lambda **kw: seen.append(
         (kw["sha"], [k for k in svc.github.files if k[1] == kw["branch"]])) or cut(**kw))
     fid = start(eng)
     eng.auto_drive(fid, approver="maria")
@@ -279,38 +285,69 @@ def test_the_rules_branch_starts_at_the_commit_they_were_checked_against(made, m
     assert seen == [(svc.governance.source.resolve(entry.org, entry.repo, entry.ref), [])]  # before any file
 
 
-def test_the_live_client_cuts_the_branch_at_that_commit(monkeypatch):
-    from valxel_sdlc.integrations.github import GitHubRest
+def merges_cleanly(tmp_path, path, checked, theirs, ours, start_at="checked"):
+    """Whether git merges our branch into main, where the file became `theirs` after we checked it, and the result."""
+    def git(*a):
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C", str(tmp_path), *a],
+                              capture_output=True, text=True, check=False)
 
-    calls, gh = [], GitHubRest.__new__(GitHubRest)
-    monkeypatch.setattr(gh, "_call", lambda *a, **kw: calls.append(a), raising=False)
-    gh.create_branch(repo="o/r", branch="valxel/x", sha="abc")
-    assert calls[-1] == ("POST", "o/r", "/git/refs", {"ref": "refs/heads/valxel/x", "sha": "abc"})
+    def commit(text):
+        (tmp_path / path).write_text(text)
+        git("add", "-A")
+        git("commit", "--allow-empty", "-qm", "x")
+
+    git("init", "-qb", "main")
+    commit(checked)
+    git("branch", "rules")
+    commit(theirs)
+    if start_at == "newer":
+        git("branch", "-f", "rules")
+    git("checkout", "-q", "rules")
+    commit(ours)
+    git("checkout", "-q", "main")
+    return git("merge", "-q", "rules").returncode == 0, (tmp_path / path).read_text()
 
 
 @pytest.mark.parametrize("start_at", ["checked", "newer"])
 def test_a_term_added_meanwhile_is_never_lost(tmp_path, start_at):
     """Why the branch starts there, with git itself: from a newer commit the older glossary would win silently."""
-    def git(*a):
-        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C", str(tmp_path), *a],
-                              capture_output=True, text=True, check=False)
+    def words(*names):
+        return rules.render_glossary([{"term": n, "meaning": f"what {n} means", "feature": ""} for n in names])
 
-    def commit(*names):
-        (tmp_path / "glossary.yaml").write_text(rules.render_glossary(
-            [{"term": n, "meaning": f"what {n} means", "feature": ""} for n in names]))
-        git("add", "-A")
-        git("commit", "-qm", "x")
+    clean, text = merges_cleanly(tmp_path, "glossary.yaml", words("Member"), words("Member", "Theirs"),
+                                 words("Member", "Ours"), start_at)
+    assert (clean and "Theirs" not in text) is (start_at == "newer")
 
-    git("init", "-qb", "main")
-    commit("Member")
-    checked = git("rev-parse", "HEAD").stdout.strip()
-    commit("Member", "Theirs")
-    git("checkout", "-qb", "rules", checked if start_at == "checked" else "main")
-    commit("Member", "Ours")
-    git("checkout", "-q", "main")
-    merged = git("merge", "-q", "rules").returncode == 0
-    lost = merged and "Theirs" not in (tmp_path / "glossary.yaml").read_text()
-    assert lost is (start_at == "newer")
+
+RECORDED = rule("BR-CLN-1", "A patient can hold two memberships", repos=["o/api", "o/web"], why="It was simpler",
+                verified_by=["CLN-FEAT-1/AC-1"], feature="CLN-FEAT-1", supersedes=[], superseded_by="")
+
+
+@pytest.mark.parametrize("theirs", [
+    RECORDED, RECORDED.replace("It was simpler", "The insurer asks for it"), RECORDED.replace("- o/web", "- o/app"),
+    "# read this first\n" + RECORDED, RECORDED + "note: ask legal\n", RECORDED.replace("in_force", "retired"),
+    rules.mark_superseded(RECORDED, "BR-CLN-FEAT-8-1")],
+    ids=["unchanged", "why", "repos", "first line", "last line", "status", "superseded by another"])
+def test_a_replaced_rule_changed_meanwhile_never_merges(tmp_path, theirs):
+    """With git itself, as GitHub merges: only the rule that was checked is superseded without a person."""
+    ours = rules.mark_superseded(RECORDED, "BR-CLN-FEAT-9-1")
+    assert rules.always_conflicts(RECORDED, ours)
+    clean, text = merges_cleanly(tmp_path, "BR-CLN-1.yaml", RECORDED, theirs, ours)
+    assert clean is (theirs == RECORDED)
+    if clean:
+        got, was = rules.parse_rule(text, "rules/BR-CLN-1.yaml"), rules.parse_rule(RECORDED, "rules/BR-CLN-1.yaml")
+        assert (got["status"], got["superseded_by"]) == ("superseded", "BR-CLN-FEAT-9-1")
+        assert {k: v for k, v in got.items() if k not in ("status", "superseded_by", "digest")} == {
+            k: v for k, v in was.items() if k not in ("status", "superseded_by", "digest")}
+
+
+def test_a_replaced_rule_that_could_merge_unnoticed_waits_for_a_person(made, monkeypatch):
+    eng, svc, gov = made
+    write(gov, "BR-CLN-1", "First line\n\nsecond line")  # a blank line stays one, however it's indented
+    monkeypatch.setattr("valxel_sdlc.agents.templates._rule_lines", lambda ctx: [
+        f"- BR-{ctx['feature_id']}-1: {ONE} (AC-1). Supersedes BR-CLN-1"])
+    v = eng.auto_drive(start(eng), approver="maria")
+    assert not recorded(v)[0]["merged"] and "might merge unnoticed" in rules_pr(svc)[0]["body"]
 
 
 def test_stopped_and_reopened_specs_take_their_rules_back(made):
@@ -508,3 +545,8 @@ def test_the_catalog_in_postgres_keeps_rules_apart_from_capabilities():
         assert cat.rules("RT") == [entry] and [c["id"] for c in cat.lookup("RT")] == ["CAP-RT"]
         cat.register({**entry, "status": "rules_withdrawn"})
         assert cat.rules("RT") == [] and len(cat.lookup("RT")) == 1
+
+
+def test_a_glossary_with_two_meanings_for_a_term_is_reported_not_guessed():
+    with pytest.raises(ValueError, match="two meanings"):
+        rules.parse_glossary("terms:\n- {term: Plan, meaning: a}\n- {term: plan, meaning: b}\n")

@@ -141,7 +141,6 @@ class GitHub(Protocol):
     def reset_branch(self, *, repo: str, branch: str, sha: str) -> None: ...
     # sha: the head the gates approved; GitHub refuses the merge if the branch has moved since.
     def merge(self, *, repo: str, number: int, actor: str, sha: str = "") -> dict: ...
-    def create_branch(self, *, repo: str, branch: str, sha: str) -> None: ...  # at that commit, unless it's there
     def put_file(self, *, repo: str, branch: str, path: str, content: str, message: str) -> dict: ...
     def put_bytes(self, *, repo: str, branch: str, path: str, content: bytes, message: str) -> dict: ...  # a binary file
     def delete_file(self, *, repo: str, branch: str, path: str, message: str) -> bool: ...  # False: it wasn't there
@@ -206,7 +205,6 @@ class StubGitHub:
     def __init__(self) -> None:
         self.prs: dict[str, dict] = {}
         self.files: dict[tuple[str, str, str], str] = {}  # (repo, branch, path) -> content
-        self.branches: dict[tuple[str, str], str] = {}  # (repo, branch) -> the commit create_branch cut it from
         self.ci: dict[tuple[str, str], str] = {}  # (repo, sha) -> pending | success | failure
         self.ci_default = "success"
         self.required: dict[tuple[str, str], list[str]] = {}  # (repo, base branch) -> required checks
@@ -288,9 +286,6 @@ class StubGitHub:
                     if r == repo and b == branch and branch:
                         self.files[(repo, "main", p)] = v
             return dict(pr)
-
-    def create_branch(self, *, repo, branch, sha) -> None:
-        self.branches.setdefault((repo, branch), sha)
 
     def put_file(self, *, repo, branch, path, content, message) -> dict:
         with self._lock:
@@ -602,10 +597,6 @@ class GitHubRest:
 
     def _default_branch(self, repo: str) -> str:
         return self._call("GET", repo, "")["default_branch"]
-
-    def create_branch(self, *, repo, branch, sha) -> None:
-        if not self._call("GET", repo, f"/git/ref/heads/{quote(branch, safe='')}", ok404=True):
-            self._call("POST", repo, "/git/refs", {"ref": f"refs/heads/{branch}", "sha": sha})
 
     def ensure_branch(self, repo: str, branch: str) -> str:
         """The branch's head SHA, creating the branch from the default branch when missing."""

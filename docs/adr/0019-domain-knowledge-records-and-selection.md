@@ -109,6 +109,8 @@ or `- None: <why>`. New terms go under `## Terms`, one line each, and are approv
 - **At release**, the tool writes the rule files and merges them, as it does feature records: the gate was
   the review. If the rules to write differ from what G2 approved, or a rule they supersede has changed
   since, the pull request stays open for a person.
+  A change between that check and the merge can't slip in: the branch starts at the checked commit, and a
+  superseded file is written so that it shares no line with the old one, so any other edit to it conflicts.
 - **Code checks** that every cited rule exists and is in force, that a replacement says `Supersedes`, and
   that every new rule names a criterion.
 - **The critic judges contradictions**, as a must-have item: does the PRD conflict with a rule in force
