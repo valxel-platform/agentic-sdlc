@@ -346,6 +346,18 @@ publish or apply those events, reviewers check VX-16, and the build fails if a n
 published or applied by any task. Services coordinate through events; a central orchestrator needs
 an ADR.
 
+**API specs in the repos that call them.** An API's contract is its `api/openapi.yaml`, approved
+at G4; the provider's controllers implement interfaces generated from it. When the HLD's
+`## Endpoints` says a repo calls an API repo, the tool writes that API's spec into the caller as
+`contracts/apis/<repo>.openapi.yaml`, with `contracts/apis/lock.yaml` naming the repo, the ref and a
+hash. The spec comes from the feature's branch when the API changes in the same feature, otherwise
+from its default branch, and is written again before review so it matches the API as built. The
+caller's contract job checks its pacts against these copies, and the provider's CI compares its spec
+with its default branch for breaking changes; neither reads another repo. At G4, a call in
+`## Flows` to an operation the API's spec doesn't have is a finding, unless `## Contracts` says that
+API changes. A caller outside the feature keeps the copy it was built against: the provider can't
+break it (`api_contracts.py`).
+
 ### Live updates, partners and the public
 
 | Role | Template | Required checks | What it is |
@@ -676,7 +688,7 @@ name it in `sdlc-config/config/knowledge.yaml`; the pipeline only sees the pack 
 architecture/
   overview.md                 the current design: context, building blocks, key flows, change log
   decisions/ADR-CLN-0001.md   one ADR per file: YAML front matter (id, title, status, repos,
-                              supersedes, superseded_by) and Context, Decision, Consequences
+                              supersedes, superseded_by) and Context, Decision, Alternatives, Consequences
 ```
 
 **What agents get.** Every design and build agent's prompt carries the accepted decisions, the
@@ -832,8 +844,9 @@ stopping writes nothing. Approving the product gate runs setup (`valxel_sdlc/inc
 
 - creates `<org>/<prefix>governance` and opens a pull request with `product.yaml` (approver teams per
   gate, `repo_prefix`, a per-feature budget), a starter constitution, `context.md`, `CODEOWNERS`,
-  `architecture/brief.md`, `architecture/product-architecture.md`, `roadmap/goals.yaml` and one file
-  per initiative with its candidate features;
+  `architecture/brief.md`, `architecture/product-architecture.md`, `architecture/overview.md`, one
+  `architecture/decisions/` file per founding ADR, `roadmap/goals.yaml` and one file per initiative
+  with its candidate features;
 - opens a pull request on the config repo (`VALXEL_CONFIG_REPO`) adding the product to
   `config/registry.yaml` (without one, the line to add is shown);
 - lists the approver teams an org admin needs to create;

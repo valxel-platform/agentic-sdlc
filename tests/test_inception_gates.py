@@ -3,12 +3,15 @@ records an approved product as pull requests."""
 
 from __future__ import annotations
 
+import time
+
 import pytest
 import yaml
 from fastapi.testclient import TestClient
 
 from test_api import SECRET, sign_in, wait_idle
 from valxel_sdlc.api.app import create_app
+from valxel_sdlc.governance.errors import GovernanceError
 from valxel_sdlc.governance.manifest import parse_manifest
 from valxel_sdlc.inception import setup
 from valxel_sdlc.web.auth import AuthConfig
@@ -146,3 +149,121 @@ def test_the_records_setup_writes_load_as_a_product(services):
     text = "products:\n  FARM: { kind: product }\n\nother: 1\n"
     once = setup.add_to_registry(text, setup.registry_line(b.text))
     assert once.index("  AW:") < once.index("other: 1") and setup.add_to_registry(once, setup.registry_line(b.text)) == once
+
+
+def test_a_feature_can_build_on_the_founding_decisions(services):
+    """Inception's ADRs reach the record later designs read: citing one is no longer a finding."""
+    from types import SimpleNamespace as NS
+
+    from valxel_sdlc.inception import Vision
+    from valxel_sdlc.inception.run import run
+    from valxel_sdlc.knowledge import design_review, render
+    from valxel_sdlc.knowledge.sources import GovernanceArchitecture
+
+    v = Vision(name="Aqua Watch", org="acme-water", vision="Alert farm managers when fields run dry.",
+               goals=["Fewer dry fields (measure: under 2 a month)"], users=["Farm managers"], budget_usd=1500)
+    [b] = run(services, v)
+    a, r = run(services, v, brief=b.text)
+    files = setup.governance_files(v, b.text, a.text, r.text, "lead")
+
+    src = NS(resolve=lambda *_: "abc1234", read=lambda o, repo, path, sha, optional=False: files.get(path),
+             list=lambda o, repo, d, sha: sorted(p for p in files if p.startswith(d + "/")))
+    gov = NS(org="acme-water", repo="aw-governance", ref="main", full_name="acme-water/aw-governance")
+    source = GovernanceArchitecture(NS(governance=NS(source=src), settings=NS(entry=lambda _: NS(governance=gov))))
+    pack = {"architecture": source.collect(NS(product=NS(product_id="AW"), dependencies={}), {})}
+
+    assert [x["id"] for x in pack["architecture"]["adrs"]] == ["ADR-AW-1", "ADR-AW-2"]
+    record = files["architecture/decisions/ADR-AW-1.md"]
+    assert "## Alternatives\n\nDynamoDB\n" in record and "one relational store to back up" in record
+    assert "ADR-AW-1 (accepted): keep records in Postgres" in render(pack) and "NFR-1" in render(pack)
+    hld = "# HLD: x\n## Builds on\n- ADR-AW-1: keep records in Postgres\n## ADRs\n- ADR-AW-FEAT-1-1: y\n"
+    assert design_review(hld, pack)["findings"] == []
+
+
+def test_an_existing_products_decisions_are_never_written_over(services):
+    from valxel_sdlc.inception import Vision, checks, formats
+    from valxel_sdlc.inception.run import context_for, run
+
+    v = Vision(name="Clinic", org="acme-clinic", vision="Patients book their own visits.", product_id="CLN",
+               goals=["Fewer calls (measure: under 20 a day)"], users=["Patients"], budget_usd=1500, existing=True)
+    [b] = run(services, v)
+    ctx = context_for(services, v, "architecture", brief=b.text)
+    assert "ADR-CLN-0001" in ctx["adr_ids"]
+    a, r = run(services, v, brief=b.text)
+    new = [x["id"] for x in formats.adrs(a.text)]
+    assert not set(new) & set(ctx["adr_ids"])
+    files = setup.governance_files(v, b.text, a.text, r.text, "lead")
+    assert f"architecture/decisions/{new[0]}.md" in files and "architecture/overview.md" not in files
+    reused = a.text.replace(new[0] + ":", "ADR-CLN-0001:")
+    assert "ADR-CLN-0001 is already used: give this decision the next free number" in checks.architecture(reused, ctx)
+
+
+def test_an_adr_line_splits_into_its_parts():
+    from valxel_sdlc.inception.formats import adr_parts
+
+    full = "use X (fast) (alternatives: Y; Z (old); consequences: cost)"
+    assert adr_parts(full) == ("use X (fast)", "Y; Z (old)", "cost")
+    assert adr_parts("use X (alternatives: Y).") == ("use X", "Y", "")
+    assert adr_parts("use X, alternatives: Y") == ("use X, alternatives: Y", "", "")
+
+
+def existing_farm(client, engine):
+    """An inception for the existing FARM product, waiting at its product gate."""
+    sign_in(client, "lead", teams=COUNCIL, orgs=["acme-farm"])
+    body = {**BODY, "name": "Farm app", "org": "", "product_id": "FARM"}
+    tid = client.post("/api/inceptions", json=body).json()["feature_id"]
+    decide(client, engine, tid, "approve")
+    wait_idle(engine, tid)
+    return tid
+
+
+def test_a_decision_recorded_after_the_draft_sends_the_plan_back(client, engine, services, monkeypatch):
+    from valxel_sdlc.inception import formats
+
+    tid = existing_farm(client, engine)
+    real = setup.recorded_decisions
+    monkeypatch.setattr(setup, "recorded_decisions", lambda *a: real(*a) | {"ADR-FARM-1"})
+    decide(client, engine, tid, "approve")
+    v = wait_idle(engine, tid)
+    assert [p["gate"] for p in v["pending"]] == ["product"]  # it asks again, with the decisions renumbered
+    ids = [a["id"] for a in formats.adrs(v["architecture"])]
+    assert ids and "ADR-FARM-1" not in ids
+    assert not [k for k in services.github.files if k[1] == setup.BRANCH]  # nothing was written
+    decide(client, engine, tid, "approve")
+    wait_idle_status(engine, tid, "set_up")
+    written = {path for (_, branch, path) in services.github.files if branch == setup.BRANCH}
+    assert "architecture/decisions/ADR-FARM-2.md" in written and "architecture/decisions/ADR-FARM-1.md" not in written
+
+
+def test_an_unreadable_record_stops_setup_and_can_be_resumed(client, engine, services, monkeypatch):
+    tid = existing_farm(client, engine)
+    real = setup.recorded_decisions
+
+    def unreadable(*_):
+        raise GovernanceError("GitHub 502 reading the record")
+
+    monkeypatch.setattr(setup, "recorded_decisions", unreadable)
+    decide(client, engine, tid, "approve")
+    end = time.time() + 20
+    while time.time() < end and not (engine.errors.get(tid) and tid not in engine.running):
+        time.sleep(0.02)
+    assert "502" in str(engine.errors.get(tid))
+    assert not [k for k in services.github.files if k[1] == setup.BRANCH]
+    monkeypatch.setattr(setup, "recorded_decisions", real)
+    engine.resume(tid)
+    wait_idle_status(engine, tid, "set_up")
+    assert [k for k in services.github.files if k[1] == setup.BRANCH]
+
+
+def test_an_unreadable_record_never_passes_for_an_empty_one(services, monkeypatch):
+    from valxel_sdlc.inception import Vision
+    from valxel_sdlc.inception.run import context_for
+
+    def unreadable(*_, **__):
+        raise GovernanceError("GitHub 502 reading the record")
+
+    v = Vision(name="Clinic", org="acme-clinic", vision="x", product_id="CLN", existing=True)
+    plat = {"catalog": {}, "capacity": None}
+    monkeypatch.setattr(services.governance.source, "list", unreadable)
+    with pytest.raises(GovernanceError):
+        context_for(services, v, "architecture", plat=plat)

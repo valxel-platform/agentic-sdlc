@@ -217,6 +217,15 @@ def adrs(text: str) -> list[dict]:
             for b in bullets(text, "ADRs")]
 
 
+_WEIGHED = re.compile(r"\s*\(alternatives:\s*(.*?)(?:;\s*consequences:\s*(.*))?\)\.?\s*$", re.I)
+
+
+def adr_parts(text: str) -> tuple[str, str, str]:
+    """An ADR line's decision, alternatives and consequences. A line in another form is all decision."""
+    m = _WEIGHED.search(text)
+    return (text[:m.start()].strip(), m.group(1).strip(), (m.group(2) or "").strip()) if m else (text.strip(), "", "")
+
+
 # ----------------------------------------------------------------------------------- roadmap
 
 _INI = re.compile(r"^-\s*(INI-\d+)\s*:\s*(.+?)\s*\[(.+)\]\s*$")
