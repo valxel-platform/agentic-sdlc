@@ -146,7 +146,18 @@ def _exception_basis(domains, owners, provider, consumer, evidence):
     }
 
 
-def _assess(removal, evidence, declared, label, notes, findings):
+def _retired_consumers(evidence, previous, exceptions):
+    # Only a verified loss of calls can retire an approved exception.
+    if not evidence.observed:
+        return set()
+    return {
+        domain
+        for domain, row in previous.items()
+        if domain not in evidence.direct and row.get("calls") and exceptions.get(domain) == dict(row, calls=[])
+    }
+
+
+def _assess(removal, evidence, declared, label, notes, findings, retired):
     source = "approved domain map" + (" and observed Mapper edges" if evidence.observed else "")
     notes.append(
         f"{label} ({source}): direct consumers {', '.join(sorted(evidence.direct)) or 'unknown'}. "
@@ -158,14 +169,16 @@ def _assess(removal, evidence, declared, label, notes, findings):
     reasons = removal.get("unaffected") or {}
     for domain, reason in sorted(reasons.items()):
         notes.append(f"{label}: {domain} unaffected — {reason}")
-        if domain not in evidence.direct or domain in declared or not reason.strip():
+        if domain in declared or not reason.strip() or domain not in evidence.direct | retired:
             findings.append(f"{label}: invalid unaffected consumer {domain}.")
+    for domain in sorted(retired):
+        notes.append(f"{label}: {domain} no longer calls the provider. Its approved exception is no longer needed.")
     for domain in sorted(evidence.direct):
         if detail := evidence.calls.get(domain):
             notes.append(f"{label}: {domain} calls {', '.join(sorted(detail))}.")
         if domain not in declared and domain not in reasons:
             findings.append(f"{label}: missing consumer {domain}. Include its migration or justify why unaffected.")
-    if not evidence.direct and not declared:
+    if not evidence.direct and not declared and not retired:
         findings.append(f"{label}: no verified consumer inventory. Check the estate before removal.")
 
 
@@ -248,7 +261,6 @@ def _review(state, inventory, evidence, removal, steps, wave, report):
     label = f"{provider} / {removal['contract']}"
     expand, migrations = _chain(steps, removal)
     declared = {s["domain"] for s in migrations}
-    _assess(removal, evidence, declared, label, report.notes, report.findings)
     questions = _questions(inventory, provider, removal["contract"], evidence.direct | declared, wave, report)
     sid = removal["id"]
     exceptions = {
@@ -256,19 +268,24 @@ def _review(state, inventory, evidence, removal, steps, wave, report):
         for d in removal.get("unaffected", {})
         if d in domains
     }
+    approved = (state.get("exception_basis") or {}).get(sid, {}) if wave else {}
+    # Earlier checkpoints also stored commit IDs. A new SHA alone changes no exception.
+    previous = {
+        d: {k: v for k, v in row.items() if k != "commits"} for d, row in approved.get("exceptions", {}).items()
+    }
+    retired = _retired_consumers(evidence, previous, exceptions)
+    _assess(removal, evidence, declared, label, report.notes, report.findings, retired)
+    # Preserve the approval across retries for unrelated changes.
+    for domain in retired:
+        exceptions[domain] = previous[domain]
     report.basis[sid] = {
         "exceptions": exceptions,
         "mapped": bool(inventory.coverage),
         "questions": sorted(questions) if wave else [],
     }
     if wave:
-        approved = (state.get("exception_basis") or {}).get(sid, {})
         if approved.get("mapped") and not inventory.coverage:
             report.findings.append(f"{label}: Mapper coverage used at approval is unavailable. Restore it and retry.")
-        # Earlier checkpoints also stored commit IDs. A new SHA alone changes no exception.
-        previous = {
-            d: {k: v for k, v in row.items() if k != "commits"} for d, row in approved.get("exceptions", {}).items()
-        }
         if exceptions != previous:
             report.reconsider.append(f"{label}: exception evidence changed. Retry for architect review at G1-P.")
         for question in sorted(questions - set(approved.get("questions") or [])):

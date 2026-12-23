@@ -1,7 +1,7 @@
 # 0019. Domain knowledge is typed records in Git, selected for each task
 
 Date: 2026-12-22
-Status: Proposed
+Status: Accepted
 Deciders: Sunil Vallabhaneni
 
 ## Context
@@ -178,7 +178,8 @@ between phases, or an incident's triage, isn't stopped: it gets every always-in 
 
 The budget is the smaller of `max_chars` and what the prompt layer (`context_caps` L4) has left after the
 product's own facts. Nothing cuts a selection afterwards: the product's context.md makes room for it, and the
-prompt names the sections left out. So what is kept and shown at the gate is what the agent was given.
+prompt names the sections left out. A role can be given more where its model, its own limits and the money
+allow (`adaptive_context`, off by default; `context_budget.py`). So what is kept and shown at the gate is what the agent was given.
 
 Titles and causes that began outside the tool (requests, alerts, repo content) go in as untrusted text.
 

@@ -392,6 +392,27 @@ describe("G6 traceability", () => {
     override_approvers: ["trace-team"],
   };
 
+  it("blocks approval until an unread binding source is accepted", async () => {
+    const user = userEvent.setup();
+    const knowledge = {
+      shown: 3,
+      titles_only: [],
+      left_out: [],
+      unread: ["contracts", "incidents"],
+      must_accept: ["contracts"],
+    };
+    renderPanel(gateItem({ gate: "g4", knowledge }));
+    const approve = await screen.findByRole("button", { name: /^Approve/ });
+    expect(approve).toBeDisabled();
+    await user.click(screen.getByLabelText(/I accept that the agents worked without contracts, which/));
+    await user.click(approve);
+    expect(apiMock.decide).toHaveBeenCalledWith(
+      "CLN-1",
+      "int-1",
+      expect.objectContaining({ decision: "approve", accept_unread: true }),
+    );
+  });
+
   it("blocks approval until an override reason is given", async () => {
     const user = userEvent.setup();
     renderPanel(gateItem({ gate: "g6", traceability }));

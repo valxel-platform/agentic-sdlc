@@ -113,6 +113,10 @@ class Services:
     def _stack(self, variant: str = ""):
         return self.canary if variant == "canary" and self.canary is not None else self
 
+    def settings_for(self, variant: str = "") -> Settings:
+        """The config a feature's agents run with: the canary's for a canary feature."""
+        return self._stack(variant).settings
+
     def canary_variant(self, feature_id: str, data_class: str, track: str = "standard") -> str:
         """"canary" for the share of new features the candidate config runs; "" for the rest."""
         import hashlib

@@ -699,7 +699,8 @@ the feature's pin, so it is current; the constitution stays pinned.
 **With `selector: on`** in `knowledge.yaml` (off by default, ADR 0019), each agent gets the records its work
 needs instead of the first 12,000 characters. The accepted decisions on the repos it touches and the APIs it
 changes are always there, at least by title. The rest is ranked by words and repos shared with the request,
-with a minimum for each kind. The prompt and the gate name what was left out and what couldn't be read. If
+with a minimum for each kind. The prompt and the gate name what was left out and what couldn't be read. When
+that is the decisions or the API contracts, approving takes accepting it (recorded with the decision). If
 the decisions that bind the work don't fit even as titles, the phase stops and asks a person. The architect
 also answers for every accepted decision on a repo it changes: cited under `## Builds on`, or
 `- ADR-x doesn't apply: <why>`, which G4 shows.
@@ -2102,6 +2103,35 @@ naming what was left out: nothing is cut silently, and the cut is the same every
 prompt still caches. The size check counts 3.5 characters a token, so it errs toward cutting early.
 In live mode the tool won't start if a role's model can't hold the capped layers plus `reserve`
 (64k tokens for the task and the reply).
+
+**Past those caps, when the model has room** (`adaptive_context` in the same file; off by default, and it needs
+the knowledge `selector` on). For each role it names, L4 may grow to that role's `l4` and the product's record
+to its `knowledge`, both in tokens. The tightest of these holds it:
+
+1. **the role's limits**;
+2. **the window:** the smallest one among the role's model, its fallbacks and the critics, less `reserve` and
+   what the other layers really take. So a layer that isn't full lends its room, and `reserve` is never used;
+3. **the money:** the extra tokens may cost at most `cost_share` (5% by default) of what the session may spend,
+   which is the role's `max_call_usd` or what's left of the feature's budget, whichever is less;
+4. **a model with no window or no price in config** gets exactly the fixed budgets.
+
+A product's data class still decides which providers may run the role, and so which windows count. The record
+takes only room the product's context.md leaves, unless the decisions that bind the work need more. If they
+don't fit even then, the phase asks a person before any agent runs.
+
+| Example (1M windows, 5% share, list prices of October 2026) | Architect | Coder |
+| --- | --- | --- |
+| Model and session cap | Opus 5.5, 40 turns, $12 | Sonnet 5.5, 80 turns, $15 |
+| One extra token: written to the cache once, read on every later turn | $15.80 per million | $11.90 per million |
+| What the money allows | 37,974 tokens | 63,025 tokens |
+| Its limits | `l4: 30000, knowledge: 20000` | `l4: 16000, knowledge: 9000` |
+| L4, from a fixed 10,000 | 30,000 | 16,000 |
+| With $0.50 left in the feature | 11,582 | 12,100 |
+
+The coder's row counts its fallbacks too, so give each one a window and a price or the coder keeps the fixed
+budgets. `valxel_knowledge_selections.budget` keeps, for each call, the tokens first allocated (`initial`), the
+allocation the selection was made for (`effective`, more when what binds the work needed it) and those `used`,
+the window and what held it, and for a phase that stopped, `escalated`. It never keeps content.
 
 **Each build task gets its own feature context.** The planner tags each task with the criteria
 (`acs`), decisions (`adrs`), files and screens it covers. A coder or reviewer then sees:

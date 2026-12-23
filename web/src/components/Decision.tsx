@@ -342,6 +342,8 @@ export function DecisionPanel({
   const [reason, setReason] = useState("");
   const [override, setOverride] = useState("");
   const [waiver, setWaiver] = useState("");
+  const mustAccept = item.knowledge?.must_accept ?? [];
+  const [acceptUnread, setAcceptUnread] = useState(false);
   const [remember, setRemember] = useState(false);
   const [lesson, setLesson] = useState("");
   const [comments, setComments] = useState<LineComment[]>([]);
@@ -1817,16 +1819,31 @@ export function DecisionPanel({
                     />
                   </label>
                 )}
+                {mustAccept.length > 0 && (
+                  <label className="field" style={{ width: "100%" }}>
+                    <span>
+                      <input
+                        type="checkbox"
+                        checked={acceptUnread}
+                        onChange={(e) => setAcceptUnread(e.target.checked)}
+                      />{" "}
+                      I accept that the agents worked without {mustAccept.join(", ")}, which couldn&apos;t be
+                      read (recorded)
+                    </span>
+                  </label>
+                )}
                 <button
                   className="btn go"
                   disabled={
                     busy ||
+                    (mustAccept.length > 0 && !acceptUnread) ||
                     (item.gate === "incident" && chosen.length === 0) ||
                     (!!item.traceability?.blocks && !override.trim()) ||
                     (!!item.separation && !(item.waiver_allowed && waiver.trim().length >= 20))
                   }
                   onClick={() =>
                     send("approve", {
+                      ...(mustAccept.length > 0 ? { accept_unread: true } : {}),
                       ...(item.separation && item.waiver_allowed ? { waiver_reason: waiver.trim() } : {}),
                       ...(item.gate === "incident"
                         ? { action_ids: chosen }

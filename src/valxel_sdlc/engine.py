@@ -737,6 +737,7 @@ class FeatureEngine(WatchingMixin, RoadmapMixin, OperationsMixin, CostsMixin, Re
             from .graph import InvalidDecision
 
             raise InvalidDecision("Accepting a security risk needs a reason")
+        self._unread(item, d)
         asked = self.services.effort.asked_at(feature_id, interrupt_id)
         if asked:  # how long the question waited for a person
             from .pilot import minutes_between
@@ -755,6 +756,19 @@ class FeatureEngine(WatchingMixin, RoadmapMixin, OperationsMixin, CostsMixin, Re
             return {"feature_id": feature_id, "accepted": True}
         self._run(feature_id, cmd)
         return self.view(feature_id)
+
+    def _unread(self, item: dict, d: dict) -> None:
+        """Approving work done without the decisions or contracts that bind it takes saying so (ADR 0019)."""
+        missing = (item.get("knowledge") or {}).get("must_accept") or []
+        accepted = d.pop("accept_unread", False)
+        if d["decision"] != "approve" or not missing:
+            return
+        if not accepted:
+            from .graph import InvalidDecision
+
+            raise InvalidDecision(f"The agents worked without {', '.join(missing)}: it couldn't be read. Accept that "
+                                  "(accept_unread) to approve, or send it back to be done again")
+        d["accept_unread"] = missing
 
     def _separation(self, feature_id: str, item: dict, d: dict) -> None:
         """Whoever wrote the work doesn't approve it (valxel_sdlc.separation): every way a decision
@@ -825,7 +839,7 @@ class FeatureEngine(WatchingMixin, RoadmapMixin, OperationsMixin, CostsMixin, Re
                    "budget_usd": d.get("budget_usd"), "override": bool(d.get("override_reason")),
                    "accepted_risk": d["decision"] == "accept_risk", "via": d.get("via"),
                    "separation": d.get("separation"), "rewritten_by": d.get("rewritten_by"),
-                   "waiver_reason": d.get("waiver_reason"),
+                   "waiver_reason": d.get("waiver_reason"), "accepted_unread": d.get("accept_unread") or [],
                    "active_minutes": d.get("active_minutes")}
         self.services.audit.record("gate.decide", actor=str(d.get("approver") or "unknown"),
                                    resource=(kind_of(feature_id), [feature_id]), workspace=self._cached_workspace(feature_id),

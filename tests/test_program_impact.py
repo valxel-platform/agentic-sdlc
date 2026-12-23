@@ -350,7 +350,36 @@ def test_a_disconnected_mapper_cannot_erase_a_planning_gap():
         assert "coverage used at approval is unavailable" in str(programs._removal_review(svc, st).findings)
 
 
-@pytest.mark.parametrize("change", ["commit", "calls", "during_approval", "warehouse", "unrelated_review", "drift"])
+def clear_callers(svc):
+    svc.estate_mapper.consumers = lambda w, c: {"providers": [c], "consumers": []}
+    svc.estate_mapper.impact = lambda w, c: {"changed": [c], "affected_by_level": []}
+
+
+def test_last_observed_consumer_stops_calling_after_approval():
+    svc, est, st, _, _ = mapped_estate()
+    est["domains"][0].pop("used_by")
+    change = dict(CHANGE, consumers=[], unaffected={"crm": "Uses only prices"})
+    st["steps"] = sequence.steps_from([], [change])
+    st["shipped"] = [st["steps"][0]["id"]]
+    with patch.object(programs, "read_estate", return_value=est):
+        st.update(programs.plan(svc, st))
+        assert not st["findings"]
+        clear_callers(svc)
+        report = programs._removal_review(svc, st)
+        assert not report.blockers
+        assert "crm no longer calls" in str(report.notes)
+
+
+def test_unaffected_nonconsumer_still_blocks_initial_approval():
+    svc, est, st, _, _ = mapped_estate()
+    clear_callers(svc)
+    with patch.object(programs, "read_estate", return_value=est):
+        assert "invalid unaffected consumer crm" in str(programs.plan(svc, st)["findings"])
+
+
+@pytest.mark.parametrize(
+    "change", ["commit", "disappeared", "calls", "during_approval", "warehouse", "unrelated_review", "drift"]
+)
 def test_dark_removal_rechecks_evidence_without_restarting_shipped_work(change):
     from langgraph.checkpoint.memory import InMemorySaver
     from langgraph.types import Command
@@ -379,6 +408,8 @@ def test_dark_removal_rechecks_evidence_without_restarting_shipped_work(change):
             releases = {"child": f"release-{index}"}
             if index == 2:
                 coverage["repos"][0]["commit"] = "dark-removal"
+                if change == "disappeared":
+                    clear_callers(svc)
                 if change in ("calls", "drift"):
                     edge["detail"] = "GET /catalog"
                 if change == "warehouse":
@@ -391,7 +422,9 @@ def test_dark_removal_rechecks_evidence_without_restarting_shipped_work(change):
                         {"repo": "org/books", "commit": "abc", "needs_review": 1, "not_mapped_yet": []}
                     )
             packet = resume({"status": "success", "releases": releases})
-            if index == 2 and change != "commit":
+            if index == 2 and change == "disappeared":
+                assert "crm no longer calls" in packet["summary"]
+            if index == 2 and change not in ("commit", "disappeared"):
                 if change == "during_approval":
                     edge["detail"] = "GET /catalog"
                     packet = resume(approve)
