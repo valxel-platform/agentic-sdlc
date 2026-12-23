@@ -7,6 +7,8 @@ import os
 import pytest
 from test_knowledge import API, adr, gov_root, make, pack, until_gate  # noqa: F401 - gov_root is a fixture
 
+from valxel_sdlc.agents.context import product_pack
+from valxel_sdlc.gateway.prompt import cap_tokens
 from valxel_sdlc.knowledge import design_review
 from valxel_sdlc.knowledge import selector as ks
 from valxel_sdlc.knowledge.selector import HEADINGS, InMemorySelectionStore, select, task_of
@@ -130,8 +132,55 @@ def test_the_architect_answers_for_every_decision_on_a_repo_it_changes():
     r = design_review(said + "- ADR-CLN-0002 doesn't apply: it is about exports\n" + hld, p)
     assert r["findings"] == [] and r["related"] == [] and [b["id"] for b in r["builds_on"]] == ["ADR-CLN-0001"]
     assert [(a["id"], a["why"]) for a in r["not_applicable"]] == [("ADR-CLN-0002", "it is about exports")]
-    bare = design_review(said + "- ADR-CLN-0002 doesn't apply:\n" + hld, p)
-    assert bare["not_applicable"] == []  # a reason is needed
+
+
+CONTRACT = HLD.split("- acme/web", maxsplit=1)[0] + f"## Contracts\n- {API}: 1.4.0 -> 1.5.0, adds x\n"
+
+
+def review(*cited, selector=True):
+    p = pack([adr("ADR-CLN-0001"), adr("ADR-CLN-0002"), adr("ADR-CLN-0003", repos=("acme/other",)),
+              adr("ADR-CLN-0004", status="superseded", superseded_by="ADR-CLN-0001"),
+              adr("ADR-CLN-0005", status="proposed")], {API: {"version": "1.4.0"}})
+    if selector:
+        p["selector"] = True
+    return design_review("## Builds on\n" + "".join(f"- {c}\n" for c in cited) + CONTRACT, p)
+
+
+def test_one_exception_answers_for_one_decision():
+    r = review("ADR-CLN-0001 doesn't apply: see ADR-CLN-0002")
+    assert [a["id"] for a in r["not_applicable"]] == ["ADR-CLN-0001"] and r["builds_on"] == []
+    assert [f[:12] for f in r["findings"]] == ["ADR-CLN-0002"]  # named in the reason, still unanswered
+    both = review("ADR-CLN-0001, ADR-CLN-0002 doesn't apply: exports only")
+    assert both["not_applicable"] == [] and any("one decision per line" in f for f in both["findings"])
+    assert {"ADR-CLN-0001", "ADR-CLN-0002"} == {a["id"] for a in both["related"]}
+
+
+@pytest.mark.parametrize("line", ["ADR-CLN-0001 doesn't apply:", "ADR-CLN-0001 doesn't apply",
+                                  "ADR-CLN-0001 doesn't apply: -", "**ADR-CLN-0001** (Decision): does not apply."])
+def test_an_exception_needs_a_reason(line):
+    r = review(line, "ADR-CLN-0002: FHIR")
+    assert r["not_applicable"] == [] and [b["id"] for b in r["builds_on"]] == ["ADR-CLN-0002"]
+    assert any(f.startswith("ADR-CLN-0001") and "say why" in f for f in r["findings"])
+    assert [a["id"] for a in r["related"]] == ["ADR-CLN-0001"]
+
+
+@pytest.mark.parametrize("selector", [True, False])
+@pytest.mark.parametrize(("target", "problem"), [("ADR-CLN-9999", "not in the architecture record"),
+                                                 ("ADR-CLN-0004", "superseded by ADR-CLN-0001"),
+                                                 ("ADR-CLN-0005", "is proposed, not accepted")])
+def test_an_exception_cannot_skip_the_checks_on_its_target(target, problem, selector):
+    r = review("ADR-CLN-0001: FHIR", "ADR-CLN-0002: FHIR", f"{target} doesn't apply: exports", selector=selector)
+    assert r["not_applicable"] == [] and [f for f in r["findings"] if target in f and problem in f]
+
+
+def test_a_citation_that_mentions_what_does_not_apply_is_still_a_citation():
+    r = review("ADR-CLN-0001: FHIR at the boundary; its export rule doesn't apply here", "ADR-CLN-0002: FHIR")
+    assert r["findings"] == [] and {b["id"] for b in r["builds_on"]} == {"ADR-CLN-0001", "ADR-CLN-0002"}
+
+
+def test_off_an_exception_reads_as_the_citation_it_always_was():
+    r = review("ADR-CLN-0001 doesn't apply: exports", selector=False)
+    assert r["not_applicable"] == [] and [b["id"] for b in r["builds_on"]] == ["ADR-CLN-0001"]
 
 
 # --------------------------------------------------------------------------- through the pipeline
@@ -175,6 +224,65 @@ def test_each_agent_is_given_its_selection_and_the_gate_shows_it(tmp_path, gov_r
     assert {"coder", "reviewer"} <= {r["role"] for r in built} and all(r["task"] for r in built)
 
 
+def long_context(svc, text="# Conventions\n" + "Example convention. " * 1800):
+    """A product whose own context.md is larger than the whole layer it shares with the record."""
+    inner = svc.snapshot
+    svc.snapshot = lambda *a, **k: dataclasses.replace(inner(*a, **k), product_context=text)
+
+
+def test_the_prompt_the_store_and_the_gate_agree_under_a_long_product_context(tmp_path, gov_root):  # noqa: F811
+    eng, svc = make(tmp_path, gov_root)
+    turn_on(svc)
+    long_context(svc)
+    prompts = spy(svc)
+    fid = eng.start(product_id="CLN", title="Consent capture at intake")["feature_id"]
+    g4 = until_gate(eng, fid, "g4")
+    eng.decide(fid, g4["interrupt_id"], {"decision": "approve", "approver": "maria"})
+    rows = svc.knowledge_selections.rows(fid)
+    assert {"architect", "planner", "coder", "reviewer"} <= {r["role"] for r in rows}
+    for row in rows:
+        given = [p for ph, r, p in prompts if (ph, r) == (row["phase"], row["role"])]
+        for s in row["shown"]:
+            if s["kind"] in ("decision", "feature", "incident", "capability"):
+                assert given and all(f"- {s['id']} (" in p for p in given), (row["role"], s)
+    assert g4["knowledge"]["shown"] == len(next(r for r in rows if r["role"] == "architect")["shown"])
+    cap = svc.settings.context_caps["L4"]
+    selected = [p for _, r, p in prompts if "# Existing design" in p]
+    assert selected and all(cap_tokens(p) <= cap for p in selected)
+    # What gave way is the product's context, and the prompt says so.
+    assert all("The product context was cut to fit" in p and "Left out: Conventions" in p for p in selected)
+    # The critic, too, has what the writer had.
+    assert any("- ADR-CLN-0001 (accepted" in p for ph, r, p in prompts if (ph, r) == ("architecture", "critic"))
+
+
+def test_a_layer_too_small_for_what_binds_stops_the_phase(tmp_path, gov_root):  # noqa: F811
+    eng, svc = make(tmp_path, gov_root)
+    turn_on(svc)
+    fid = eng.start(product_id="CLN", title="Consent capture at intake")["feature_id"]
+    g4 = until_gate(eng, fid, "g4")
+    prompts, caps = spy(svc), svc.settings.context_caps
+    facts_only = cap_tokens(product_pack(svc.snapshot("CLN").product))
+    svc.settings.context_caps = {**caps, "L4": facts_only + 100}  # the record's own budget is untouched
+    eng.decide(fid, g4["interrupt_id"], {"decision": "approve", "approver": "maria"})
+    stopped = [p for p in eng.pending(fid) if p["type"] == "escalation"]
+    assert stopped and stopped[0]["phase"] == "plan" and "context_caps" in stopped[0]["reason"]
+    assert not [r for _, r, _ in prompts if r == "planner"]
+
+
+def test_ops_is_given_what_its_row_says_under_a_long_product_context(tmp_path, gov_root):  # noqa: F811
+    from valxel_sdlc.agent_calls import run_agent
+
+    _, svc = make(tmp_path, gov_root)
+    turn_on(svc)
+    long_context(svc)
+    prompts = spy(svc)
+    run_agent(svc, role="ops", product_id="CLN", thread_id="INC-1", phase="incident", skills=(), tail="t",
+              stub_text="s", about={"title": "Consent errors", "repo": API})
+    shown = svc.knowledge_selections.rows("INC-1")[0]["shown"]
+    assert {"id": "ADR-CLN-0001", "kind": "decision", "full": True} in shown
+    assert "- ADR-CLN-0001 (accepted" in prompts[0][2]
+
+
 def test_no_agent_starts_on_part_of_what_binds_it(tmp_path, gov_root):  # noqa: F811
     eng, svc = make(tmp_path, gov_root)
     turn_on(svc)
@@ -184,7 +292,7 @@ def test_no_agent_starts_on_part_of_what_binds_it(tmp_path, gov_root):  # noqa: 
     prompts = spy(svc)
     eng.decide(fid, g4["interrupt_id"], {"decision": "approve", "approver": "maria"})
     stopped = [p for p in eng.pending(fid) if p["type"] == "escalation"]
-    assert stopped and stopped[0]["phase"] == "plan" and "raise max_chars" in stopped[0]["reason"]
+    assert stopped and stopped[0]["phase"] == "plan" and "max_chars" in stopped[0]["reason"]
     assert not [r for _, r, _ in prompts if r == "planner"]
     turn_on(svc, max_chars=12000)  # a person raises it and tries again
     eng.decide(fid, stopped[0]["interrupt_id"], {"decision": "retry", "approver": "maria"})

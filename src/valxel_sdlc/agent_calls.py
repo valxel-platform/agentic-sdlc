@@ -46,7 +46,8 @@ def call_agent(services, *, role: str, phase: str, ctx: dict, skills: tuple[str,
     layers = build_layers(
         role=role, skills=skills, constitution=snap.constitution, product=product,
         parent_texts=ctx.get("parent_texts", {}), tail=tail, product_context=snap.product_context,
-        design_knowledge=ctx.get("knowledge_text", "") if chosen is None else chosen.text,
+        design_knowledge=ctx.get("knowledge_text", "") if chosen is None else "",
+        selected=chosen.text if chosen else "",
         skills_dir=skills_dir_of(services, variant),
         caps=services.settings.context_caps,
     )
@@ -132,7 +133,7 @@ def run_agent(services, *, role: str, product_id: str, thread_id: str, phase: st
             knowledge.keep(services, chosen, ctx, phase=phase, role=role)
     layers = build_layers(role=role, skills=skills, constitution=snap.constitution, product=snap.product,
                           parent_texts={}, tail=tail, product_context=snap.product_context,
-                          design_knowledge=chosen.text if chosen else "",
+                          selected=chosen.text if chosen else "",
                           skills_dir=skills_dir_of(services), caps=services.settings.context_caps)
     tags = CallTags(product_id=product_id, feature_id=thread_id, phase=phase, role=role,
                     data_class=snap.product.data_class, workspace=snap.product.workspace, prompt_version=f"{phase}@1")

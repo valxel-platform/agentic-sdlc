@@ -309,13 +309,18 @@ def task_of(ctx: dict) -> dict:
 
 
 def for_agent(services, ctx: dict, role: str) -> Selection | None:
-    """This agent's selection from the pack in its context; None while the selector is off."""
+    """This agent's selection from the pack in its context; None while the selector is off. It has to fit
+    the prompt layer it goes in (`context_caps` L4) as well as `max_chars`, so nothing cuts it later."""
     pack = ctx.get("knowledge") or {}
     if not pack or not enabled(services):
         return None
-    from ..agents.context import base_role
+    from ..agents.context import base_role, selection_room
 
     role, budget = base_role(role), int(services.knowledge.cfg.settings.get("max_chars", 12000))
+    if ctx.get("product_id"):  # inception's prompt layers have no cap
+        room = selection_room(services.snapshot(ctx["product_id"], ctx.get("governance")).product,
+                              services.settings.context_caps)
+        budget = budget if room is None else min(budget, room)
     design = ""
     if "design" in pack and (role == "designer" or (ctx.get("knowledge_task") or {}).get("role") in UI_ROLES):
         from ..design_record import render as render_design
@@ -328,7 +333,8 @@ def for_agent(services, ctx: dict, role: str) -> Selection | None:
 
 def unresolved_reason(sel: Selection) -> str:
     return (f"The decisions and contracts this work must follow ({len(sel.shown)} records) don't fit in what an agent "
-            "is given, even as titles. Split the work, or raise max_chars in knowledge.yaml, then retry")
+            "is given, even as titles. Split the work, or raise the smaller of max_chars (knowledge.yaml) and "
+            "context_caps L4 (models.yaml), then retry")
 
 
 def keep(services, sel: Selection, ctx: dict, *, phase: str, role: str) -> None:

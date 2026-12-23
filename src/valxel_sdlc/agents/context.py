@@ -10,6 +10,7 @@ from pathlib import Path
 from ..config import ProductConfig
 from ..constitution import Constitution
 from ..gateway import PromptLayers, fit, serialize_tools
+from ..gateway.prompt import NOTE_TOKENS, cap_tokens
 from . import untrusted
 
 # Design knowledge (decisions, contracts, catalog) is put in the prompt by the pipeline rather than
@@ -130,6 +131,17 @@ def persona(role: str) -> str:
     return "\n\n".join(parts)
 
 
+def product_floor(product: ProductConfig) -> int:
+    """The tokens L4 keeps for the product's own facts (and the note that its context was cut)."""
+    return cap_tokens(product_pack(product)) + NOTE_TOKENS
+
+
+def selection_room(product: ProductConfig, caps: dict) -> int | None:
+    """How many characters of L4 selected knowledge may take; None when the layer has no cap."""
+    cap = int(caps.get("L4") or 0)
+    return max(0, cap - product_floor(product) - 1) * 7 // 2 if cap else None
+
+
 def build_layers(
     *,
     role: str,
@@ -140,28 +152,35 @@ def build_layers(
     tail: str,
     product_context: str = "",
     design_knowledge: str = "",
+    selected: str = "",
     skills_dir: str = "",
     caps: dict | None = None,
 ) -> PromptLayers:
     """The six layers, each of L2 to L5 cut to its cap (config `context_caps`) with a note saying
-    what was left out; `meta["trimmed"]` lists the notes."""
+    what was left out; `meta["trimmed"]` lists the notes. `selected` (knowledge.selector) is never cut: what
+    an agent was shown is kept and shown at the gate, so the product's context makes room for it."""
     caps = caps or {}
     tools = serialize_tools(_BASE_TOOLS + _ROLE_TOOLS.get(role, []))
     skill_text = "\n\n".join(load_skill(s, skills_dir or None) for s in sorted(skills))
     feature = "\n\n".join(f"<artifact kind=\"{k}\">\n{parent_texts[k]}\n</artifact>" for k in sorted(parent_texts))
     trimmed = {}
 
-    def capped(layer: str, text: str, label: str) -> str:
-        out, note = fit(text, int(caps.get(layer) or 0), label)
+    def capped(layer: str, text: str, label: str, cap: int | None = None) -> str:
+        out, note = fit(text, int(caps.get(layer) or 0) if cap is None else cap, label)
         if note:
             trimmed[layer] = note
         return out
+
+    l4_cap, record = int(caps.get("L4") or 0), f"\n{selected.strip()}\n" if selected.strip() else ""
+    if l4_cap and record:
+        l4_cap = max(l4_cap - cap_tokens(record), product_floor(product))
+    pack = capped("L4", product_pack(product, product_context, design_knowledge), "The product context", l4_cap)
 
     return PromptLayers(
         tools=tools,
         skills=capped("L2", f"{persona(role)}\n\n{skill_text}", "The role's skills"),
         constitution=capped("L3", constitution.text, "The constitution"),
-        product_context=capped("L4", product_pack(product, product_context, design_knowledge), "The product context"),
+        product_context=pack + record,
         feature_context=capped("L5", feature, "The feature context"),
         tail=tail,
         meta={"trimmed": trimmed} if trimmed else {},

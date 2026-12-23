@@ -176,6 +176,10 @@ Intake, the strategist and the program orchestrator gain theirs with the links i
 The stop for an unresolved selection is at the start of a phase, where a person can answer it. A helper
 between phases, or an incident's triage, isn't stopped: it gets every always-in id and title, over budget.
 
+The budget is the smaller of `max_chars` and what the prompt layer (`context_caps` L4) has left after the
+product's own facts. Nothing cuts a selection afterwards: the product's context.md makes room for it, and the
+prompt names the sections left out. So what is kept and shown at the gate is what the agent was given.
+
 Titles and causes that began outside the tool (requests, alerts, repo content) go in as untrusted text.
 
 Before the architecture phase the repos in scope aren't known, so earlier phases rely on ranking.

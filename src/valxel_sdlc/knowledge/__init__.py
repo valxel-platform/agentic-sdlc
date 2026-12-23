@@ -147,6 +147,28 @@ def _contract_lines(hld: str) -> dict[str, str]:
 _ARROW = re.compile(r"(v?\d+\.\d+(?:\.\d+)?)\s*(?:->|→)\s*(v?\d+\.\d+(?:\.\d+)?)")
 
 
+_EXCEPTION = re.compile(r"^(.*?)\b(?:doesn.t|does not) apply\b[\s:.-]*(.*)$", re.I | re.S)
+
+
+def _exception(bullet: str) -> tuple[list[str], str] | None:
+    """'ADR-x doesn't apply: <why>' as (the decisions it is about, why). None when the bullet says
+    anything else before it: then it is a citation."""
+    m = _EXCEPTION.match(bullet)
+    if not m or not (ids := ADR_ID.findall(m[1])):
+        return None
+    besides = re.sub(r"\([^)]*\)|\band\b|[\s*`,:;&]", "", ADR_ID.sub("", m[1]))
+    return None if besides else (ids, m[2].strip())
+
+
+def _not_current(ident: str, adr: dict | None) -> str:
+    if not adr:
+        return f"Builds on {ident}, which is not in the architecture record"
+    if adr["status"] == "superseded":
+        return (f"Builds on {ident}, which was superseded by {adr['superseded_by'] or 'a later ADR'}; "
+                "build on the current decision or supersede it explicitly")
+    return "" if adr["status"] == "accepted" else f"Builds on {ident}, which is {adr['status']}, not accepted"
+
+
 def design_review(hld: str, pack: dict, feature_id: str = "") -> dict:
     """How an HLD relates to the existing design, for the evaluator and for G4 reviewers.
 
@@ -172,20 +194,23 @@ def design_review(hld: str, pack: dict, feature_id: str = "") -> dict:
                         "(or '- None: <why>')")
     for b in cited:
         ids = ADR_ID.findall(b)
-        if ids and (why := re.search(r"doesn.t apply:\s*(\S.*)", b, re.I)):
-            not_applicable += [{"id": i, "title": adrs[i]["title"], "why": why.group(1)} for i in ids if i in adrs]
+        if pack.get("selector") and (exception := _exception(b)):
+            targets, why = exception
+            wrong = [p for i in targets if (p := _not_current(i, adrs.get(i)))]
+            if len(targets) > 1:
+                wrong.append(f"{b!r} sets aside several decisions: write one decision per line, each with its reason")
+            elif not why:
+                wrong.append(f"{targets[0]} is said not to apply: say why ('- {targets[0]} doesn't apply: <why>')")
+            findings += wrong
+            if not wrong:
+                not_applicable.append({"id": targets[0], "title": adrs[targets[0]]["title"], "why": why})
             continue
         if not ids and not b.lower().startswith("none"):
             findings.append(f"'Builds on' entry {b!r} names no ADR")
         for i in ids:
             a = adrs.get(i)
-            if not a:
-                findings.append(f"Builds on {i}, which is not in the architecture record")
-            elif a["status"] == "superseded":
-                findings.append(f"Builds on {i}, which was superseded by {a['superseded_by'] or 'a later ADR'}; "
-                                "build on the current decision or supersede it explicitly")
-            elif a["status"] != "accepted":
-                findings.append(f"Builds on {i}, which is {a['status']}, not accepted")
+            if problem := _not_current(i, a):
+                findings.append(problem)
             if a:
                 builds_on.append({k: a[k] for k in ("id", "title", "status", "lane")})
 
