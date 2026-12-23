@@ -526,7 +526,7 @@ def build_incident_graph(services, checkpointer=None):
                 feature_id=state["incident_id"], phase="triage", data_class=data_class, at=at(),
                 config_version=getattr(services.gateway, "config_version", ""),
                 ctx={"tail": tail, "stub": stub, "component": state.get("component", ""), "data_class": data_class,
-                     "incident": inputs, "unverified": odd, "about": about},
+                     "incident": inputs, "unverified": odd, "record_for": about},
                 output=output, status="passed"))
         except Exception:
             log.warning("%s: triage eval case not kept", state["incident_id"], exc_info=True)

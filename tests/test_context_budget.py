@@ -281,3 +281,19 @@ def test_a_triage_case_keeps_the_record_without_its_own_incident(ready):
     assert [i["id"] for i in about["knowledge"]["incidents"]["incidents"]] == ["INC-0"]
     turn_on(svc, selector=False)
     assert "knowledge" not in about_incident(svc, state, {"component": "", "signals": []})
+
+
+def test_the_case_a_triage_leaves_holds_what_its_agent_was_given(tmp_path, gov_root):  # noqa: F811
+    from test_remediation import alert
+
+    eng, svc = make(tmp_path, gov_root)
+    turn_on(svc)
+    fid = eng.create(product_id="CLN", title="Consent capture at intake")
+    eng.auto_drive(fid)
+    prompts = spy(svc)
+    [iid] = eng.ingest(alert())
+    [case] = svc.evals.cases(phases=("triage",), labeled=False)
+    kept = case.ctx["record_for"]
+    assert iid not in [i["id"] for i in kept["knowledge"]["incidents"]["incidents"]]
+    assert "ADR-CLN-0001" in next(p for ph, r, p in prompts if (ph, r) == ("incident", "ops"))
+    assert "ADR-CLN-0001" in [a["id"] for a in kept["knowledge"]["architecture"]["adrs"]]
