@@ -123,10 +123,11 @@ jobs:
         with:
           name: shard-input
           path: ${{ runner.temp }}/history
-      # Each worker gets its own database (tests/conftest.py).
+      # Each worker gets its own database (tests/conftest.py). Keep the `=`: pytest reads its options before
+      # tests/conftest.py adds these, and would take a separate path that exists for the tests to run.
       - run: |
-          pytest -n auto --shard ${{ matrix.shard }}/${{ strategy.job-total }} \
-            --shard-history "$RUNNER_TEMP/history/timings.json" --shard-report shard-${{ matrix.shard }} \
+          pytest -n auto --shard=${{ matrix.shard }}/${{ strategy.job-total }} \
+            --shard-history="$RUNNER_TEMP/history/timings.json" --shard-report=shard-${{ matrix.shard }} \
             --durations=30 --cov=src --cov-report=
         env:
           VALXEL_TEST_DATABASE_URL: postgresql://valxel:valxel@localhost:5432/valxel
