@@ -78,13 +78,16 @@ def _coverage(owners, coverage, notes):
 
 def _unresolved(coverage, provider, components, contract):
     # Free-text targets include HTTP paths, service names and configuration keys.
-    targets = {provider, contract, *(c.rsplit("/", 1)[-1] for c in components)}
+    targets = {provider, *(c.rsplit("/", 1)[-1] for c in components)}
     for edge in coverage.get("unresolved_internal", []):
         detail = str(edge.get("detail") or "").strip()
         relevant = not detail or any(
             re.search(r"(?<![a-z0-9])" + re.escape(t) + r"(?![a-z0-9])", detail, re.I) for t in targets if t
         )
-        yield relevant, f"Unresolved internal call from {edge['caller']} to {detail or 'unknown'}. Check the mapping."
+        # A name alone (e.g. orders in purchase-orders) is ambiguous. Only architects
+        # may dismiss that exact call. A matching provider or component stays blocking.
+        match = re.search(r"(?<![a-z0-9])" + re.escape(contract) + r"(?![a-z0-9])", detail, re.I)
+        yield relevant, bool(match), f"Unresolved internal call from {edge['caller']} to {detail or 'unknown'}."
 
 
 def _evidence(services, workspace, domains, owners, provider, findings):
@@ -127,14 +130,13 @@ def _unverified(state, products, steps, shipped, label):
             yield f"{label}: unverified {step['id']} for {domain}."
 
 
-def _exception_basis(domains, owners, repos, provider, consumer, evidence):
-    # Ignore mapping timestamps. Re-approval is needed for changed inputs, not an identical rescan.
+def _exception_basis(domains, owners, provider, consumer, evidence):
+    # A dark deployment changes the commit. Compare the relationships, not snapshot metadata.
     relevant = {provider, consumer}
     components = {c: owner for c, owner in owners.items() if owner in relevant}
     return {
         "products": {d: domains[d]["product"] for d in relevant},
         "components": components,
-        "commits": {r: repos.get(r, {}).get("commit") for r in {_repo(c, repos) for c in components}},
         "calls": sorted(evidence.calls.get(consumer, ())),
         "observed": evidence.observed,
         "used_by": (domains[provider].get("used_by") or {}).get(consumer)
@@ -172,6 +174,13 @@ class Report:
     findings: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     basis: dict = field(default_factory=dict)
+    reconsider: list[str] = field(default_factory=list)
+    dismissals: list[str] = field(default_factory=list)
+    architects: list[str] = field(default_factory=list)
+
+    @property
+    def blockers(self):
+        return self.findings + self.reconsider + self.dismissals
 
 
 @dataclass
@@ -209,7 +218,7 @@ def check(services, state, est, *, wave=()):
         for s in steps.values()
         if s.get("kind") == "contract" and s["id"] not in shipped and (not wave or s["id"] in wave)
     ]
-    report = Report()
+    report = Report(architects=list(est.get("architects") or []))
     if not removals:
         return report
     try:
@@ -234,36 +243,57 @@ def check(services, state, est, *, wave=()):
 
 
 def _review(state, inventory, evidence, removal, steps, wave, report):
-    domains, owners, repos = inventory.domains, inventory.owners, inventory.repos
+    domains, owners = inventory.domains, inventory.owners
     provider = removal["domain"]
     label = f"{provider} / {removal['contract']}"
     expand, migrations = _chain(steps, removal)
     declared = {s["domain"] for s in migrations}
     _assess(removal, evidence, declared, label, report.notes, report.findings)
-    involved = {provider} | evidence.direct | declared
-    touched = {_repo(c, repos) for c, d in owners.items() if d in involved}
-    for repo, gap in inventory.gaps.items():
-        report.notes.append(gap)
-        if wave or repo in touched:
-            report.findings.append(gap)
-    components = domains[provider].get("components", [])
-    for relevant, message in _unresolved(inventory.coverage, provider, components, removal["contract"]):
-        report.notes.append(message)
-        if wave and relevant:
-            report.findings.append(message)
+    questions = _questions(inventory, provider, removal["contract"], evidence.direct | declared, wave, report)
     sid = removal["id"]
     exceptions = {
-        d: _exception_basis(domains, owners, repos, provider, d, evidence)
+        d: _exception_basis(domains, owners, provider, d, evidence)
         for d in removal.get("unaffected", {})
         if d in domains
     }
-    report.basis[sid] = {"exceptions": exceptions, "mapped": bool(inventory.coverage)}
+    report.basis[sid] = {
+        "exceptions": exceptions,
+        "mapped": bool(inventory.coverage),
+        "questions": sorted(questions) if wave else [],
+    }
     if wave:
         approved = (state.get("exception_basis") or {}).get(sid, {})
         if approved.get("mapped") and not inventory.coverage:
             report.findings.append(f"{label}: Mapper coverage used at approval is unavailable. Restore it and retry.")
-        if exceptions != approved.get("exceptions", {}):
-            report.findings.append(f"{label}: exception evidence changed. Replan at G1-P or abort and resubmit.")
+        # Earlier checkpoints also stored commit IDs. A new SHA alone changes no exception.
+        previous = {
+            d: {k: v for k, v in row.items() if k != "commits"} for d, row in approved.get("exceptions", {}).items()
+        }
+        if exceptions != previous:
+            report.reconsider.append(f"{label}: exception evidence changed. Retry for architect review at G1-P.")
+        for question in sorted(questions - set(approved.get("questions") or [])):
+            report.dismissals.append(f"{label}: {question}")
         products = {d: row["product"] for d, row in domains.items()}
         shipped = set(state.get("shipped") or [])
         report.findings.extend(_unverified(state, products, [expand, *migrations], shipped, label))
+
+
+def _questions(inventory, provider, contract, consumers, wave, report):
+    involved = {provider} | consumers
+    touched = {_repo(c, inventory.repos) for c, d in inventory.owners.items() if d in involved}
+    questions = set()
+    for repo, gap in inventory.gaps.items():
+        report.notes.append(gap)
+        row = inventory.repos.get(repo, {})
+        if repo not in touched and row.get("commit") and row.get("needs_review") and not row["not_mapped_yet"]:
+            questions.add(f"{gap} Snapshot {row['commit']}.")
+        elif wave or repo in touched:
+            report.findings.append(gap)
+    components = inventory.domains[provider].get("components", [])
+    for relevant, match, message in _unresolved(inventory.coverage, provider, components, contract):
+        report.notes.append(message)
+        if wave and relevant:
+            report.findings.append(message)
+        elif match:
+            questions.add(message)
+    return questions

@@ -63,6 +63,7 @@ class ProgramState(TypedDict, total=False):
     impact_notes: Annotated[list[str], last]
     exception_basis: Annotated[dict, last]
     hold_reasons: Annotated[list[str], last]
+    pending_impact: Annotated[dict, last]
     # planning | awaiting_approval | asking | waiting | releasing | launching | done | dropped | rolled_back
     status: Annotated[str, last]
     approved_by: Annotated[str, last]  # the current wave's portfolio release
@@ -244,7 +245,9 @@ def asks(services, state: ProgramState) -> Command:
         return Command(goto="plan", update={"events": [
             event("asks", "migration_changed", "Recheck migration approval at G1-P before starting children.")]})
     review = _removal_review(services, state)
-    if blockers := review.findings:
+    if review.blockers and not review.findings and review.architects:
+        return _refer(review, dark=False)
+    if blockers := review.blockers:
         return Command(goto="g1p", update={"status": "awaiting_approval", "findings": blockers,
                                              "impact_notes": review.notes,
                                              "events": [event("asks", "contract_blocked", "; ".join(blockers))]})
@@ -323,9 +326,9 @@ def wait_ready(services, state: ProgramState) -> Command:
         return Command(goto="roll_back", update={"releases": dict(res.get("releases") or {}), "events": [
             event("wait", "release_failed", res.get("reason", ""))]})
     review = _removal_review(services, state)
-    if review.findings:
+    if review.blockers:
         return Command(goto="migration_hold", update={"releases": dict(res["releases"]), "status": "releasing",
-                       "hold_reasons": review.findings, "impact_notes": review.notes})
+                       "hold_reasons": review.blockers, "impact_notes": review.notes})
     return Command(goto="release_gate", update={"impact_notes": review.notes, "releases": dict(res["releases"]),
                                                  "status": "releasing", "events": [
         event("wait", "ready", ", ".join(res["releases"].values()))]})
@@ -356,7 +359,7 @@ def release_gate(services, state: ProgramState) -> Command:
             event("program_release", "cancelled", decision.get("feedback", ""), approver=decision["approver"]), *evs]})
     approvers = ", ".join(r["approver"] for r in records)
     review = _removal_review(services, state)
-    if blockers := review.findings:
+    if blockers := review.blockers:
         return Command(goto="migration_hold", update={"gate_decisions": records, "hold_reasons": blockers,
                        "events": [event("program_release", "contract_blocked", "; ".join(blockers))]})
     if not _wave_valid(services, state):
@@ -384,10 +387,52 @@ def migration_hold(services, state: ProgramState) -> Command:
         return Command(goto=END, update={"gate_decisions": [record], "status": "dropped",
                                         "record_pr": pr, "events": evs})
     review = _removal_review(services, state)
-    blockers = review.findings
+    if review.blockers and not review.findings and review.architects:
+        return _refer(review, dark=True, records=[record])
+    blockers = review.blockers
     ready = not blockers and _wave_valid(services, state)
     return Command(goto="release_gate" if ready else "migration_hold",
                    update={"gate_decisions": [record], "hold_reasons": blockers, "impact_notes": review.notes})
+
+
+def _refer(review: impact.Report, *, dark: bool, records=None) -> Command:
+    """Checkpoint exactly what the architects will be asked to accept before interrupting."""
+    pending = {"basis": review.basis, "architects": review.architects, "dark": dark,
+               "questions": review.dismissals, "changes": review.reconsider}
+    return Command(goto="reconsider", update={"pending_impact": pending, "impact_notes": review.notes,
+                                               "gate_decisions": records or []})
+
+
+def reconsider(services, state: ProgramState) -> Command:
+    """Review only changed evidence. Never ask domains twice or release from an architect's vote."""
+    pending = state["pending_impact"]
+    questions = pending["questions"]
+    action = ("Explain in feedback why the listed gaps do not affect this removal."
+              if questions else "Confirm that the listed exceptions still apply after the change.")
+    packet = _gate(state, "g1p", approvers=pending["architects"], allowed=list(PLAN_DECISIONS),
+                   impact_questions=questions, summary=action,
+                   preview="\n\n".join([*pending["changes"], *questions, *state["impact_notes"]]))
+    decision = _decide(interrupt(packet), PLAN_DECISIONS)
+    record = {"gate": "g1p", "lane": state["workspace"], "at": now(), **decision,
+              "impact_review": pending["basis"], "questions": questions}
+    update: ProgramState = {"gate_decisions": [record], "pending_impact": {}}
+    if decision["decision"] == "abort":
+        pr, events = _record(services, state, "dropped", "Architect stopped contract removal.")
+        return Command(goto=END, update={**update, "status": "dropped", "record_pr": pr, "events": events})
+    if decision["decision"] == "approve":
+        if questions and not (decision.get("feedback") or "").strip():
+            return Command(goto="reconsider", update={})
+        update["exception_basis"] = {**state.get("exception_basis", {}), **pending["basis"]}
+    if not pending["dark"]:
+        return Command(goto="asks", update=update)
+    # Inputs may have changed during the interrupt. Recheck the approved snapshot
+    # before collecting fresh release decisions, with the original children still dark.
+    review = _removal_review(services, {**state, **update})
+    if review.blockers and not review.findings and review.architects:
+        return _refer(review, dark=True, records=[record])
+    ready = not review.blockers and _wave_valid(services, state)
+    return Command(goto="release_gate" if ready else "migration_hold",
+                   update={**update, "hold_reasons": review.blockers, "impact_notes": review.notes})
 
 
 def wait_launched(services, state: ProgramState) -> Command:
@@ -418,14 +463,16 @@ def build_program_graph(services, checkpointer=None):
     g = StateGraph(ProgramState)
     g.add_node("plan", partial(plan, services))
     g.add_node("g1p", partial(g1p, services), destinations=("plan", "asks", END))
-    g.add_node("asks", partial(asks, services), destinations=("plan", "g1p", "wait_children"))
+    g.add_node("asks", partial(asks, services), destinations=("plan", "g1p", "reconsider", "wait_children"))
     g.add_node("wait_children", partial(wait_children, services), destinations=("replan", "wait_ready"))
     g.add_node("replan", partial(replan, services), destinations=("asks", END))
     g.add_node("wait_ready", partial(wait_ready, services),
                destinations=("release_gate", "migration_hold", "roll_back"))
     g.add_node("release_gate", partial(release_gate, services), destinations=("wait_launched", "migration_hold", END))
     g.add_node("migration_hold", partial(migration_hold, services),
-               destinations=("release_gate", "migration_hold", END))
+               destinations=("release_gate", "migration_hold", "reconsider", END))
+    g.add_node("reconsider", partial(reconsider, services),
+               destinations=("asks", "reconsider", "release_gate", "migration_hold", END))
     g.add_node("wait_launched", partial(wait_launched, services), destinations=("asks", "roll_back", END))
     g.add_node("roll_back", partial(roll_back, services))
     g.add_edge(START, "plan")

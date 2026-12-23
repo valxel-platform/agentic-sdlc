@@ -301,7 +301,10 @@ def test_exception_does_not_cover_changed_evidence_or_new_callers(change):
             est["domains"][2]["product"] = "REPLACEMENT"
         else:
             coverage["repos"][0]["commit"] = "def456"
-        blockers = programs._removal_review(svc, st).findings
+        blockers = programs._removal_review(svc, st).blockers
+        if change == "commit":
+            assert not blockers
+            return
         assert ("missing consumer ledger" if change == "caller" else "exception evidence changed") in str(blockers)
 
 
@@ -345,3 +348,76 @@ def test_a_disconnected_mapper_cannot_erase_a_planning_gap():
         assert not st["findings"]
         svc.estate_mapper = None
         assert "coverage used at approval is unavailable" in str(programs._removal_review(svc, st).findings)
+
+
+@pytest.mark.parametrize("change", ["commit", "calls", "during_approval", "warehouse", "unrelated_review", "drift"])
+def test_dark_removal_rechecks_evidence_without_restarting_shipped_work(change):
+    from langgraph.checkpoint.memory import InMemorySaver
+    from langgraph.types import Command
+
+    svc, est, st, coverage, edge = mapped_estate()
+    svc.program_ask = lambda **kw: kw["title"]
+    graph = programs.build_program_graph(svc, InMemorySaver())
+    config = {"configurable": {"thread_id": "ESTATE-PRG-1"}}
+    approve = {"decision": "approve", "approver": "rm"}
+    architect = {"decision": "approve", "approver": "architect"}
+
+    def resume(value):
+        return graph.invoke(Command(resume=value), config)["__interrupt__"][0].value
+
+    with (
+        patch.object(programs, "read_estate", return_value=est),
+        patch.object(programs, "lane_approvers", return_value=["rm"]),
+        patch.object(programs, "_record", return_value=({}, [])),
+    ):
+        initial = dict(st, waves=[], shipped=[], releases={})
+        assert graph.invoke(initial, config)["__interrupt__"][0].value["gate"] == "g1p"
+        packet = resume(architect)
+        for index in range(3):
+            assert packet["wait"] == "program_children"
+            assert resume({"declined": []})["wait"] == "program_ready"
+            releases = {"child": f"release-{index}"}
+            if index == 2:
+                coverage["repos"][0]["commit"] = "dark-removal"
+                if change in ("calls", "drift"):
+                    edge["detail"] = "GET /catalog"
+                if change == "warehouse":
+                    coverage["unresolved_internal"] = [
+                        {"caller": "org/mono/cart", "detail": "http://legacy-warehouse/purchase-orders"}
+                    ]
+                if change == "unrelated_review":
+                    est["domains"].append({"id": "books", "product": "BOOKS", "components": ["org/books/reader"]})
+                    coverage["repos"].append(
+                        {"repo": "org/books", "commit": "abc", "needs_review": 1, "not_mapped_yet": []}
+                    )
+            packet = resume({"status": "success", "releases": releases})
+            if index == 2 and change != "commit":
+                if change == "during_approval":
+                    edge["detail"] = "GET /catalog"
+                    packet = resume(approve)
+                assert packet["allowed"] == ["retry", "abort"]
+                review = resume({"decision": "retry", "approver": "rm"})
+                assert review["gate"] == "g1p" and review["approvers"] == ["architect"]
+                assert "dark-removal" in review["preview"]
+                before = graph.get_state(config).values
+                assert before["status"] == "releasing" and before["releases"] == releases
+                if change in ("warehouse", "unrelated_review"):
+                    assert review["impact_questions"]
+                    assert resume(architect)["gate"] == "g1p"
+                else:
+                    assert "GET /catalog" in review["preview"]
+                if change == "drift":
+                    edge["detail"] = "GET /invoices"
+                    again = resume(architect)
+                    assert again["gate"] == "g1p" and "GET /invoices" in again["preview"]
+                packet = resume(dict(architect, feedback="Only reads the separate catalog"))
+                after = graph.get_state(config).values
+                assert after["children"] == before["children"] and after["shipped"] == before["shipped"]
+                assert after["gate_decisions"][-1]["feedback"] == "Only reads the separate catalog"
+                assert after["status"] == "releasing"
+            assert packet["gate"] == "program_release" and packet["allowed"] == ["approve", "abort"]
+            assert packet["releases"] == releases
+            assert resume(approve)["wait"] == "program_launched"
+            if index < 2:
+                packet = resume({"status": "success"})
+        assert graph.invoke(Command(resume={"status": "success"}), config)["status"] == "done"

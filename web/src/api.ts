@@ -412,6 +412,7 @@ export interface PendingItem {
   triage?: Triage;
   artifact?: { id: string; kind: string } | null;
   preview?: string;
+  impact_questions?: string[];
   score?: number | null;
   loops?: number | null;
   cost_usd?: number;
