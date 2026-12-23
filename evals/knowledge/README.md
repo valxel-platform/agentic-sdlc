@@ -43,3 +43,20 @@ present in the estate, the planner schedules removal with no Ledger migration
 and no finding. This is a failing case. It passes once a finding naming Ledger
 blocks approval or the planner includes both migrations in the correct waves.
 Only the estate read is stubbed. No release is executed.
+
+## Reworded requests, before a repo is known
+
+`paraphrase.py` asks for one capability among as many unrelated capabilities and decisions, with no
+repo in scope, so every record is ranked. `--strict paraphrase` exits 1 on any miss. The regular
+suite only requires the control (the record's own words) to pass and every miss to be disclosed.
+
+| Request | 12,000 characters: 40 of each | 100 to 600 | 70,000 characters: up to 200 | 400 and 600 |
+| --- | --- | --- | --- | --- |
+| Same words, or some shared | Found | Found | Found | Found |
+| No shared words | Found (all fits) | Missed | Found (all fits) | Missed |
+| Domain synonym ("refunds") | Found (all fits) | Missed | Found (all fits) | Missed |
+
+70,000 characters is an adaptive budget of 20,000 tokens. A larger budget helps only while everything
+fits: it adds room, not understanding. Once records are left out, a request that shares no words with its
+record misses at either budget. That is the baseline for the domains' own terms (step 6 of #408), to be
+measured before semantic search is considered.

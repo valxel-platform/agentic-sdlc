@@ -49,6 +49,8 @@ class ProgramContractIn(BaseModel):
     contract: str = Field(min_length=2, max_length=100)
     provider: str = Field(pattern=r"^[a-z][a-z0-9-]{0,39}$")
     consumers: list[str] = Field(default_factory=list, max_length=40)
+    unaffected: dict[str, str] = Field(default_factory=dict, max_length=100,
+                                       description="Direct consumer domain to reason this breaking change spares it")
     breaking: bool = Field(False, description="Breaking: the provider expands, consumers migrate, then it contracts")
     what: str = Field("", max_length=500)
 

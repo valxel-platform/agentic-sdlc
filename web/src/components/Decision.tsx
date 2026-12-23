@@ -458,6 +458,7 @@ export function DecisionPanel({
   const reopenTo = [...new Set(issues.map((i) => i.document))].filter((d) => item.allowed?.includes(d));
   const incidentGate = item.gate === "incident" || item.gate === "postmortem";
   const inceptionGate = item.gate === "brief" || item.gate === "product";
+  const programGate = item.gate === "g1p" || item.gate === "program_release";
   const reviewGate = item.gate === "review";
   const roadmapGate =
     item.gate === "g0" || item.gate === "release" || incidentGate || inceptionGate || reviewGate;
@@ -651,6 +652,12 @@ export function DecisionPanel({
       )}
 
       {item.summary && <p>{item.summary}</p>}
+      {programGate && item.preview && (
+        <section>
+          <h3>Program evidence</h3>
+          <div style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{item.preview}</div>
+        </section>
+      )}
 
       {item.type !== "handback" && !roadmapGate && (
         <dl className="facts">
@@ -1772,7 +1779,36 @@ export function DecisionPanel({
                 )}
               </>
             )}
-            {item.type === "gate" && !reviewGate && !dateGate && mode === null && (
+            {item.type === "gate" && programGate && mode === null && (
+              <>
+                {!!item.impact_questions?.length && (
+                  <label className="field">
+                    Why do these gaps not affect this removal?
+                    <textarea value={feedback} onChange={(e) => setFeedback(e.target.value)} />
+                  </label>
+                )}
+                {item.allowed?.includes("approve") && (
+                  <button
+                    className="btn go"
+                    disabled={busy || (!!item.impact_questions?.length && !feedback.trim())}
+                    onClick={() => send("approve")}
+                  >
+                    {item.gate === "g1p" ? "Approve at G1-P" : "Approve release"}
+                  </button>
+                )}
+                {item.allowed?.includes("retry") && (
+                  <button className="btn secondary" disabled={busy} onClick={() => send("retry")}>
+                    Retry checks
+                  </button>
+                )}
+                {item.allowed?.includes("abort") && (
+                  <button className="btn danger" disabled={busy} onClick={() => setMode("abort")}>
+                    Stop program
+                  </button>
+                )}
+              </>
+            )}
+            {item.type === "gate" && !programGate && !reviewGate && !dateGate && mode === null && (
               <>
                 {item.traceability?.blocks && (
                   <label className="field" style={{ width: "100%" }}>

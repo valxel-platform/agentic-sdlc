@@ -2,6 +2,7 @@
 
 from valxel_sdlc import knowledge
 
+from . import paraphrase
 from .cases import Case, cases
 from .program import evaluate
 
@@ -72,4 +73,5 @@ def report():
         "expected": sum(s["expected"] for s in scores.values()),
         "D19": scores,
         "D10": {"complete": evaluate(False), "omitted": evaluate(True)},
+        "paraphrase": paraphrase.measure() if select else {},
     }
