@@ -146,10 +146,11 @@ def test_a_triage_replays_with_the_record_it_had(tmp_path, root, monkeypatch):  
     monkeypatch.setattr("valxel_sdlc.roadmap.graphs.run_agent",
                         lambda *a, **k: (asked.append(k["about"]), SimpleNamespace(text=""))[1])
     then = {"title": "500s", "repo": "cln-api", "knowledge": {"architecture": {"adrs": []}}}
-    evals.replay(svc, _case(None, {"about": then}))
+    evals.replay(svc, _case(None, {"record_for": then}))
     evals.replay(svc, _case(None))  # kept before triage saw the record
-    evals.replay(svc, _case(None, {"about": {"title": "500s"}}))  # kept while the selector was off
-    assert asked == [{**then, "replay": True}, None, None]
+    evals.replay(svc, _case(None, {"record_for": {"title": "500s"}}))  # kept while the selector was off
+    evals.replay(svc, _case(None, {"about": "a corpus case's note"}))
+    assert asked == [{**then, "replay": True}, None, None, None]
 
 
 def test_a_config_whose_triage_picks_wrong_actions_fails_the_comparison(tmp_path, root, monkeypatch):

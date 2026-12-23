@@ -391,7 +391,7 @@ def _replay_triage(services, case: EvalCase) -> dict:
         tail = triage_prompt({"feedback": "", **inc}, inc.get("traced") or [], inc.get("traced_logs") or [])[0]
     # The product's record as that triage had it (ops.incident.about_incident). A case kept without one
     # replays without it: today's record would hold how the incident ended.
-    about = case.ctx.get("about") or {}
+    about = case.ctx.get("record_for") or {}
     res = run_agent(services, role="ops", product_id=case.product_id, thread_id=case.feature_id, phase="incident",
                     skills=TRIAGE_SKILLS, tail=tail, stub_text=case.ctx.get("stub", ""),
                     about={**about, "replay": True} if about.get("knowledge") else None)
