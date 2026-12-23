@@ -116,7 +116,7 @@ def critique(services, *, phase: str, rubric_skills: tuple[str, ...], content: s
            "\n\nChecklist:\n" + rubrics.as_text(items) + "\n\n" + structured.instruction(structured.CriticReply)
            + "\n\nThe document:\n" + untrusted.wrap(f"{phase}-document", content))
     from ..agents import PHASE_SPECS
-    from ..knowledge.select import for_agent
+    from ..knowledge.selector import for_agent
 
     # What the writer was shown, so the critic can tell a design that ignores it.
     shown = for_agent(services, ctx, PHASE_SPECS[phase].role) if phase in PHASE_SPECS else None

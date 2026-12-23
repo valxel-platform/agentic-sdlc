@@ -15,7 +15,7 @@ from . import lessons
 from .agents import PHASE_SPECS
 from .agents.context import build_layers, skills_dir_of
 from .gateway import CallTags, ProviderUnavailable
-from .knowledge import select as knowledge
+from .knowledge import selector as knowledge
 from .runtime import AgentResult, AgentTask
 
 log = logging.getLogger(__name__)

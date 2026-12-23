@@ -70,7 +70,7 @@ def test_what_agents_were_shown_stays_in_its_workspace(tenant_dsn, settings):
     import psycopg
 
     from valxel_sdlc.engine import PostgresIndex
-    from valxel_sdlc.knowledge.select import PostgresSelectionStore
+    from valxel_sdlc.knowledge.selector import PostgresSelectionStore
 
     row = {"product_id": "CLN", "feature_id": "CLN-FEAT-1", "phase": "plan", "role": "planner", "task": "",
            "commit": "", "shown": [{"id": "ADR-1", "kind": "decision", "full": True}], "left_out": [], "unread": []}

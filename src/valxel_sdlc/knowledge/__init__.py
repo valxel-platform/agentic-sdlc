@@ -17,8 +17,9 @@ import yaml
 
 from .contracts import semver
 from .record import ADR_ID
+from .selector import select
 
-__all__ = ["KnowledgeConfig", "Knowledge", "load_knowledge", "render", "design_review", "semver"]
+__all__ = ["KnowledgeConfig", "Knowledge", "load_knowledge", "render", "design_review", "select", "semver"]
 
 
 @dataclass(frozen=True)

@@ -109,7 +109,7 @@ class FeatureEngine(WatchingMixin, RoadmapMixin, OperationsMixin, CostsMixin, Re
 
             services.gate_outcomes = InMemoryOutcomeStore()
         if getattr(services, "knowledge_selections", None) is None:
-            from .knowledge.select import InMemorySelectionStore
+            from .knowledge.selector import InMemorySelectionStore
 
             services.knowledge_selections = InMemorySelectionStore()
         if getattr(services, "provision_queue", None) is None:

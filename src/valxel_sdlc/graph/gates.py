@@ -11,7 +11,7 @@ from ..state import FeatureState
 from ..trace_links import deployed_image
 from .. import lessons, profiles, separation
 from ..independent_review import for_feature as independent_reviews
-from ..knowledge.select import at_gate
+from ..knowledge.selector import at_gate
 from .phase import capability_id, design_knowledge, event, gates_status, now, touched_lanes
 from .briefs import hotfix_approvers
 from .infra import _alarms_firing, _apply_capacity, _build_cost, _capacity_change, aws_plan, aws_summary, bind_resource, env_for, oc_target

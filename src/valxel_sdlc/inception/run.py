@@ -59,13 +59,13 @@ def platform(services) -> dict:
 
 def existing_context(services, vision: Vision) -> str:
     """For an existing product: what it is today, its repos and the decisions already made."""
-    from ..knowledge import design_knowledge, select
+    from ..knowledge import design_knowledge, selector
 
     product_id = vision.product_id
     snap = services.snapshot(product_id)
     p = snap.product
     pack, knowledge = design_knowledge(services, snap)
-    chosen = select.for_agent(services, {"knowledge": pack, "title": vision.name, "description": "\n".join(
+    chosen = selector.for_agent(services, {"knowledge": pack, "title": vision.name, "description": "\n".join(
         [vision.vision, *vision.goals])}, "architect")
     knowledge = knowledge if chosen is None else chosen.text
     repos = "\n".join(f"- {r.name} ({r.role})" for r in p.repos)

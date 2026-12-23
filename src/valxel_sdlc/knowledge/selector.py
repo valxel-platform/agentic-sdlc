@@ -53,6 +53,7 @@ class Record:
     repos: tuple[str, ...] = ()
     always: bool = False
     group: str = ""  # an API operation's repo: its operations share a line
+    withheld: bool = False  # a decision not in force: its body is never shown
 
 
 @dataclass
@@ -86,7 +87,7 @@ def _decisions(pack: dict, scope: set[str]) -> Iterator[Record]:
         said = f"\n  {a['decision']}" if accepted and a.get("decision") else ""
         # A decision naming no repo is the whole product's.
         yield _record("decision", a["id"], a["title"], note, names + said, repos=repos,
-                      where=f"{repo}/{a.get('path') or ''}".strip("/"),
+                      withheld=not accepted, where=f"{repo}/{a.get('path') or ''}".strip("/"),
                       always=accepted and bool(scope) and (not repos or bool(set(repos) & scope)))
 
 
@@ -98,7 +99,7 @@ def _contracts(pack: dict, changing: set[str]) -> Iterator[Record]:
         where = f"{name}/{api.get('path') or ''}".strip("/")
         yield _record("contract", name, title, where=where, repos=(name,), always=name in changing)
         for op in api.get("operations") or []:
-            yield Record(f"{name} {op}", "contract", op, op, op, where, (name,), group=name)
+            yield Record(f"{name} {op}", "contract", op, op, op, where, (name,), f"{name} {op}" in changing, name)
 
 
 def _capabilities(pack: dict) -> Iterator[Record]:
@@ -248,8 +249,9 @@ def _head(pack: dict, missing: list[dict]) -> str:
 
 
 def select(pack: dict, task: dict, role: str, budget: int) -> Selection:
-    """task: {"title", "description", "repos": [...], "changing": [...]}; `repos` is empty before the
-    architecture names them, and then everything is ranked. The text stays within `budget`, except that
+    """task: {"title", "description", "repos": [...], "changing": [...]}; `changing`
+    names APIs by repo, or single operations by id. `repos` is empty before the architecture names them, and
+    then everything is ranked. The text stays within `budget`, except that
     every binding record keeps its id and title even when they alone go over it: then it's `unresolved`,
     and a phase asks a person before it starts (graph/phase.py)."""
     if not pack:
@@ -276,7 +278,8 @@ def select(pack: dict, task: dict, role: str, budget: int) -> Selection:
                 if (mine := [x for x in picked if x[0].kind == kind])]
     return Selection(
         text="\n".join([head, *sections, *_left_out(left, aside)]) + "\n",
-        shown=[{"id": r.id, "kind": r.kind, "full": full or r.full == r.line} for r, full in picked],
+        shown=[{"id": r.id, "kind": r.kind, "full": not r.withheld and (full or r.full == r.line)}
+               for r, full in picked],
         left_out=[{"id": r.id, "kind": r.kind, "title": r.title, "where": r.where} for r in left],
         unread=missing, unresolved=not fits)
 

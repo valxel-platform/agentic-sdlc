@@ -30,7 +30,7 @@ from ..evaluators import critique, run_checks, weakening
 from ..agents import formats, structured, untrusted
 from ..agent_calls import NO_LESSON_ROLES, call_agent, handoff_text  # noqa: F401  (the core's; patched and read here)
 from ..knowledge import design_knowledge  # the core's; inception reads it too
-from ..knowledge.select import for_agent, unresolved_reason
+from ..knowledge.selector import for_agent, unresolved_reason
 from ..graph_events import event, now  # the core's; kept importable from here
 from ..repo_roles import REPO_ORDER
 from ..runtime import AgentResult

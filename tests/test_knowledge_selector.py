@@ -8,8 +8,8 @@ import pytest
 from test_knowledge import API, adr, gov_root, make, pack, until_gate  # noqa: F401 - gov_root is a fixture
 
 from valxel_sdlc.knowledge import design_review
-from valxel_sdlc.knowledge import select as ks
-from valxel_sdlc.knowledge.select import HEADINGS, InMemorySelectionStore, select, task_of
+from valxel_sdlc.knowledge import selector as ks
+from valxel_sdlc.knowledge.selector import HEADINGS, InMemorySelectionStore, select, task_of
 
 NOISE = ["Batch window for ledger exports", "Pagination style of list endpoints", "Retention of access logs",
          "Colour tokens for dark mode", "Queue names per environment", "Image base for Java services"]
@@ -68,7 +68,15 @@ def test_when_even_the_titles_do_not_fit_it_says_so():
     # A decision that names no repo is the whole product's, and an old, superseded one binds nobody.
     whole = select(pack([adr("ADR-1", repos=()), adr("ADR-2", status="superseded", superseded_by="ADR-1")]),
                    {**REFUNDS, "repos": [API]}, "coder", 400)
-    assert whole.unresolved is False and "ADR-1" in ids(whole)
+    assert whole.unresolved is False and "ADR-1" in ids(whole) and "ADR-2" not in ids(whole, full=True)
+
+
+def test_a_changed_operation_is_always_in():
+    last = "PUT /settings/of/an/unrelated/thing"
+    many = {"acme/pay-api": {"version": "1", "operations": [f"GET /refund/payment/{i}" for i in range(900)] + [last]}}
+    ids_of = [ids(select(pack(apis=many), {**REFUNDS, "changing": c}, "architect", 3000))
+              for c in ([], [f"acme/pay-api {last}"])]
+    assert [f"acme/pay-api {last}" in i for i in ids_of] == [False, True]
 
 
 def test_no_kind_crowds_out_another():
