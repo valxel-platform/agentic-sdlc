@@ -170,8 +170,8 @@ def low_risk(item: dict, data_class: str) -> tuple[bool, str]:
         return False, f"{data_class} product"
     if item.get("risk_tier") not in (None, "", "low"):
         return False, f"{item['risk_tier']} risk"
-    if item.get("findings"):
-        return False, "the evaluators found something"
+    if item.get("findings") or (item.get("knowledge") or {}).get("must_accept"):
+        return False, "the evaluators found something, or what binds the work couldn't be read"
     if item.get("score") is not None and float(item["score"]) < MIN_SCORE:
         return False, "low evaluator score"
     if item.get("revisions") or item.get("stuck"):

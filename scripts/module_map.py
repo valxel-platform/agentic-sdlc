@@ -220,7 +220,7 @@ CAPS = [
             "git_broker",
             "pause",
             "workspace",
-            "context",
+            "context", "context_budget",
             "budgets",
             "loops",
             "lessons",

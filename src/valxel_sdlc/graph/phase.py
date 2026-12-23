@@ -30,7 +30,7 @@ from ..evaluators import critique, run_checks, weakening
 from ..agents import formats, structured, untrusted
 from ..agent_calls import NO_LESSON_ROLES, call_agent, handoff_text  # noqa: F401  (the core's; patched and read here)
 from ..knowledge import design_knowledge  # the core's; inception reads it too
-from ..knowledge.selector import for_agent, unresolved_reason
+from ..knowledge.selector import for_agent, keep, read_by, unresolved_reason
 from ..graph_events import event, now  # the core's; kept importable from here
 from ..repo_roles import REPO_ORDER
 from ..runtime import AgentResult
@@ -1518,25 +1518,33 @@ def make_phase_node(phase: str, services):
         # This phase's share of the budget, with what earlier phases left (valxel_sdlc.budgets).
         left, reason = budgets.over(phase, state, spent=spent, budget=budget,
                                     base=float(state.get("budget_base_usd") or budget), shares=product.budget_shares)
+        read: dict = {}  # what this run could read of the record, once it has tried
+
         def stop(why: str) -> dict:
             return {"phase_status": {phase: "escalated"},
                     "escalations": {phase: {"phase": phase, "reason": why, "findings": []}},
-                    "events": [event(phase, "escalated", why)]}
+                    "events": [event(phase, "escalated", why)], **read}
 
         if reason:
             return stop(reason)
 
         ctx = feature_ctx(services, state, phase)
         # What binds this work must fit before any agent starts on it (ADR 0019).
-        for c in [for_task(ctx, t) for t in ctx["tasks"]] if phase == "build" else [ctx]:
-            chosen = for_agent(services, c, spec.role)
-            if chosen is not None and chosen.unresolved:
-                return stop(unresolved_reason(chosen))
         ctx["budget_remaining_usd"] = left
+        read = {"knowledge_read": {phase: read_by(services, ctx)}}
+        agents = [(spec.role, spec.skills), *([("reviewer", spec.critic_skills)] if phase == "build" else [])]
+        for c in [for_task(ctx, t) for t in ctx["tasks"]] if phase == "build" else [ctx]:
+            for role, skills in agents:
+                chosen = for_agent(services, c, role, skills)
+                if chosen is not None and chosen.unresolved:
+                    keep(services, chosen, c, phase=phase, role=role, escalated=True)
+                    return stop(unresolved_reason(chosen))
         all_tasks = list(ctx["tasks"])
         if phase == "build" and state.get("rerun_repos"):
             # CI failed in some repos: only their tasks go back to the coder, with the failures.
             ctx["tasks"] = [t for t in all_tasks if t["repo"] in set(state["rerun_repos"])] or all_tasks
+            if len(ctx["tasks"]) < len(all_tasks):  # the other tasks' work stands, with what it was done without
+                read = {"knowledge_read": {phase: read_by(services, ctx, state)}}
         out = sub.invoke({
             "phase": phase, "ctx": ctx, "attempt": 0, "max_loops": product.max_loops,
             "threshold": product.critic_threshold, "budget_remaining_usd": left,
@@ -1544,6 +1552,7 @@ def make_phase_node(phase: str, services):
 
         status, usage = out["status"], out.get("usage") or {}
         delta: dict = {
+            **read,
             "phase_status": {phase: status},
             "scores": {phase: float(out.get("score", 0.0))},
             "findings": {phase: list(out.get("findings") or [])},

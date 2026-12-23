@@ -12,12 +12,15 @@ import json
 import logging
 import re
 import threading
-from collections.abc import Iterator
+import uuid
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Protocol
 
+from .. import context_budget
 from ..agents import untrusted
 from ..duplicates import similarity
+from ..gateway.prompt import cap_tokens
 
 # kind -> its heading, which says whose word it is (ADR 0019, section 3), in the prompt's order.
 HEADINGS = {
@@ -39,6 +42,8 @@ FAVORS = {
 }
 SHARE, FAVORED = 0.04, 0.12  # of the budget, kept for each kind before the rest is filled by rank
 LEFT_OUT_CHARS = 1000  # how much of the prompt may name what was left out
+# Sources of what binds a design: approving a gate without one takes saying so (ADR 0019; engine.decide).
+BINDING = ("architecture", "contract")
 UI_ROLES = ("consumer", "site", "mobile")
 
 
@@ -63,6 +68,8 @@ class Selection:
     left_out: list[dict] = field(default_factory=list)
     unread: list[dict] = field(default_factory=list)
     unresolved: bool = False
+    l4: int = 0  # the L4 cap it was sized for, in tokens (0: none)
+    budget: dict = field(default_factory=dict)  # sizes only (context_budget.Budget.as_row)
 
 
 def _one_line(text) -> str:
@@ -308,26 +315,46 @@ def task_of(ctx: dict) -> dict:
     return {"title": title, "description": ctx.get("description") or "", "repos": repos, "changing": changing}
 
 
-def for_agent(services, ctx: dict, role: str) -> Selection | None:
+def _budget(services, ctx: dict, role: str, skills: tuple[str, ...], max_chars: int) -> context_budget.Budget:
+    from ..agents.context import base_role, build_layers, skills_dir_of
+
+    if not ctx.get("product_id"):  # inception's prompt layers have no cap
+        return context_budget.Budget(0, max_chars, max_chars)
+    snap, plan, base = services.snapshot(ctx["product_id"], ctx.get("governance")), None, base_role(role)
+    variant = ctx.get("config_variant", "")
+    if (adaptive := services.settings.adaptive_context) and base in adaptive.roles:
+        bare = build_layers(role=role, skills=skills, constitution=snap.constitution, product=snap.product,
+                            parent_texts=ctx.get("parent_texts") or {}, tail="",
+                            skills_dir=skills_dir_of(services, variant), caps=services.settings.context_caps)
+        plan = {k: cap_tokens(v) for k, v in bare.layers().items()}
+    return context_budget.allocate(services, role=role, base=base, product=snap.product, layers=plan, variant=variant,
+                                   product_context=snap.product_context, max_chars=max_chars,
+                                   left=ctx.get("budget_remaining_usd"))
+
+
+def for_agent(services, ctx: dict, role: str, skills: tuple[str, ...] = ()) -> Selection | None:
     """This agent's selection from the pack in its context; None while the selector is off. It has to fit
-    the prompt layer it goes in (`context_caps` L4) as well as `max_chars`, so nothing cuts it later."""
+    the prompt layer it goes in (valxel_sdlc.context_budget) as well as `max_chars`, so nothing cuts it
+    later. The same role, skills and context give the same selection: the critic's is its writer's."""
     pack = ctx.get("knowledge") or {}
     if not pack or not enabled(services):
         return None
-    from ..agents.context import base_role, selection_room
+    from ..agents.context import base_role
 
-    role, budget = base_role(role), int(services.knowledge.cfg.settings.get("max_chars", 12000))
-    if ctx.get("product_id"):  # inception's prompt layers have no cap
-        room = selection_room(services.snapshot(ctx["product_id"], ctx.get("governance")).product,
-                              services.settings.context_caps)
-        budget = budget if room is None else min(budget, room)
-    design = ""
-    if "design" in pack and (role == "designer" or (ctx.get("knowledge_task") or {}).get("role") in UI_ROLES):
+    budget = _budget(services, ctx, role, skills, int(services.knowledge.cfg.settings.get("max_chars", 12000)))
+    base, design = base_role(role), ""
+    if "design" in pack and (base == "designer" or (ctx.get("knowledge_task") or {}).get("role") in UI_ROLES):
         from ..design_record import render as render_design
 
-        design = render_design(pack["design"], budget // 3)
-    sel = select(pack, task_of(ctx), role, budget - len(design))
+        design = render_design(pack["design"], budget.chars // 3)
+    task = task_of(ctx)
+    chars = budget.chars
+    sel = select(pack, task, base, chars - len(design))
+    if sel.unresolved and budget.most > chars:
+        chars = budget.most
+        sel = select(pack, task, base, chars - len(design))
     sel.text += design
+    sel.l4, sel.budget = budget.l4, budget.as_row(sel.text, chars)
     return sel
 
 
@@ -337,8 +364,9 @@ def unresolved_reason(sel: Selection) -> str:
             "context_caps L4 (models.yaml), then retry")
 
 
-def keep(services, sel: Selection, ctx: dict, *, phase: str, role: str) -> None:
-    """Which ids this agent was shown. Losing the row never stops the work."""
+def keep(services, sel: Selection, ctx: dict, *, phase: str, role: str, escalated: bool = False) -> None:
+    """Which ids this agent was shown, and the sizes; or, `escalated`, what didn't fit, so that no agent
+    ran. Losing the row never stops the work."""
     store = getattr(services, "knowledge_selections", None)
     if store is None:
         return
@@ -347,24 +375,49 @@ def keep(services, sel: Selection, ctx: dict, *, phase: str, role: str) -> None:
         store.add({"product_id": ctx["product_id"], "feature_id": ctx["feature_id"], "phase": phase, "role": role,
                    "task": (ctx.get("knowledge_task") or {}).get("id") or "", "commit": str(arch.get("sha") or ""),
                    "shown": sel.shown, "left_out": [{"id": r["id"], "kind": r["kind"]} for r in sel.left_out],
-                   "unread": [u["source"] for u in sel.unread]})
+                   "unread": [u["source"] for u in sel.unread],
+                   "budget": {**sel.budget, "run": ctx.get("knowledge_run") or "",
+                              **({"escalated": True} if escalated else {})}})
     except Exception:
         logging.getLogger(__name__).warning("%s %s/%s: knowledge selection not kept", ctx.get("feature_id"), phase,
                                             role, exc_info=True)
 
 
-def at_gate(services, feature_id: str, phase: str, role: str) -> dict | None:
-    """For the approver: what the writers of this phase had in front of them, each task's latest."""
+def read_by(services, ctx: dict, before: Mapping | None = None) -> dict:
+    """This phase run's entry in the feature's state (`knowledge_read`), and its name in `ctx` for the rows
+    it keeps. `before`: the state, when part of the last run's work stands beside this one's."""
+    if not enabled(services):
+        return {}
+    ctx["knowledge_run"] = ctx.get("knowledge_run") or uuid.uuid4().hex
+    old = ((before or {}).get("knowledge_read") or {}).get("build") or {}
+    return {"runs": [*(old.get("runs") or []), ctx["knowledge_run"]],
+            "unread": sorted({u["source"] for u in unread(ctx.get("knowledge") or {})} | set(old.get("unread") or []))}
+
+
+def _rows(services, feature_id: str) -> list[dict]:
     store = getattr(services, "knowledge_selections", None)
-    rows = [r for r in store.rows(feature_id) if r["phase"] == phase and r["role"] == role] if store else []
-    latest = {r["task"]: r for r in rows}
-    if not latest:
+    try:
+        return store.rows(feature_id) if store else []
+    except Exception:
+        logging.getLogger(__name__).warning("%s: knowledge selections not read", feature_id, exc_info=True)
+        return []
+
+
+def at_gate(services, state, phase: str, role: str) -> dict | None:
+    """For the approver: what the writers of this phase had in front of them, each task's latest. What was
+    unread comes from the feature's state; the kept rows, which may be missing, only add which records were
+    shown (`shown` is None without them)."""
+    read = (state.get("knowledge_read") or {}).get(phase)
+    if not read:
         return None
+    rows = [r for r in _rows(services, state["feature_id"]) if r["phase"] == phase and r["role"] == role
+            and (r.get("budget") or {}).get("run") in read["runs"] and not r["budget"].get("escalated")]
+    latest = {r["task"]: r for r in rows}
     shown = {(x["kind"], x["id"]) for r in latest.values() for x in r["shown"]}
     left = {(x["kind"], x["id"]) for r in latest.values() for x in r["left_out"]} - shown
-    return {"shown": len(shown), "left_out": [{"kind": k, "id": i} for k, i in sorted(left)],
+    return {"shown": len(shown) if latest else None, "left_out": [{"kind": k, "id": i} for k, i in sorted(left)],
             "titles_only": sorted({x["id"] for r in latest.values() for x in r["shown"] if not x["full"]}),
-            "unread": sorted({u for r in latest.values() for u in r["unread"]})}
+            "unread": read["unread"], "must_accept": [u for u in read["unread"] if u.startswith(BINDING)]}
 
 
 class SelectionStore(Protocol):
@@ -393,6 +446,7 @@ class PostgresSelectionStore:
              role TEXT NOT NULL, task TEXT NOT NULL DEFAULT '', commit TEXT NOT NULL DEFAULT '',
              shown JSONB NOT NULL, left_out JSONB NOT NULL, unread JSONB NOT NULL,
              at TIMESTAMPTZ NOT NULL DEFAULT now())""",
+        "ALTER TABLE valxel_knowledge_selections ADD COLUMN IF NOT EXISTS budget JSONB NOT NULL DEFAULT '{}'::jsonb",
         "CREATE INDEX IF NOT EXISTS valxel_knowledge_selections_feature "
         "ON valxel_knowledge_selections (feature_id, id)",
     )
@@ -407,9 +461,10 @@ class PostgresSelectionStore:
         with self.pool.connection() as conn:
             conn.execute(
                 "INSERT INTO valxel_knowledge_selections (product_id, feature_id, phase, role, task, commit, shown, "
-                "left_out, unread) VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s::jsonb)",
+                "left_out, unread, budget) VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s::jsonb, %s::jsonb)",
                 (*(row[k] for k in ("product_id", "feature_id", "phase", "role", "task", "commit")),
-                 *(json.dumps(row[k]) for k in ("shown", "left_out", "unread"))))
+                 *(json.dumps(row.get(k) or {}) if k == "budget" else json.dumps(row[k])
+                   for k in ("shown", "left_out", "unread", "budget"))))
 
     def rows(self, feature_id: str) -> list[dict]:
         with self.pool.connection() as conn:

@@ -278,12 +278,14 @@ export function KnowledgePanel({ knowledge: k }: { knowledge: KnowledgeShown }) 
       {k.unread.length > 0 && (
         <p>
           <span className="chip stop">Not read</span> The agents worked without: {k.unread.join(", ")}.
-          Approving accepts that.
+          {(k.must_accept ?? []).length > 0 && " Approving needs you to accept that, below."}
         </p>
       )}
       <details>
         <summary>
-          The agents were shown {k.shown} records from this product; {k.left_out.length} left out for space
+          {k.shown === null
+            ? "Which records the agents were shown could not be recorded"
+            : `The agents were shown ${k.shown} records from this product; ${k.left_out.length} left out for space`}
         </summary>
         {k.titles_only.length > 0 && <p className="small">By title only: {k.titles_only.join(", ")}</p>}
         {k.left_out.length > 0 && (

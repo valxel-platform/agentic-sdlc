@@ -796,8 +796,11 @@ export interface ContractChange {
 }
 /** What a phase's agents were given of the product's record, by id. */
 export interface KnowledgeShown {
-  shown: number;
+  /** null when the log of what was shown could not be kept. */
+  shown: number | null;
   titles_only: string[];
+  /** Unread sources of what binds the design: approving needs `accept_unread`. */
+  must_accept?: string[];
   left_out: { kind: string; id: string }[];
   unread: string[];
 }

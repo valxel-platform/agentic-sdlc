@@ -410,13 +410,22 @@ describe("KnowledgePanel", () => {
           titles_only: ["ADR-7"],
           left_out: [{ kind: "feature", id: "FEAT-3" }],
           unread: ["incidents"],
+          must_accept: ["incidents"],
         }}
       />,
     );
     expect(screen.getByText(/shown 12 records from this product; 1 left out/)).toBeInTheDocument();
     expect(screen.getByText(/By title only: ADR-7/)).toBeInTheDocument();
     expect(screen.getByText(/FEAT-3/)).toBeInTheDocument();
-    expect(screen.getByText(/worked without: incidents\. Approving accepts that/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/worked without: incidents\. Approving needs you to accept that/),
+    ).toBeInTheDocument();
+  });
+
+  it("says when what was shown could not be recorded", () => {
+    render(<KnowledgePanel knowledge={{ shown: null, titles_only: [], left_out: [], unread: [] }} />);
+    expect(screen.getByText(/could not be recorded/)).toBeInTheDocument();
+    expect(screen.queryByText(/left out for space/)).not.toBeInTheDocument();
   });
 
   it("warns of nothing when everything was read and fits", () => {

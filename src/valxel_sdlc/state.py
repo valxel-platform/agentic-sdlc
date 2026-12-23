@@ -58,6 +58,7 @@ class GateDecision(TypedDict, total=False):
     viewed_s: float  # how long the approver had the decision open and in view, as the web app reported
     batch: bool  # approved with other low-risk decisions at once
     separation: str  # "checked": the rule applied and the decider passed it; "waived": the author approved
+    accepted_unread: list[str]  # approved although these binding sources couldn't be read (ADR 0019)
     waiver_reason: str  # with "waived": why no one else could approve it
     rewritten_by: str  # a second approval: whose rewritten document it approved
 
@@ -120,6 +121,9 @@ class FeatureState(TypedDict, total=False):
     sessions: Annotated[dict[str, dict], merge_dict]
     diaries: Annotated[dict[str, list[dict]], merge_dict]  # phase -> the agents' notes for the gate (valxel_sdlc.diary)
     trace_links: Annotated[list[list[str]], operator.add]  # [parent_id, child_id]
+    # phase -> {"runs": the runs whose work stands, "unread": sources they worked without}; {} with the
+    # selector off. The gate asks for acceptance from this, never from the selection log (ADR 0019).
+    knowledge_read: Annotated[dict[str, dict], merge_dict]
     phase_status: Annotated[dict[str, str], merge_dict]  # passed | escalated | resolved
     scores: Annotated[dict[str, float], merge_dict]
     findings: Annotated[dict[str, list[str]], merge_dict]

@@ -208,7 +208,7 @@ def make_gate(gate: str, services):
                                if gate == "g4" and ref and lane_id == state["product_id"] else []),
                 "design_review": review,
                 # What the phase's agents had in front of them, and what was left out (ADR 0019).
-                "knowledge": at_gate(services, state["feature_id"], phase, PHASE_SPECS[phase].role),
+                "knowledge": at_gate(services, state, phase, PHASE_SPECS[phase].role),
                 # G6 sees each screen built in staging beside the mockup G3 approved (valxel_sdlc.screens).
                 "screens": (__import__("valxel_sdlc.screens", fromlist=["g6"]).g6(state) if gate == "g6" else None),
                 # G3 looks at a mockup of each screen, with what their checks found.

@@ -23,6 +23,7 @@ from ..agents.context import build_layers, skills_dir_of
 from ..gate_decisions import lane_approvers  # the core's
 from ..gateway import CallTags
 from ..graph_events import event, now  # the core's; kept importable from here
+from ..knowledge.selector import enabled as knowledge_enabled
 from ..research import DOC_SECTIONS
 from ..research import summary as research_summary
 from ..state import last, merge_dict
@@ -395,12 +396,17 @@ def build_release_graph(services, checkpointer=None):
         titles = services.feature_titles(state["features"]) if callable(getattr(services, "feature_titles", None)) else {}
         stub = "\n".join([f"# Release notes: {state['title']}", ""] +
                          [f"- {fid}: {titles.get(fid, fid)}" for fid in state["features"]])
+        # The record helps it say what changed; what it knows of incidents and decisions stays inside.
+        private = (" The existing design is for your understanding only: name no decision, incident or internal "
+                   "service." if knowledge_enabled(services) else "")
         res = run_agent(services, role="release", product_id=state["product_id"], thread_id=state["release_id"],
                         phase="release_notes", skills=("engineering:deploy-checklist",),
                         tail=(f"Write user-facing release notes for {state['release_id']} ({state['model']}), covering: "
                               + "; ".join(f"{f} {titles.get(f, '')}" for f in state["features"])
-                              + ". No patient data, identifiers or internal hostnames."),
-                        stub_text=stub, max_tokens=1500)
+                              + ". No patient data, identifiers or internal hostnames." + private),
+                        stub_text=stub, max_tokens=1500,
+                        about={"title": state["title"],
+                               "description": " ".join(titles.get(f, "") for f in state["features"])})
         return {"notes": res.text, "cost_usd": res.cost_usd, "tokens_used": res.tokens}
 
     def gate(state: ReleaseState) -> Command:
