@@ -537,6 +537,7 @@ def test_only_a_workspaces_admins_or_architects_start_a_mapping(client, engine):
     assert r.status_code == 422 and "two estates" in r.json()["detail"]
     assert client.post("/api/mappings", json={**body, "repos": ["not a repo"]}).status_code == 422
     assert [x["id"] for x in client.get("/api/mappings").json()] == [rid]  # a member sees it
+    idle(engine)  # here it runs in a thread: until its first checkpoint there is nothing to show
     assert client.get(f"/api/mappings/{rid}").json()["repos"] == ["acme-orders/orders"]
     sign_in(client, "stranger", orgs=["acme-farm"])
     assert client.get(f"/api/mappings/{rid}").status_code == 404
