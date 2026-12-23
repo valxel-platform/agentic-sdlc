@@ -9,7 +9,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from evals.knowledge import score
+from evals.knowledge import paraphrase, score
 from evals.knowledge.cases import ADR, OP, Case, cases
 
 
@@ -75,3 +75,13 @@ def test_superseded_body_fails():
     case = next(c for c in cases() if c.name == "superseded")
     text = "- ADR-9000 (accepted): Current\n  Require approval\n- ADR-0001 (superseded): Old\n  Skip approval"
     assert not score.rendered(case, text)["pass"]
+
+
+def test_reworded_requests_are_measured_and_every_miss_is_disclosed(current):
+    got = current["paraphrase"]
+    assert len(got) == 2 * len(paraphrase.SIZES) * len(paraphrase.REQUESTS)
+    assert all(v["disclosed"] for v in got.values())
+    # The control: a request in the record's own words is always found.
+    assert all(v["pass"] for k, v in got.items() if k.startswith("same words"))
+    # It measures ranking only where not everything fits.
+    assert all(v["omitted"] for k, v in got.items() if "200 unrelated, 12000" in k)
