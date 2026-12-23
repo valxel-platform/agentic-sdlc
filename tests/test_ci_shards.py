@@ -1,6 +1,10 @@
 """Exercise CI partitioning and the required check without depending on GitHub."""
 
 import json
+import re
+import subprocess
+import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -63,3 +67,15 @@ def test_incomplete_duplicate_or_differing_collections_fail(tmp_path, ids, selec
     worker(tmp_path, 2, ids, selected, finished)
     with pytest.raises(ValueError):
         combine(tmp_path, 2)
+
+
+def test_ci_passes_its_options_so_that_pytest_still_finds_the_tests(tmp_path):
+    """An existing path after a space is taken for the tests, and tests/conftest.py, which adds the options, isn't
+    read."""
+    root = Path(__file__).resolve().parents[1]
+    assert not re.search(r"--shard[\w-]*\s", (root / ".github/workflows/ci.yml").read_text())
+    (tmp_path / "timings.json").write_text("{}")
+    out = subprocess.run([sys.executable, "-m", "pytest", "--shard=1/6", f"--shard-history={tmp_path}/timings.json",
+                          f"--shard-report={tmp_path}/out", "--fixtures", "--collect-only", "-p", "no:cacheprovider",
+                          "--ignore-glob=*"], cwd=root, capture_output=True, text=True, check=False)
+    assert "unrecognized arguments" not in out.stdout + out.stderr

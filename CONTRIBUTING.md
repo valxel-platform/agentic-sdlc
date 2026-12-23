@@ -38,7 +38,7 @@ first to the lightest shard. New tests use the median duration of known tests. W
 is unavailable or invalid, CI distributes the collection round-robin.
 
 To reproduce a shard, download the run's `shard-input` artifact and run
-`pytest -n auto --shard 2/6 --shard-history timings.json`. Omit the history option for a
+`pytest -n auto --shard=2/6 --shard-history=timings.json` (with the `=`). Omit the history option for a
 cold run. Compare the slowest shard, total CI time and summed runner minutes across
 several similar PRs before changing the count again.
 
