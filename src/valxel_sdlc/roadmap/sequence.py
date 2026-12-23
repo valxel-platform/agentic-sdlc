@@ -28,6 +28,20 @@ def _slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:48] or "step"
 
 
+def _exceptions(change: dict, consumers: list[str]) -> dict[str, str]:
+    reasons = change.get("unaffected", {})
+    if not isinstance(reasons, dict) or (reasons and not change.get("breaking")):
+        raise SequenceError("unaffected must map consumer domains to reasons on a breaking change")
+    for domain, reason in reasons.items():
+        if not isinstance(domain, str) or not _ID.fullmatch(domain) or domain == change["provider"]:
+            raise SequenceError("unaffected requires a consumer domain")
+        if domain in consumers:
+            raise SequenceError(f"{domain} cannot be both unaffected and migrating")
+        if not isinstance(reason, str) or not reason.strip() or len(reason) > 500:
+            raise SequenceError(f"{domain} needs a reason of 1 to 500 characters")
+    return {domain: " ".join(reason.split()) for domain, reason in reasons.items()}
+
+
 def steps_from(changes: list[dict], contracts: list[dict]) -> list[dict]:
     """Steps from a program's plain domain changes ({domain, what, needs?: [domain, ...]}) and its
     contract changes ({contract, provider, consumers: [...], breaking: bool, what})."""
@@ -57,12 +71,14 @@ def steps_from(changes: list[dict], contracts: list[dict]) -> list[dict]:
     for c in contracts:
         name, prov = str(c["contract"]), str(c["provider"])
         consumers = [str(x) for x in c.get("consumers") or []]
+        unaffected = _exceptions(c, consumers)
         what = str(c.get("what") or name)
         tag = _slug(name)
         if c.get("breaking"):
             exp = add(f"{prov}-expand-{tag}", prov, "expand", f"Serve {what} beside the old {name}", name)
             migs = [add(f"{d}-migrate-{tag}", d, "migrate", f"Move to the new {name}", name, [exp]) for d in consumers]
             add(f"{prov}-contract-{tag}", prov, "contract", f"Remove the old {name}", name, migs or [exp])
+            steps[-1].update({"unaffected": unaffected} if unaffected else {})
         else:
             first = add(f"{prov}-{tag}", prov, "change", what, name)
             for d in consumers:

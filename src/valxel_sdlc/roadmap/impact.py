@@ -4,6 +4,9 @@ A program names a business contract, not necessarily a route. Query exact provid
 components. Only direct callers require migration. Indirect impact is for review.
 """
 
+import re
+from dataclasses import dataclass, field
+
 from ..estate import component_map
 from . import sequence
 
@@ -14,54 +17,89 @@ def _approved(domains, provider):
     return callers - {provider}
 
 
-def _observed(mapper, workspace, components, owners, coverage):
-    direct, indirect = set(), set()
+@dataclass
+class Evidence:
+    direct: set[str]
+    indirect: set[str] = field(default_factory=set)
+    calls: dict[str, set[str]] = field(default_factory=dict)
+    tables: set[str] = field(default_factory=set)
+    observed: bool = False
+
+
+def _observed(mapper, workspace, components, owners, evidence):
     for component in components:
         calls = mapper.consumers(workspace, component)
         impact = mapper.impact(workspace, component)
         if calls["providers"] != [component] or impact["changed"] != [component]:
             raise ValueError("Mapper returned a different provider")
-        callers = {edge["consumer"] for edge in calls["consumers"]}
+        for edge in calls["consumers"]:
+            _caller(owners, evidence, edge["consumer"], component, edge.get("detail", ""))
         levels = impact["affected_by_level"]
         if levels:
-            callers.update(levels[0])
-        direct.update(callers)
-        indirect.update(c for level in levels[1:] for c in level)
-    touched = set(components) | direct
+            for caller in levels[0]:
+                _caller(owners, evidence, caller, component, "")
+        evidence.indirect.update(owners.get(c, c) for level in levels[1:] for c in level)
+        for table, members in (impact.get("shared_tables") or {}).items():
+            users = sorted({owners.get(c, c) for c in members})
+            evidence.tables.add(f"{table} ({', '.join(users)})")
+    evidence.observed = True
+
+
+def _caller(owners, evidence, caller, provider, detail):
+    if caller not in owners:
+        raise ValueError(f"no approved domain for {caller}")
+    domain = owners[caller]
+    evidence.direct.add(domain)
+    evidence.calls.setdefault(domain, set()).add(f"{caller} -> {provider} {detail}".strip())
+
+
+def _repo(component, repos):
+    return max((r for r in repos if component.startswith(r + "/")), key=len, default=component.rsplit("/", 1)[0])
+
+
+def _coverage(owners, coverage, notes):
+    """A snapshot cannot report callers from a repository it never scanned."""
     repos = {row["repo"]: row for row in coverage["repos"]}
-    for component in sorted(touched):
-        if component not in owners:
-            raise ValueError(f"no approved domain for {component}")
-        repo = max((r for r in repos if component.startswith(r + "/")), key=len, default="")
+    gaps = {}
+    for repo in sorted({_repo(c, repos) for c in owners}):
         row = repos.get(repo)
-        if not row or not row["commit"] or row["needs_review"] or row["not_mapped_yet"]:
-            raise ValueError(f"incomplete coverage for {component}")
-    return {owners[c] for c in direct}, {owners.get(c, c) for c in indirect}
+        if not row or not row.get("commit"):
+            gaps[repo] = f"{repo}: missing mapping snapshot or commit. Run Estate Mapper."
+            continue
+        notes.append(f"{repo} at {row['commit']}, mapped {row.get('mapped_at') or 'at unknown time'}.")
+        pending = len(row["not_mapped_yet"])
+        if pending or row["needs_review"]:
+            gaps[repo] = (
+                f"{repo}: incomplete coverage, {row['needs_review']} need review, "
+                f"{pending} not mapped. Re-run Estate Mapper."
+            )
+    return repos, gaps
 
 
-def _evidence(services, workspace, est, providers, findings):
-    domains = {d["id"]: d for d in est["domains"]}
-    mapper = getattr(services, "estate_mapper", None)
-    coverage = None
-    evidence = {}
-    for provider in sorted(providers):
-        callers = _approved(domains, provider)
-        components = domains[provider].get("components") or []
-        indirect = set()
-        source = "approved domain map"
-        if components and mapper is not None and hasattr(mapper, "coverage"):
-            try:
-                if coverage is None:
-                    coverage = mapper.coverage(workspace)
-                observed, indirect = _observed(mapper, workspace, components, component_map(est), coverage)
-                callers.update(observed - {provider})
-                source += " and observed Mapper edges"
-            except ValueError as exc:
-                findings.append(f"{provider}: cannot verify Mapper evidence ({exc}).")
-            except Exception:  # noqa: BLE001 - keep approved findings, omit remote response bodies
-                findings.append(f"{provider}: cannot verify Mapper evidence. Restore access and retry.")
-        evidence[provider] = callers, indirect - callers - {provider}, source
-    return evidence
+def _unresolved(coverage, provider, components, contract):
+    # Free-text targets include HTTP paths, service names and configuration keys.
+    targets = {provider, contract, *(c.rsplit("/", 1)[-1] for c in components)}
+    for edge in coverage.get("unresolved_internal", []):
+        detail = str(edge.get("detail") or "").strip()
+        relevant = not detail or any(
+            re.search(r"(?<![a-z0-9])" + re.escape(t) + r"(?![a-z0-9])", detail, re.I) for t in targets if t
+        )
+        yield relevant, f"Unresolved internal call from {edge['caller']} to {detail or 'unknown'}. Check the mapping."
+
+
+def _evidence(services, workspace, domains, owners, provider, findings):
+    observed = Evidence(_approved(domains, provider))
+    components = domains[provider].get("components") or []
+    if components and callable(getattr(getattr(services, "estate_mapper", None), "coverage", None)):
+        try:
+            _observed(services.estate_mapper, workspace, components, owners, observed)
+        except ValueError as exc:
+            findings.append(f"{provider}: cannot verify Mapper evidence ({exc}).")
+        except Exception:  # noqa: BLE001 - do not expose remote response bodies
+            findings.append(f"{provider}: cannot verify Mapper evidence. Restore access and retry.")
+    observed.direct.discard(provider)
+    observed.indirect -= observed.direct | {provider}
+    return observed
 
 
 def _chain(steps, removal):
@@ -89,8 +127,81 @@ def _unverified(state, products, steps, shipped, label):
             yield f"{label}: unverified {step['id']} for {domain}."
 
 
+def _exception_basis(domains, owners, repos, provider, consumer, evidence):
+    # Ignore mapping timestamps. Re-approval is needed for changed inputs, not an identical rescan.
+    relevant = {provider, consumer}
+    components = {c: owner for c, owner in owners.items() if owner in relevant}
+    return {
+        "products": {d: domains[d]["product"] for d in relevant},
+        "components": components,
+        "commits": {r: repos.get(r, {}).get("commit") for r in {_repo(c, repos) for c in components}},
+        "calls": sorted(evidence.calls.get(consumer, ())),
+        "observed": evidence.observed,
+        "used_by": (domains[provider].get("used_by") or {}).get(consumer)
+        if isinstance(domains[provider].get("used_by"), dict)
+        else consumer in (domains[provider].get("used_by") or []),
+        "depends_on": provider in (domains[consumer].get("depends_on") or []),
+    }
+
+
+def _assess(removal, evidence, declared, label, notes, findings):
+    source = "approved domain map" + (" and observed Mapper edges" if evidence.observed else "")
+    notes.append(
+        f"{label} ({source}): direct consumers {', '.join(sorted(evidence.direct)) or 'unknown'}. "
+        f"Declared migrations: {', '.join(sorted(declared)) or 'none'}. "
+        f"Indirect impact: {', '.join(sorted(evidence.indirect)) or 'none recorded'}."
+    )
+    if evidence.tables:
+        notes.append(f"{label} shared tables (advisory): {', '.join(sorted(evidence.tables))}.")
+    reasons = removal.get("unaffected") or {}
+    for domain, reason in sorted(reasons.items()):
+        notes.append(f"{label}: {domain} unaffected — {reason}")
+        if domain not in evidence.direct or domain in declared or not reason.strip():
+            findings.append(f"{label}: invalid unaffected consumer {domain}.")
+    for domain in sorted(evidence.direct):
+        if detail := evidence.calls.get(domain):
+            notes.append(f"{label}: {domain} calls {', '.join(sorted(detail))}.")
+        if domain not in declared and domain not in reasons:
+            findings.append(f"{label}: missing consumer {domain}. Include its migration or justify why unaffected.")
+    if not evidence.direct and not declared:
+        findings.append(f"{label}: no verified consumer inventory. Check the estate before removal.")
+
+
+@dataclass
+class Report:
+    findings: list[str] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
+    basis: dict = field(default_factory=dict)
+
+
+@dataclass
+class Inventory:
+    domains: dict
+    owners: dict
+    coverage: dict
+    repos: dict
+    gaps: dict
+    snapshots: list[str] = field(default_factory=list)
+
+
+def _inventory(services, state, est, report):
+    domains = {d["id"]: d for d in est["domains"]}
+    owners = component_map(est)
+    mapper = getattr(services, "estate_mapper", None)
+    inventory = Inventory(domains, owners, {}, {}, {})
+    if owners and callable(getattr(mapper, "coverage", None)):
+        try:
+            coverage = mapper.coverage(state["workspace"])
+            commits = []
+            repos, gaps = _coverage(owners, coverage, commits)
+            inventory = Inventory(domains, owners, coverage, repos, gaps, commits)
+        except Exception:  # noqa: BLE001 - preserve approved edges, never include remote errors
+            report.findings.append("Cannot verify Mapper coverage. Restore access and retry.")
+    return inventory
+
+
 def check(services, state, est, *, wave=()):
-    """Check the plan, or only removals in a wave about to execute."""
+    """Check all planned removals, or only those in a wave about to execute."""
     steps = {s["id"]: s for s in state["steps"]}
     shipped = set(state.get("shipped") or [])
     removals = [
@@ -98,33 +209,61 @@ def check(services, state, est, *, wave=()):
         for s in steps.values()
         if s.get("kind") == "contract" and s["id"] not in shipped and (not wave or s["id"] in wave)
     ]
+    report = Report()
     if not removals:
-        return [], []
-    findings, notes = [], []
+        return report
     try:
-        evidence = _evidence(services, state["workspace"], est, {s["domain"] for s in removals}, findings)
-        products = {d["id"]: d["product"] for d in est["domains"]}
+        inventory = _inventory(services, state, est, report)
+        providers = {r["domain"] for r in removals}
+        evidence = {
+            p: _evidence(services, state["workspace"], inventory.domains, inventory.owners, p, report.findings)
+            for p in sorted(providers)
+        }
         for removal in removals:
-            provider = removal["domain"]
-            label = f"{provider} / {removal['contract']}"
-            direct, indirect, source = evidence[provider]
-            expand, migrations = _chain(steps, removal)
-            declared = {s["domain"] for s in migrations}
-            notes.append(
-                f"{label} ({source}): direct consumers {', '.join(sorted(direct)) or 'unknown'}. "
-                f"Declared migrations: {', '.join(sorted(declared)) or 'none'}. "
-                f"Indirect impact: {', '.join(sorted(indirect)) or 'none recorded'}."
-            )
-            for missing in sorted(direct - declared):
-                findings.append(f"{label}: missing consumer {missing}. Include its migration before removal.")
-            if not direct and not declared:
-                findings.append(f"{label}: no verified consumer inventory. Check the estate before removal.")
-            if wave:
-                findings.extend(_unverified(state, products, [expand, *migrations], shipped, label))
+            _review(state, inventory, evidence[removal["domain"]], removal, steps, wave, report)
+        report.notes.extend(inventory.snapshots)
         if wave:
-            findings.extend(sequence.check_wave(services, removals))
+            report.findings.extend(sequence.check_wave(services, removals))
     except (ValueError, KeyError) as exc:
-        findings.append(f"Cannot verify contract consumers. Check the estate and dependencies ({exc}).")
+        report.findings.append(f"Cannot verify contract consumers. Check the estate and dependencies ({exc}).")
     except Exception:  # noqa: BLE001 - fail closed without exposing remote response bodies
-        findings.append("Cannot verify contract consumers. Restore Mapper or contract checks and retry.")
-    return findings, notes
+        report.findings.append("Cannot verify contract consumers. Restore Mapper or contract checks and retry.")
+    report.findings = list(dict.fromkeys(report.findings))
+    report.notes = list(dict.fromkeys(report.notes))
+    return report
+
+
+def _review(state, inventory, evidence, removal, steps, wave, report):
+    domains, owners, repos = inventory.domains, inventory.owners, inventory.repos
+    provider = removal["domain"]
+    label = f"{provider} / {removal['contract']}"
+    expand, migrations = _chain(steps, removal)
+    declared = {s["domain"] for s in migrations}
+    _assess(removal, evidence, declared, label, report.notes, report.findings)
+    involved = {provider} | evidence.direct | declared
+    touched = {_repo(c, repos) for c, d in owners.items() if d in involved}
+    for repo, gap in inventory.gaps.items():
+        report.notes.append(gap)
+        if wave or repo in touched:
+            report.findings.append(gap)
+    components = domains[provider].get("components", [])
+    for relevant, message in _unresolved(inventory.coverage, provider, components, removal["contract"]):
+        report.notes.append(message)
+        if wave and relevant:
+            report.findings.append(message)
+    sid = removal["id"]
+    exceptions = {
+        d: _exception_basis(domains, owners, repos, provider, d, evidence)
+        for d in removal.get("unaffected", {})
+        if d in domains
+    }
+    report.basis[sid] = {"exceptions": exceptions, "mapped": bool(inventory.coverage)}
+    if wave:
+        approved = (state.get("exception_basis") or {}).get(sid, {})
+        if approved.get("mapped") and not inventory.coverage:
+            report.findings.append(f"{label}: Mapper coverage used at approval is unavailable. Restore it and retry.")
+        if exceptions != approved.get("exceptions", {}):
+            report.findings.append(f"{label}: exception evidence changed. Replan at G1-P or abort and resubmit.")
+        products = {d: row["product"] for d, row in domains.items()}
+        shipped = set(state.get("shipped") or [])
+        report.findings.extend(_unverified(state, products, [expand, *migrations], shipped, label))

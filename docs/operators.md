@@ -313,19 +313,31 @@ products:
   them). Its architects approve it at G1-P; each domain accepts or declines its share at its own G0;
   a wave's releases launch together after one portfolio release gate, approved by each product's
   release approvers, and are rolled back together.
-- **Breaking contracts.** At G1-P, compare the declared migrations with the provider's `used_by`
-  and other domains' `depends_on` entries. For providers with mapped components and a live Estate
-  Mapper connection, the gate also checks coverage, direct callers and two levels of impact in the
-  workspace. The provider's component IDs come from the approved domain map. Program contract names
-  can be free text, so all direct consumers of the provider are candidates. Indirect impact is
-  advisory. Without a mapping, the gate shows the available domain and declared evidence only.
-  An empty inventory with no declared migrations blocks removal.
-- **Resolving a hold.** Correct inaccurate dependencies in estate governance and retry. If a consumer
-  is missing from the request, abort and resubmit with its migration. The provider can drop the old
-  contract only after expansion and every migration have shipped for the same products. The program
-  checks again before requesting removal and after portfolio approval. Incomplete Mapper evidence or
-  a finding from a connected contract store blocks removal. During a release hold the flags stay off.
-  Restore evidence and retry to request fresh approval, or abort.
+- **Breaking contracts.** G1-P compares the declared migrations with the provider's `used_by`
+  and other domains' `depends_on` entries. With Estate Mapper connected, the preview includes
+  repository commits, mapping times, caller details, indirect impact and shared tables. Review
+  indirect dependencies and shared tables separately. A snapshot cannot show later changes.
+- **Unaffected consumers.** If CRM only reads prices, keep its dependency on Shop in the domain
+  map. Submit the following entry in the program's `contracts` list. The architects review the
+  reason at G1-P and the program record retains it.
+
+  ```json
+  {"contract":"orders","provider":"shop","breaking":true,"consumers":["farm"],
+   "unaffected":{"crm":"Calls GET /prices only"}}
+  ```
+
+  Each exception needs a reason and applies only to that direct consumer and contract change.
+  A migrating domain cannot also be exempt. Changed ownership, call evidence or relevant mapped
+  commits require fresh review. Abort and resubmit if the consumer list or reasons must change.
+- **Coverage and release holds.** G1-P shows gaps across the approved component map. Map missing
+  repositories and re-run incomplete mappings. Removal waits for coverage, resolution of internal
+  calls matching the provider, component or contract, and all required migrations and expansion
+  to ship for the same products. Review other unresolved calls manually because names can differ.
+  Without live mapping, evidence is limited to approved edges and declared migrations. An empty
+  inventory with no declared migrations blocks removal. If the approved plan used Mapper, losing
+  that coverage also blocks removal. The program checks before requesting removal, before the
+  release gate and after approval. A release hold keeps flags off. Restore evidence and retry
+  for fresh portfolio approvals, or abort.
 
 #### Connections
 

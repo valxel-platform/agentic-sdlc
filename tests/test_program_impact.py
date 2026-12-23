@@ -208,3 +208,140 @@ def test_a_retry_cannot_reassign_a_shipped_migration():
             st.update(programs.plan(svc, st))
             assert st["domains"]["farm"] == "FARM"
             assert "product changed" in st["findings"][0]
+
+
+def mapped_estate():
+    svc, est = services(), estate()
+    est["domains"][0]["components"] = ["org/mono/store"]
+    est["domains"][1]["components"] = ["org/mono/cart"]
+    est["domains"].append({"id": "crm", "product": "CRM", "components": ["org/mono/client"]})
+    coverage = {
+        "repos": [
+            {
+                "repo": "org/mono",
+                "commit": "abc123",
+                "mapped_at": "2026-12-01T00:00:00Z",
+                "not_mapped_yet": [],
+                "needs_review": 0,
+            }
+        ],
+        "unresolved_internal": [],
+    }
+    edge = {"consumer": "org/mono/client", "detail": "GET /prices"}
+    svc.estate_mapper = SimpleNamespace(
+        coverage=lambda w: coverage,
+        consumers=lambda w, c: {"providers": [c], "consumers": [edge]},
+        impact=lambda w, c: {
+            "changed": [c],
+            "affected_by_level": [["org/mono/client"]],
+            "shared_tables": {"prices": [c, "org/mono/client"]},
+        },
+    )
+    st = state()
+    st["steps"] = sequence.steps_from([], [dict(CHANGE, unaffected={"crm": "Uses only prices"})])
+    return svc, est, st, coverage, edge
+
+
+def test_exception_and_evidence_reach_g1p_and_round_trip_in_program_record():
+    from valxel_sdlc.api.models import ProgramContractIn
+    from valxel_sdlc.roadmap.record import parse_program, render_program
+
+    svc, est, st, _, _ = mapped_estate()
+    change = ProgramContractIn(**CHANGE, unaffected={"crm": "Uses only prices"})
+    st["steps"] = sequence.steps_from([], [change.model_dump()])
+    with patch.object(programs, "read_estate", return_value=est):
+        st.update(programs.plan(svc, st))
+        assert not st["findings"]
+        assert not programs._removal_review(svc, st).findings
+    preview = programs.summary(st)
+    for detail in (
+        "crm unaffected",
+        "Uses only prices",
+        "GET /prices",
+        "abc123",
+        "2026-12-01",
+        "shared tables (advisory)",
+        "prices (crm, shop)",
+    ):
+        assert detail in preview
+    prog = {**st, "id": st["program_id"], "status": "approved"}
+    restored = parse_program(render_program(prog), "programs/ESTATE-PRG-1.md")
+    assert restored["steps"][-1]["unaffected"] == {"crm": "Uses only prices"}
+
+
+@pytest.mark.parametrize("reason", ["", "   ", None, "x" * 501])
+def test_an_exception_needs_an_explanation(reason):
+    with pytest.raises(sequence.SequenceError, match="needs a reason"):
+        sequence.steps_from([], [dict(CHANGE, unaffected={"crm": reason})])
+
+
+def test_exceptions_cannot_replace_migrations_or_apply_to_other_contracts():
+    with pytest.raises(sequence.SequenceError, match="both unaffected and migrating"):
+        sequence.steps_from([], [dict(CHANGE, unaffected={"farm": "unaffected"})])
+    svc, est, st, _, _ = mapped_estate()
+    st["steps"] += sequence.steps_from([], [dict(CHANGE, contract="pricing")])
+    with patch.object(programs, "read_estate", return_value=est):
+        findings = programs.plan(svc, st)["findings"]
+    assert len(findings) == 1 and "pricing: missing consumer crm" in findings[0]
+
+
+@pytest.mark.parametrize("change", ["caller", "evidence", "component", "product", "commit"])
+def test_exception_does_not_cover_changed_evidence_or_new_callers(change):
+    svc, est, st, coverage, edge = mapped_estate()
+    with patch.object(programs, "read_estate", return_value=est):
+        st.update(programs.plan(svc, st))
+        assert not st["findings"]
+        if change == "caller":
+            est["domains"][0]["used_by"]["ledger"] = 1
+        elif change == "evidence":
+            edge["detail"] = "GET /orders"
+        elif change == "component":
+            est["domains"][2]["components"].append("org/mono/api")
+        elif change == "product":
+            est["domains"][2]["product"] = "REPLACEMENT"
+        else:
+            coverage["repos"][0]["commit"] = "def456"
+        blockers = programs._removal_review(svc, st).findings
+        assert ("missing consumer ledger" if change == "caller" else "exception evidence changed") in str(blockers)
+
+
+@pytest.mark.parametrize("gap", ["org/books", "http://store/orders"])
+def test_gaps_visible_during_planning_hold_at_removal(gap):
+    svc, est, st, coverage, _ = mapped_estate()
+    if gap == "org/books":
+        est["domains"].append({"id": "ledger", "product": "LED", "components": ["org/books/ledger"]})
+    else:
+        coverage["unresolved_internal"].append({"caller": "org/mono/reports", "detail": gap})
+    with patch.object(programs, "read_estate", return_value=est):
+        st.update(programs.plan(svc, st))
+        assert not st["findings"] and gap in programs.summary(st)
+        blocked = programs.asks(svc, st)
+        assert blocked.goto == "g1p" and gap in str(blocked.update["findings"])
+        with (
+            patch.object(programs, "lane_approvers", return_value=["rm"]),
+            patch.object(programs, "interrupt", return_value={"decision": "approve", "approver": "rm"}),
+        ):
+            assert programs.release_gate(svc, st).goto == "migration_hold"
+
+
+def test_partial_mapping_names_repository_and_remediation():
+    svc, est, st, coverage, _ = mapped_estate()
+    coverage["repos"][0].update(needs_review=2, not_mapped_yet=["other"])
+    with patch.object(programs, "read_estate", return_value=est):
+        findings = programs.plan(svc, st)["findings"]
+    assert all(s in str(findings) for s in ["org/mono", "2 need review", "1 not mapped", "Re-run"])
+
+
+def test_a_disconnected_mapper_cannot_erase_a_planning_gap():
+    svc, est, st, coverage, _ = mapped_estate()
+    st["steps"] = sequence.steps_from([], [dict(CHANGE, consumers=["farm", "crm"])])
+    st["waves"] = [[st["steps"][-1]["id"]]]
+    st["shipped"] = [s["id"] for s in st["steps"][:-1]]
+    svc.settings.registry["CRM"] = {}
+    st["domains"]["crm"] = "CRM"
+    coverage["unresolved_internal"] = [{"caller": "unknown", "detail": "orders"}]
+    with patch.object(programs, "read_estate", return_value=est):
+        st.update(programs.plan(svc, st))
+        assert not st["findings"]
+        svc.estate_mapper = None
+        assert "coverage used at approval is unavailable" in str(programs._removal_review(svc, st).findings)

@@ -61,6 +61,7 @@ class ProgramState(TypedDict, total=False):
     releases: Annotated[dict, last]  # the current wave's child initiative -> its release
     findings: Annotated[list[str], last]
     impact_notes: Annotated[list[str], last]
+    exception_basis: Annotated[dict, last]
     hold_reasons: Annotated[list[str], last]
     # planning | awaiting_approval | asking | waiting | releasing | launching | done | dropped | rolled_back
     status: Annotated[str, last]
@@ -157,8 +158,8 @@ def plan(services, state: ProgramState) -> dict:
                 "waves": [], "architects": [], "events": [event("plan", "estate_unreadable", str(exc))]}
     domains = {d["id"]: d["product"] for d in est["domains"]}
     findings = _findings(services, state["steps"], domains, est["repo"])
-    blockers, notes = impact.check(services, state, est)
-    findings.extend(blockers)
+    report = impact.check(services, state, est)
+    findings.extend(report.findings)
     # A replan must never transfer shipped evidence to a replacement product.
     prior = state.get("domains") or {}
     for sid in state.get("shipped") or []:
@@ -183,7 +184,7 @@ def plan(services, state: ProgramState) -> dict:
     if not est["architects"]:
         findings.append(f"{est['repo']}'s estate.yaml names no architects to approve programs")
     return {"status": "awaiting_approval", "domains": domains, "waves": waves, "findings": findings,
-            "impact_notes": notes,
+            "impact_notes": report.notes, "exception_basis": report.basis,
             "architects": est["architects"],
             "events": [event("plan", "planned", f"{len(state['steps'])} steps in {len(waves)} waves",
                              findings=findings)]}
@@ -224,15 +225,15 @@ def _wave_valid(services, state: ProgramState) -> bool:
         return False
 
 
-def _removal_findings(services, state: ProgramState) -> list[str]:
+def _removal_review(services, state: ProgramState) -> impact.Report:
     wave = _wave(state)
     if not any(_step(state, sid).get("kind") == "contract" for sid in wave):
-        return []
+        return impact.Report()
     try:
         est = read_estate(services, state["workspace"])
     except Exception:  # noqa: BLE001 - an unavailable map cannot authorize removal
-        return ["Cannot verify contract consumers. Restore the estate and retry."]
-    return impact.check(services, state, est, wave=wave)[0]
+        return impact.Report(findings=["Cannot verify contract consumers. Restore the estate and retry."])
+    return impact.check(services, state, est, wave=wave)
 
 
 def asks(services, state: ProgramState) -> Command:
@@ -242,8 +243,10 @@ def asks(services, state: ProgramState) -> Command:
     if not _wave_valid(services, state):
         return Command(goto="plan", update={"events": [
             event("asks", "migration_changed", "Recheck migration approval at G1-P before starting children.")]})
-    if blockers := _removal_findings(services, state):
+    review = _removal_review(services, state)
+    if blockers := review.findings:
         return Command(goto="g1p", update={"status": "awaiting_approval", "findings": blockers,
+                                             "impact_notes": review.notes,
                                              "events": [event("asks", "contract_blocked", "; ".join(blockers))]})
     found = sequence.check_wave(services, [_step(state, sid) for sid in wave
                                           if _step(state, sid).get("kind") != "contract"])
@@ -319,7 +322,12 @@ def wait_ready(services, state: ProgramState) -> Command:
     if res.get("status") != "success":
         return Command(goto="roll_back", update={"releases": dict(res.get("releases") or {}), "events": [
             event("wait", "release_failed", res.get("reason", ""))]})
-    return Command(goto="release_gate", update={"releases": dict(res["releases"]), "status": "releasing", "events": [
+    review = _removal_review(services, state)
+    if review.findings:
+        return Command(goto="migration_hold", update={"releases": dict(res["releases"]), "status": "releasing",
+                       "hold_reasons": review.findings, "impact_notes": review.notes})
+    return Command(goto="release_gate", update={"impact_notes": review.notes, "releases": dict(res["releases"]),
+                                                 "status": "releasing", "events": [
         event("wait", "ready", ", ".join(res["releases"].values()))]})
 
 
@@ -328,10 +336,13 @@ def release_gate(services, state: ProgramState) -> Command:
     products = list(dict.fromkeys(state["domains"][_step(state, sid)["domain"]] for sid in _wave(state)))
     releases = state.get("releases") or {}
     records, decision = [], None
+    context = ""
+    if any(_step(state, sid).get("kind") == "contract" for sid in _wave(state)):
+        context = "\n" + "\n".join(state.get("impact_notes") or [])
     for pid in products:
         packet = _gate(state, "program_release", phase="release", lane=pid, lanes=products, releases=releases,
                        summary=(f"Approving turns on, together, the flags of every release in this wave of "
-                                f"{state['program_id']}: {', '.join(releases.values())}."),
+                                f"{state['program_id']}: {', '.join(releases.values())}.{context}"),
                        approvers=lane_approvers(services.snapshot(pid).product, "release"),
                        allowed=list(RELEASE_DECISIONS))
         decision = _decide(interrupt(packet), RELEASE_DECISIONS)
@@ -344,7 +355,8 @@ def release_gate(services, state: ProgramState) -> Command:
         return Command(goto=END, update={"gate_decisions": records, "status": "dropped", "record_pr": pr, "events": [
             event("program_release", "cancelled", decision.get("feedback", ""), approver=decision["approver"]), *evs]})
     approvers = ", ".join(r["approver"] for r in records)
-    if blockers := _removal_findings(services, state):
+    review = _removal_review(services, state)
+    if blockers := review.findings:
         return Command(goto="migration_hold", update={"gate_decisions": records, "hold_reasons": blockers,
                        "events": [event("program_release", "contract_blocked", "; ".join(blockers))]})
     if not _wave_valid(services, state):
@@ -371,10 +383,11 @@ def migration_hold(services, state: ProgramState) -> Command:
         pr, evs = _record(services, state, "dropped", f"Migration stopped by {d['approver']}.")
         return Command(goto=END, update={"gate_decisions": [record], "status": "dropped",
                                         "record_pr": pr, "events": evs})
-    blockers = _removal_findings(services, state)
+    review = _removal_review(services, state)
+    blockers = review.findings
     ready = not blockers and _wave_valid(services, state)
     return Command(goto="release_gate" if ready else "migration_hold",
-                   update={"gate_decisions": [record], "hold_reasons": blockers})
+                   update={"gate_decisions": [record], "hold_reasons": blockers, "impact_notes": review.notes})
 
 
 def wait_launched(services, state: ProgramState) -> Command:
@@ -408,7 +421,8 @@ def build_program_graph(services, checkpointer=None):
     g.add_node("asks", partial(asks, services), destinations=("plan", "g1p", "wait_children"))
     g.add_node("wait_children", partial(wait_children, services), destinations=("replan", "wait_ready"))
     g.add_node("replan", partial(replan, services), destinations=("asks", END))
-    g.add_node("wait_ready", partial(wait_ready, services), destinations=("release_gate", "roll_back"))
+    g.add_node("wait_ready", partial(wait_ready, services),
+               destinations=("release_gate", "migration_hold", "roll_back"))
     g.add_node("release_gate", partial(release_gate, services), destinations=("wait_launched", "migration_hold", END))
     g.add_node("migration_hold", partial(migration_hold, services),
                destinations=("release_gate", "migration_hold", END))
