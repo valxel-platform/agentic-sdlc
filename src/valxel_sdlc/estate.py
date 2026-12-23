@@ -18,6 +18,8 @@ through the services it's handed.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 
 import yaml
@@ -128,6 +130,67 @@ def read_estate(services, workspace: str) -> dict:
             domains.append(d)
     return {**est, "workspace": est["workspace"] or workspace, "repo": ptr.full_name, "sha": sha,
             "domains": sorted(domains, key=lambda d: d["id"])}
+
+
+def component_map(est: dict) -> dict[str, str]:
+    """Use exact component membership, including split monorepos and owner edits."""
+    owners = {}
+    for d in est["domains"]:
+        components = d.get("components", [])
+        if not isinstance(components, list):
+            raise EstateError(f"Invalid component list for {d['id']}")
+        for component in components:
+            if not isinstance(component, str) or not component.strip() or component in owners:
+                raise EstateError(f"Invalid or duplicate component assignment in {d['id']}")
+            owners[component] = d["id"]
+    return owners
+
+
+def redraft_inputs(services, workspace: str, accepted: dict) -> tuple[dict, dict]:
+    """Read both the reviewed assignments and owner edits at a single Git revision."""
+    ptr = estate_of(services.settings, workspace)
+    if not ptr:
+        domains = list(accepted.get("domains", {}).values())
+        return component_map({"domains": domains}), accepted.get("catalogs", {})
+    est = read_estate(services, workspace)
+    if est["workspace"] != workspace:
+        raise EstateError("The domain map belongs to another workspace")
+    catalogs = {}
+    for d in est["domains"]:
+        path = f"{DOMAINS_DIR}/{d['id']}/catalog.yaml"
+        text = services.governance.source.read(ptr.org, ptr.repo, path, est["sha"], optional=True)
+        if text:
+            catalogs[d["id"]] = yaml.safe_load(text)
+    return component_map(est), catalogs
+
+
+def mapping_id(est: dict) -> str:
+    """Changes to program records must not invalidate the map that authorized them."""
+    data = [(d["id"], d["product"], sorted(d.get("components", [])), d.get("repos")) for d in est["domains"]]
+    return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
+
+
+def released_package(services, workspace: str, est: dict, migration: dict) -> bool:
+    """Only an exact reviewed package for this map can lift a draft's preparation hold."""
+    if est["workspace"] != workspace or mapping_id(est) != migration["map_id"]:
+        return False
+    pkg = migration["package"]
+    program = migration["program"]
+    if not all(re.fullmatch(r"[a-z0-9][a-z0-9-]*", v) for v in (program, pkg["id"])):
+        return False
+    ptr = estate_of(services.settings, workspace)
+    path = f"{PROGRAMS_DIR}/{program}/packages/{pkg['id']}.yaml"
+    try:
+        text = services.governance.source.read(ptr.org, ptr.repo, path, est["sha"], optional=True)
+        if text is None:
+            return pkg.get("status") == "released" and not pkg.get("blocked_by")
+        record = yaml.safe_load(text)
+    except (yaml.YAMLError, OSError, ValueError):
+        return False
+    if not isinstance(record, dict) or record.get("blocked_by") or record.get("status") != "released":
+        return False
+    return bool(record.get("mapping_id") == migration["map_id"] and record.get("evidence")
+                and all(record.get(k) == v for k, v in pkg.items() if k not in ("status", "blocked_by")))
 
 
 def domain_entry(services, workspace: str, domain: str) -> dict:

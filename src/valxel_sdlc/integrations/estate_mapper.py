@@ -141,13 +141,17 @@ class EstateMapperClient:
     def job(self, workspace: str, job_id: str) -> dict:
         return self._call("GET", f"/v1/jobs/{job_id}", workspace)
 
-    def draft(self, workspace: str, *, prefix: str = "", overrides: Mapping[str, str] | None = None) -> dict:
+    def draft(self, workspace: str, *, prefix: str = "", overrides: Mapping[str, str] | None = None,
+              existing: dict | None = None) -> dict:
         return self._call(
-            "POST", "/v1/estate/catalog/draft", workspace, json={"prefix": prefix, "overrides": dict(overrides or {})}
+            "POST", "/v1/estate/catalog/draft", workspace,
+            json={"prefix": prefix, "overrides": dict(overrides or {}), "existing": existing or {}}
         )
 
-    def plan(self, workspace: str, domain: str, program: str) -> dict:
-        return self._call("GET", "/v1/estate/plan", workspace, params={"domain": domain, "program": program})
+    def plan(self, workspace: str, domain: str, program: str, *, components: dict[str, str], revision: str) -> dict:
+        return self._call("POST", "/v1/estate/plan", workspace, json={
+            "domain": domain, "program": program, "components": components, "revision": revision,
+        })
 
 
 class StubEstateMapper:
@@ -175,7 +179,8 @@ class StubEstateMapper:
         except KeyError as exc:
             raise EstateMapperError("Estate Mapper answered 404: no such job") from exc
 
-    def draft(self, workspace: str, *, prefix: str = "", overrides: Mapping[str, str] | None = None) -> dict:
+    def draft(self, workspace: str, *, prefix: str = "", overrides: Mapping[str, str] | None = None,
+              existing: dict | None = None) -> dict:
         domains: dict[str, dict] = {}
         for repo in self.repos.get(workspace, []):
             org = repo.split("/", 1)[0]
@@ -195,19 +200,26 @@ class StubEstateMapper:
             )
             d["repos"].append({"repo": repo, "commit": "0" * 40})
             d["components"].append(repo)
-        catalogs = {
+        catalogs: dict[str, dict] = {
             did: {"domain": did, "components": [{"id": c, "status": "draft"} for c in d["components"]]}
             for did, d in domains.items()
         }
+        for did, cat in catalogs.items():
+            old = (existing or {}).get(did, {})
+            kept = {item["id"]: item for item in old.get("components", [])}
+            cat["components"] = [kept.get(item["id"], item) for item in cat["components"]]
+            if "capabilities" in old:
+                cat["capabilities"] = old["capabilities"]
         return {"domains": domains, "catalogs": catalogs}
 
-    def plan(self, workspace: str, domain: str, program: str) -> dict:
+    def plan(self, workspace: str, domain: str, program: str, *, components: dict[str, str], revision: str) -> dict:
         return {
-            "brief": {"program": program, "domain": domain, "path": "rebuild"},
+            "brief": {"program": program, "domain": domain, "path": "rebuild", "mapping_revision": revision},
             "packages": [
-                {"id": f"{domain}-01-skeleton", "capabilities": [f"{domain}#skeleton"], "depends_on": []},
+                {"id": f"{domain}-01-skeleton", "status": "released",
+                 "capabilities": [f"{domain}#skeleton"], "depends_on": []},
                 {
-                    "id": f"{domain}-02-core",
+                    "id": f"{domain}-02-core", "status": "released",
                     "capabilities": [f"{domain}#core"],
                     "depends_on": [f"{domain}-01-skeleton"],
                 },

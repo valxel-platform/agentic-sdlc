@@ -19,13 +19,14 @@ asking its own approvers (roadmap.graphs). Programs reach domains only through t
 from __future__ import annotations
 
 import operator
+import os
 from functools import partial
 from typing import Annotated, Any, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
 
-from ..estate import estate_pr, read_estate
+from ..estate import estate_pr, read_estate, released_package
 from ..gate_decisions import lane_approvers
 from ..graph_events import event, now
 from ..state import last
@@ -85,6 +86,12 @@ def summary(state: Any) -> str:
             needs = f" [needs: {', '.join(s['needs'])}]" if s.get("needs") else ""
             product = state["domains"].get(s["domain"], "?")
             lines.append(f"- {sid} ({s['kind']}, {s['domain']} / {product}): {s.get('what', '')}{needs}")
+            # The preparation checklist stays at the human gate, outside agent instructions.
+            if migration := s.get("migration"):
+                p = migration["package"]
+                lines.append(f"  Draft {p.get('status', 'unknown')} at {migration['revision']}: "
+                             f"{p.get('blocked_by') or ''} Checks: {p.get('readiness', [])}. "
+                             f"Acceptance: {p.get('acceptance', '')}")
     return "\n".join(lines)
 
 
@@ -134,6 +141,11 @@ def _findings(services, steps: list[dict], domains: dict[str, str], repo: str) -
 # --------------------------------------------------------------------------- nodes
 
 
+def _can_implement(services, state, est, migration) -> bool:
+    return (os.getenv("VALXEL_MIGRATION_EXECUTION") == "1"
+            and released_package(services, state["workspace"], est, migration))
+
+
 def plan(services, state: ProgramState) -> dict:
     try:
         est = read_estate(services, state["workspace"])
@@ -142,6 +154,14 @@ def plan(services, state: ProgramState) -> dict:
                 "waves": [], "architects": [], "events": [event("plan", "estate_unreadable", str(exc))]}
     domains = {d["id"]: d["product"] for d in est["domains"]}
     findings = _findings(services, state["steps"], domains, est["repo"])
+    if any("migration" in step for step in state["steps"]) and os.getenv("VALXEL_MIGRATION_EXECUTION") != "1":
+        findings.append("Preparation only. Migration execution is disabled (VALXEL_MIGRATION_EXECUTION).")
+    for step in state["steps"]:
+        migration = step.get("migration")
+        if migration and not _can_implement(services, state, est, migration):
+            p = migration["package"]
+            findings.append(f"{step['id']}: preparation only. {p.get('blocked_by') or 'Release not verified'}. "
+                            "Review the package in estate governance and retry.")
     try:
         waves = sequence.waves(state["steps"], set(state.get("shipped") or []))
     except sequence.SequenceError as exc:
@@ -159,6 +179,8 @@ def g1p(services, state: ProgramState) -> Command:
     allowed = PLAN_DECISIONS if not state.get("findings") else ("retry", "abort")
     packet = _gate(state, "g1p", findings=state.get("findings") or [],
                    preview=f"# {state['title']}\n\n{state.get('request', '')}\n\n{summary(state)}",
+                   preparation=[{"task": "Write characterization tests", **s["migration"]}
+                                for s in state["steps"] if s.get("migration")],
                    steps=state["steps"], waves=state.get("waves") or [],
                    approvers=list(state.get("architects") or []), allowed=list(allowed))
     d = _decide(interrupt(packet), allowed)
@@ -175,10 +197,21 @@ def g1p(services, state: ProgramState) -> Command:
                                         "events": [event("g1p", "approved", approver=d["approver"]), *evs]})
 
 
+def _verify_wave(services, state: ProgramState) -> None:
+    """Check again after a human wait, before any child or portfolio launch."""
+    migrations = [step["migration"] for step in state["steps"]
+                  if step["id"] in _wave(state) and "migration" in step]
+    if migrations:
+        est = read_estate(services, state["workspace"])
+        if any(not _can_implement(services, state, est, m) for m in migrations):
+            raise sequence.SequenceError("Migration approval changed. Replan before implementation or cutover.")
+
+
 def asks(services, state: ProgramState) -> dict:
     """Ask each domain of the current wave for its share: a child initiative in its product."""
     children = dict(state.get("children") or {})
     wave = _wave(state)
+    _verify_wave(services, state)
     found = sequence.check_wave(services, [_step(state, sid) for sid in wave])
     asked, events = [], []
     for sid in wave:
@@ -276,6 +309,7 @@ def release_gate(services, state: ProgramState) -> Command:
         return Command(goto=END, update={"gate_decisions": records, "status": "dropped", "record_pr": pr, "events": [
             event("program_release", "cancelled", decision.get("feedback", ""), approver=decision["approver"]), *evs]})
     approvers = ", ".join(r["approver"] for r in records)
+    _verify_wave(services, state)
     return Command(goto="wait_launched", update={
         "gate_decisions": records, "status": "launching", "approved_by": approvers,
         "events": [event("program_release", "approved", approver=approvers, lanes=products)]})

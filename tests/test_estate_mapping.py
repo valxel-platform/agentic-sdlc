@@ -396,6 +396,8 @@ def test_the_worker_backs_an_estate_with_an_approved_product_gate(tmp_path, gov_
 
 def test_a_program_takes_its_steps_from_the_estate_mappers_plan(tmp_path, gov_root):
     eng, _ = make(tmp_path, gov_root)
+    domain = gov_root / "acme-estate/estate-governance/domains/farm.yaml"
+    domain.write_text(domain.read_text() + "\ncomponents: [legacy/fields]\n")
     pid = eng.create_program(
         workspace="wrkspc-shared",
         title="Rebuild farm",
@@ -792,3 +794,76 @@ def test_a_just_created_mapping_is_listed_before_its_first_step_is_saved(tmp_pat
     eng.index.add(f"{PRODUCT_ID}-MAP-9", PRODUCT_ID, "Read the clinic's systems", 9, "mapping", "wrkspc-clinic")
     assert [r["id"] for r in eng.mapping_summaries(["wrkspc-clinic"])] == [f"{PRODUCT_ID}-MAP-9"]
     assert eng.mapping_summaries(["wrkspc-farm"]) == []
+
+
+def test_blocked_package_is_prepared_at_g1p_until_released_for_the_approved_map(tmp_path, gov_root, monkeypatch):
+    eng, svc = make(tmp_path, gov_root)
+    root = gov_root / "acme-estate/estate-governance"
+    domain = root / "domains/farm.yaml"
+    domain.write_text(domain.read_text() + "\ncomponents: [legacy/orders, legacy/fields]\n")
+    monkeypatch.setenv("VALXEL_MIGRATION_EXECUTION", "1")
+    package = {"source_commits": {"legacy/orders": "abc"}, "id": "farm-01", "status": "blocked",
+               "blocked_by": "tests missing",
+               "readiness": ["safety_net"], "contracts_to_keep": [{"consumers": ["billing"]}],
+               "acceptance": "compare outputs", "rollout": {"cohort": "5%"}}
+
+    def draft(workspace, domain, program, *, components, revision):
+        assert components == {"legacy/orders": "farm", "legacy/fields": "farm"}
+        return {"brief": {"domain": domain, "program": program, "mapping_revision": revision},
+                "packages": [package]}
+
+    monkeypatch.setattr(svc.estate_mapper, "plan", draft)
+    pid = eng.create_program(workspace="wrkspc-shared", title="Move", request="Move fields",
+                             plans=[{"domain": "farm", "program": "move"}])
+    g = gate(eng, pid, "g1p")
+    assert g["allowed"] == ["retry", "abort"] and "tests missing" in g["preview"]
+    assert g["preparation"][0]["task"] == "Write characterization tests"
+    assert g["preparation"][0]["package"]["source_commits"] == {"legacy/orders": "abc"}
+    migration = g["steps"][0]["migration"]
+    assert migration["package"] == package and not eng._state(pid).get("children")
+    file = root / "programs/move/packages/farm-01.yaml"
+    file.parent.mkdir(parents=True)
+    release = dict(package, status="released", blocked_by=None, mapping_id=migration["map_id"],
+                   evidence=["ci/check-7"])
+    for record, allowed in [(dict(release, acceptance="skip"), False), (release, True)]:
+        file.write_text(yaml.safe_dump(record))
+        eng.decide(pid, g["interrupt_id"], {"decision": "retry", "approver": "arch"})
+        g = gate(eng, pid, "g1p")
+        assert ("approve" in g["allowed"]) is allowed
+    domain.write_text(domain.read_text().replace("legacy/orders", "legacy/returns"))
+    eng.decide(pid, g["interrupt_id"], {"decision": "retry", "approver": "arch"})
+    assert "approve" not in gate(eng, pid, "g1p")["allowed"]
+    from valxel_sdlc.roadmap import programs
+
+    state = eng._state(pid)
+    with pytest.raises(sequence.SequenceError, match="approval changed"):
+        programs.asks(svc, state)
+    monkeypatch.setattr(programs, "interrupt", lambda _: {"decision": "approve", "approver": "lead"})
+    with pytest.raises(sequence.SequenceError, match="approval changed"):
+        programs.release_gate(svc, state)
+
+
+def test_remap_uses_approved_component_and_catalog(tmp_path, gov_root):
+    eng, _ = make(tmp_path, gov_root)
+    root = gov_root / "acme-estate/estate-governance/domains"
+    farm = root / "farm.yaml"
+    farm.write_text(farm.read_text() + "\ncomponents: [acme-shop/crops]\n")
+    (root / "farm").mkdir(exist_ok=True)
+    catalog = {"domain": "farm", "components": [{"id": "acme-shop/crops", "status": "approved"}]}
+    (root / "farm/catalog.yaml").write_text(yaml.safe_dump(catalog))
+    rid = eng.create_mapping(workspace="wrkspc-shared", repos=["acme-shop/crops"], prefix="acme-")
+    approve(eng, rid, "repos")
+    assert eng._state(rid)["catalogs"]["farm"] == catalog
+    assert eng._state(rid)["domains"]["farm"]["components"] == ["acme-shop/crops"]
+
+
+def test_single_domain_keeps_accepted_name_on_new_mapping(tmp_path, gov_root):
+    eng, _ = make(tmp_path, gov_root)
+    args = {"workspace": "wrkspc-new", "repos": ["acme-payments/api"]}
+    first = eng.create_mapping(**args, prefix="acme-")
+    approve(eng, first, "repos")
+    approve(eng, first, "domains")
+    second = eng.create_mapping(**args)
+    approve(eng, second, "repos")
+    assert list(eng._state(second)["domains"]) == ["payments"]
+    assert eng._state(second)["accepted"]["revision"] == first

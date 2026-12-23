@@ -805,13 +805,27 @@ class RoadmapMixin:
                 f"(valxel estate create --workspace {workspace})"
             )
         steps = sequence.steps_from(list(changes or []), list(contracts or []))
+        services = self.services
+        approved = estate.read_estate(services, workspace) if plans else {}
         for ask in plans or []:  # Estate Mapper's draft plans ({domain, program}): their packages become steps
-            if self.services.estate_mapper is None:
+            if services.estate_mapper is None:
                 raise estate.EstateError("Estate Mapper isn't set up here, so its plans can't be read")
             have = {st["id"] for st in steps}
-            more = sequence.steps_from_plan(
-                ask["domain"], self.services.estate_mapper.plan(workspace, ask["domain"], ask["program"])
+            owners = estate.component_map(approved)
+            domain, program = ask["domain"], ask["program"]
+            if approved["workspace"] != workspace or domain not in owners.values():
+                raise estate.EstateError(f"No approved component map for {domain} in {workspace}")
+            draft = services.estate_mapper.plan(
+                workspace, domain, program, components=owners, revision=approved["sha"]
             )
+            brief = draft.get("brief") or {}
+            if (brief.get("domain"), brief.get("program"), brief.get("mapping_revision")) != (
+                domain, program, approved["sha"]
+            ):
+                raise estate.EstateError("The draft does not match the requested program and approved map")
+            more = sequence.steps_from_plan(domain, draft)
+            for step in more:
+                step["migration"]["map_id"] = estate.mapping_id(approved)
             if have & {st["id"] for st in more}:
                 raise sequence.SequenceError(f"{ask['domain']}'s plan repeats a step id already in this program")
             steps += more
@@ -906,6 +920,20 @@ class RoadmapMixin:
                         log.warning("%s: rollback of %s not recorded", program_id, key, exc_info=True)
         return off
 
+    def _accepted_mapping(self, workspace: str) -> dict:
+        """Without an estate repo, only a recorded human approval can seed the next mapping."""
+        from ..roadmap.estate_mapping import PRODUCT_ID
+
+        for row in reversed(list(self._rows(PRODUCT_ID, "mapping"))):
+            if row.get("workspace") and row["workspace"] != workspace:
+                continue
+            state = self._state(row["feature_id"])
+            if (state.get("workspace") == workspace and state.get("status") == "recorded"
+                    and state.get("record", {}).get("kept") and len(state.get("domains", {})) == 1):
+                return {"domains": state["domains"], "catalogs": state.get("catalogs", {}),
+                        "revision": row["feature_id"]}
+        return {}
+
     def create_mapping(
         self,
         *,
@@ -927,11 +955,13 @@ class RoadmapMixin:
         from ..integrations.estate_mapper import EstateMapperError
         from ..roadmap.estate_mapping import PRODUCT_ID
 
+        services = self.services
+        settings = services.settings
         if not repos and estate_org:
             mode = "estate"
-            if estate.estate_of(self.services.settings, workspace) is not None:
+            if estate.estate_of(settings, workspace) is not None:
                 raise ValueError(f"{workspace} already has an estate")
-        elif self.services.estate_mapper is None:
+        elif services.estate_mapper is None:
             raise EstateMapperError("Estate Mapper isn't set up here (VALXEL_ESTATE_MAPPER_URL)")
         bad = [r for r in repos if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+", r)]
         if (not repos and mode != "estate") or bad:
@@ -968,6 +998,7 @@ class RoadmapMixin:
             "estate_repo": f"{estate_org}/{estate.DEFAULT_REPO}" if mode == "estate" else "",
             "mode": mode,
             "previous": previous or {},
+            "accepted": self._accepted_mapping(workspace) if not estate.estate_of(settings, workspace) else {},
             "status": "awaiting_scope",
         }
         self.bus.publish({"type": "feature.created", "feature_id": tid, "product_id": PRODUCT_ID})
