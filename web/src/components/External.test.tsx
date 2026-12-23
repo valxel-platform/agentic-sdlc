@@ -425,7 +425,7 @@ describe("KnowledgePanel", () => {
   it("says when what was shown could not be recorded", () => {
     render(<KnowledgePanel knowledge={{ shown: null, titles_only: [], left_out: [], unread: [] }} />);
     expect(screen.getByText(/could not be recorded/)).toBeInTheDocument();
-    expect(screen.queryByText(/were shown/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/left out for space/)).not.toBeInTheDocument();
   });
 
   it("warns of nothing when everything was read and fits", () => {

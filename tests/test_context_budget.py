@@ -173,7 +173,8 @@ def test_the_prompt_the_row_the_critic_and_the_gate_agree(ready):
         assert "Example convention" in p and "was cut to fit" not in p  # with room for both, neither gives way
     assert g4["knowledge"]["shown"] == len(row["shown"])
     assert len(g4["knowledge"]["left_out"]) == len(row["left_out"]) > 0
-    assert set(row["budget"]) == {"l4", "initial", "effective", "used", "extra", "window", "held_by", "run"}  # sizes, no content
+    # Sizes and which run, no content.
+    assert set(row["budget"]) == {"l4", "initial", "effective", "used", "extra", "window", "held_by", "run"}
 
 
 def test_what_binds_may_take_the_role_s_whole_limit_and_no_more(ready):
