@@ -87,7 +87,7 @@ def test_room_the_other_layers_leave_is_used_for_the_doer(ready):
     full = for_agent(svc, ctx_of(svc, parent_texts={"HLD": "x" * 84000}), "architect").budget
     assert empty["extra"] == 20000 and empty["held_by"] == "role"
     assert full["held_by"] in ("role", "window") and full["extra"] <= empty["extra"]
-    svc.settings.context_windows[SMALL] = 100_000
+    svc.settings.context_windows[SMALL] = 90_000
     tight = for_agent(svc, ctx_of(svc, parent_texts={"HLD": "x" * 84000}), "architect").budget
     slack = for_agent(svc, ctx_of(svc), "architect").budget
     assert tight["held_by"] == "window" and slack["held_by"] == "window" and tight["extra"] < slack["extra"]
