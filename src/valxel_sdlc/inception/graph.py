@@ -249,10 +249,16 @@ def build_inception_graph(services, checkpointer=None):
                                              "events": [event("product_gate", "approved", said,
                                                               approver=d.get("approver", ""))]})
 
-    def setup(state: InceptionState) -> dict:
+    def setup(state: InceptionState) -> dict | Command:
+        v = vision(state)
+        # A decision may have been recorded since the draft: the architect renumbers and the gate asks again.
+        if clashes := setup_mod.decision_clashes(services, v, state["architecture"]):
+            said = f"{', '.join(clashes)} recorded since this was drafted: give these decisions the next free numbers"
+            return Command(goto="plan", update={"feedback": {"plan": said}, "status": "drafting_plan",
+                                                "events": [event("setup", "decision_clash", said)]})
         approvers = ", ".join(sorted({g.get("approver", "") for g in state.get("gate_decisions") or []
                                       if g.get("decision") == "approve"}))
-        out = setup_mod.run(services, vision(state), brief=state["brief"], architecture=state["architecture"],
+        out = setup_mod.run(services, v, brief=state["brief"], architecture=state["architecture"],
                             roadmap=state["roadmap"], approved_by=approvers, thread_id=state["inception_id"],
                             research=state.get("research", ""), launch=state.get("launch") or {})
         return {"setup": out, "status": "set_up",
@@ -265,10 +271,9 @@ def build_inception_graph(services, checkpointer=None):
     g.add_node("brief_gate", brief_gate, destinations=("brief", "plan", END))
     g.add_node("plan", plan)
     g.add_node("product_gate", product_gate, destinations=("plan", "setup", END))
-    g.add_node("setup", setup)
+    g.add_node("setup", setup, destinations=("plan", END))
     g.add_edge(START, "research")
     g.add_edge("research", "brief")
     g.add_edge("brief", "brief_gate")
     g.add_edge("plan", "product_gate")
-    g.add_edge("setup", END)
     return g.compile(checkpointer=checkpointer, name="valxel_inception")

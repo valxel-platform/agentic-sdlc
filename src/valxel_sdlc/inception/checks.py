@@ -163,6 +163,7 @@ def architecture(text: str, ctx: dict) -> list[str]:
         elif not (_NUMBER.search(n["target"]) or _STANDARD.search(n["target"])):
             out.append(f"{n['id']}: needs a number, a percentile, a limit or a named standard")
     pid = ctx.get("product_id", "")
+    used = set(ctx.get("adr_ids") or ())  # an existing product's: setup must not write over a decision
     for a in formats.adrs(text):
         if not a["id"]:
             out.append(f"ADRs: '{a['line']}' isn't in the form '- ADR-{pid}-1: <decision> (alternatives: ...)'")
@@ -170,6 +171,9 @@ def architecture(text: str, ctx: dict) -> list[str]:
             out.append(f"{a['id']}: number it ADR-{pid}-<n>")
         elif "alternatives:" not in a["text"].lower():
             out.append(f"{a['id']}: say which alternatives were weighed (alternatives: ...)")
+        if a["id"] and a["id"] in used:
+            out.append(f"{a['id']} is already used: give this decision the next free number")
+        used.add(a["id"])
     from .. import capacity
 
     named = [c for c in comps if c.get("name")]

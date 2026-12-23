@@ -688,7 +688,7 @@ name it in `sdlc-config/config/knowledge.yaml`; the pipeline only sees the pack 
 architecture/
   overview.md                 the current design: context, building blocks, key flows, change log
   decisions/ADR-CLN-0001.md   one ADR per file: YAML front matter (id, title, status, repos,
-                              supersedes, superseded_by) and Context, Decision, Consequences
+                              supersedes, superseded_by) and Context, Decision, Alternatives, Consequences
 ```
 
 **What agents get.** Every design and build agent's prompt carries the accepted decisions, the
@@ -844,8 +844,9 @@ stopping writes nothing. Approving the product gate runs setup (`valxel_sdlc/inc
 
 - creates `<org>/<prefix>governance` and opens a pull request with `product.yaml` (approver teams per
   gate, `repo_prefix`, a per-feature budget), a starter constitution, `context.md`, `CODEOWNERS`,
-  `architecture/brief.md`, `architecture/product-architecture.md`, `roadmap/goals.yaml` and one file
-  per initiative with its candidate features;
+  `architecture/brief.md`, `architecture/product-architecture.md`, `architecture/overview.md`, one
+  `architecture/decisions/` file per founding ADR, `roadmap/goals.yaml` and one file per initiative
+  with its candidate features;
 - opens a pull request on the config repo (`VALXEL_CONFIG_REPO`) adding the product to
   `config/registry.yaml` (without one, the line to add is shown);
 - lists the approver teams an org admin needs to create;
