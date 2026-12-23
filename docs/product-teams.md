@@ -346,6 +346,18 @@ publish or apply those events, reviewers check VX-16, and the build fails if a n
 published or applied by any task. Services coordinate through events; a central orchestrator needs
 an ADR.
 
+**API specs in the repos that call them.** An API's contract is its `api/openapi.yaml`, approved
+at G4; the provider's controllers implement interfaces generated from it. When the HLD's
+`## Endpoints` says a repo calls an API repo, the tool writes that API's spec into the caller as
+`contracts/apis/<repo>.openapi.yaml`, with `contracts/apis/lock.yaml` naming the repo, the ref and a
+hash. The spec comes from the feature's branch when the API changes in the same feature, otherwise
+from its default branch, and is written again before review so it matches the API as built. The
+caller's contract job checks its pacts against these copies, and the provider's CI compares its spec
+with its default branch for breaking changes; neither reads another repo. At G4, a call in
+`## Flows` to an operation the API's spec doesn't have is a finding, unless `## Contracts` says that
+API changes. A caller outside the feature keeps the copy it was built against: the provider can't
+break it (`api_contracts.py`).
+
 ### Live updates, partners and the public
 
 | Role | Template | Required checks | What it is |

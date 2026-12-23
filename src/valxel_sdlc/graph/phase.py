@@ -759,6 +759,13 @@ def contracts_instruction(ctx: dict, task: dict) -> str:
     return instruction(parse_hld(ctx.get("hld_text") or "")[0], task.get("repo", ""))
 
 
+def api_specs_instruction(ctx: dict, task: dict) -> str:
+    """The specs of the APIs this repo calls, which the tool writes into it (api_contracts.py)."""
+    from ..api_contracts import instruction
+
+    return instruction(ctx.get("hld_text") or "", task.get("repo", ""), ctx.get("repos") or [])
+
+
 def schedule_instruction(ctx: dict, task: dict) -> str:
     """A job's schedule from the approved HLD, for its job.yaml (jobs.py)."""
     from ..jobs import ROLES, coder_instruction
@@ -1045,7 +1052,7 @@ def coder_tail(ctx: dict, task: dict, fix: list[str], mine: list[dict], live: bo
           + acceptance_instruction(ctx, task) + new_component_instruction(ctx, task) + security_instruction(ctx, task)
           + resources_instruction(ctx, task) + retrieval.instruction(ctx, task)
           + contracts_instruction(ctx, task) + schedule_instruction(ctx, task) + pipelines_instruction(ctx, task)
-          + integration_instruction(ctx, task) + sandbox_instruction(ctx, task)
+          + integration_instruction(ctx, task) + sandbox_instruction(ctx, task) + api_specs_instruction(ctx, task)
           + documents_instruction(ctx, task) + channels_instruction(ctx, task) + agent_tools_instruction(ctx, task)
           + eval_instruction(ctx, task)
           + access_instruction(ctx, task)
@@ -1153,7 +1160,7 @@ def build_build_subgraph(services):
         return _coded(task, ctx, attempt, mine, fail, res)
 
     def _code(task, ctx, mine, fail, payload):
-        from .. import sandbox
+        from .. import api_contracts, sandbox
         from ..datasets import parse_hld, repo_files
 
         branch = ctx.get("branch") or f"feature/{ctx['feature_id']}"
@@ -1163,6 +1170,10 @@ def build_build_subgraph(services):
             if services.github.get_file(repo=task["repo"], path=path, ref=branch) != content:
                 services.github.put_file(repo=task["repo"], branch=branch, path=path, content=content,
                                          message=f"{ctx['feature_id']} {task['id']}: data contracts")
+        # The specs of the APIs this repo calls, for its pact tests and its contract job (api_contracts.py).
+        api_contracts.sync(services.github, task["repo"], ctx.get("hld_text") or "", ctx.get("repos") or [],
+                           changed={t["repo"] for t in ctx.get("tasks") or []}, branch=branch,
+                           message=f"{ctx['feature_id']} {task['id']}: API specs it calls")
         # Its own folder: in live mode a checkout of this one repo, cloned with a token for it alone.
         with sandbox.session(services, repo=task["repo"], branch=branch) as box:
             return _code_in(task, ctx, mine, fail, payload, box)
@@ -1249,6 +1260,12 @@ def build_build_subgraph(services):
                 continue  # not ready for review, or this attempt has been reviewed
             token = telemetry.push_labels(task=tid, attempt=r.get("attempt"), repo=r["repo"])
             catalog_entry(services, ctx, r)
+            # Providers in this change set are built now: the consumer's copies are their specs as built.
+            from ..api_contracts import sync as sync_specs
+
+            refreshed = sync_specs(services.github, r["repo"], ctx.get("hld_text") or "", ctx.get("repos") or [],
+                                   changed={t["repo"] for t in ctx.get("tasks") or []}, branch=r["branch"],
+                                   message=f"{ctx['feature_id']} {tid}: API specs as their providers built them")
             # The change note puts the task's trace (ACs, files, tests) in the repo, on the branch the
             # PR merges; with stub agents it is also the commit that makes the PR possible.
             services.github.put_file(
@@ -1341,6 +1358,8 @@ def build_build_subgraph(services):
                             {"pr": pr, "score": 0.0, "approve": False, "role": r["role"], "notes": [], "performance": perf.as_dict(),
                              "weakened": weakened, "attempt": r.get("attempt"),
                              "blocking": [f"The review reply didn't fit its schema: {error}"]})
+            # The consumer was coded against an earlier spec: its contract job checks the new one.
+            reviews[tid].update({"specs_refreshed": refreshed} if refreshed else {})
             second = services.second_opinion("reviewer", product_data_class(services, ctx), reviewed_by=res.role)
             if second.role:
                 # Another model reads the same PR and rules, focused on failure modes, blind to the first verdict.
