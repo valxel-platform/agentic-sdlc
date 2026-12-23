@@ -4,6 +4,11 @@ on:
     branches: [main]
   pull_request:
 
+# Superseded PR revisions can stop. Push runs keep independent coverage and timing records.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   # What a pull request touches decides what it runs: only web/ skips the Python tests, no web/
   # skips the web build. A skipped job counts as passed for required checks. Pushes to main run
@@ -12,7 +17,11 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      actions: read
     outputs:
+      shards: ${{ steps.plan.outputs.shards }}
+      count: ${{ steps.plan.outputs.count }}
+      history: ${{ steps.history.outputs.available }}
       python: ${{ steps.paths.outputs.python }}
       web: ${{ steps.paths.outputs.web }}
     steps:
@@ -40,8 +49,37 @@ jobs:
           echo "python=$python" >> "$GITHUB_OUTPUT"; echo "web=$web" >> "$GITHUB_OUTPUT"
           echo "Python tests: $python; web build: $web"
 
-  # The Python tests in three parallel shares (tests/conftest.py --shard), each on every CPU its
-  # runner has; `test` below joins their coverage and is the required check.
+      - id: plan
+        env:
+          COUNT: 6
+        run: |
+          echo "count=$COUNT" >> "$GITHUB_OUTPUT"
+          echo "shards=$(jq -cn --argjson n "$COUNT" '[range(1; $n + 1)]')" >> "$GITHUB_OUTPUT"
+      # Resolve history once. No PR-supplied artifact can steer a different run.
+      - id: history
+        if: steps.paths.outputs.python == 'true'
+        timeout-minutes: 1
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run=$(gh run list --workflow ci.yml --branch main --event push --status success \
+            --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+          if [[ -n "$run" ]] && gh run download "$run" -n pytest-timings -D "$RUNNER_TEMP/history"; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+            echo "Using pytest timings from main run $run"
+          else
+            echo "No timing history yet. Using round-robin."
+          fi
+      - if: steps.history.outputs.available == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: shard-input
+          path: ${{ runner.temp }}/history/timings.json
+          retention-days: 1
+          overwrite: true
+
+  # One partition per runner, then xdist across its CPUs. The required test job verifies the union.
   test-shard:
     needs: changes
     if: needs.changes.outputs.python == 'true'
@@ -51,7 +89,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: ${{ fromJSON(needs.changes.outputs.shards) }}
     services:
       postgres:
         image: postgres:16-alpine
@@ -69,6 +107,10 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            pyproject.toml
+            uv.lock
       - run: pip install -e ".[dev]"
       - name: Fetch the plugins the image pins
         run: |
@@ -76,15 +118,27 @@ jobs:
           git init -q "$RUNNER_TEMP/kwp" && cd "$RUNNER_TEMP/kwp"
           git fetch -q --depth 1 https://github.com/anthropics/knowledge-work-plugins "$ref" && git checkout -q FETCH_HEAD
           echo "KNOWLEDGE_WORK_PLUGINS=$RUNNER_TEMP/kwp" >> "$GITHUB_ENV"
+      - if: needs.changes.outputs.history == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: shard-input
+          path: ${{ runner.temp }}/history
       # Each worker gets its own database (tests/conftest.py).
-      - run: pytest -n auto --shard ${{ matrix.shard }}/3 --cov=src --cov-report=
+      - run: |
+          pytest -n auto --shard ${{ matrix.shard }}/${{ strategy.job-total }} \
+            --shard-history "$RUNNER_TEMP/history/timings.json" --shard-report shard-${{ matrix.shard }} \
+            --durations=30 --cov=src --cov-report=
         env:
           VALXEL_TEST_DATABASE_URL: postgresql://valxel:valxel@localhost:5432/valxel
       - run: mv .coverage coverage-${{ matrix.shard }}.data
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-${{ matrix.shard }}
-          path: coverage-${{ matrix.shard }}.data
+          overwrite: true
+          if-no-files-found: error
+          path: |
+            coverage-${{ matrix.shard }}.data
+            shard-${{ matrix.shard }}/*.json
           retention-days: 1
       - if: matrix.shard == 1
         run: valxel demo --product CLN --fault spec=1 --revise
@@ -198,7 +252,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - run: pip install -e ".[dev]"
+      - run: pip install "pytest-cov>=6"
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
       - name: The image's requirements.lock is uv.lock's export
         run: |
@@ -209,6 +263,14 @@ jobs:
         with:
           pattern: coverage-*
           merge-multiple: true
+      - name: Verify every collected test finished once and every shard supplied coverage
+        run: python tests/ci_shards.py "${{ needs.changes.outputs.count }}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pytest-timings
+          path: timings.json
+          overwrite: true
+          retention-days: 14
       - name: Coverage of the whole suite
         run: |
           coverage combine coverage-*.data
