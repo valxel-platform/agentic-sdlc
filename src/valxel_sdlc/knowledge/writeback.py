@@ -116,35 +116,45 @@ def record_rules(services, state: dict, capability: str, merge) -> tuple[str, st
         raise RuntimeError(f"the product's rules can't be read ({'; '.join(missing)})")
     gov, src = services.settings.entry(state["product_id"]).governance, services.governance.source
     sha, have, glossary = pack["architecture"]["sha"], rules.recorded(pack), pack["architecture"]["terms"]
-    if all(r["id"] in have and have[r["id"]]["feature"] == fid for r in approved["rules"]) and all(
-            any(g["term"].casefold() == t["term"].casefold() and g["meaning"] == t["meaning"] for g in glossary)
-            for t in approved["terms"]):
+    hld = services.artifacts.load(arts["HLD"]) if arts.get("HLD") else ""
+    by = {"by": approved["by"], "at": approved["at"], "gate": approved["gate"]}
+    repos = [x["name"] for x in parse_affected_repos(hld)]
+    texts = {r["id"]: rules.render_rule(r, feature_id=fid, capabilities=[capability], repos=repos, approved=by)
+             for r in approved["rules"]}
+    old = {i: r["id"] for r in approved["rules"] for i in r["supersedes"]}
+    if (all(i in have and rules.same(text, f"rules/{i}.yaml", have[i]) for i, text in texts.items())
+            and all(i in have and have[i]["superseded_by"] == new for i, new in old.items())
+            and all(any(g["term"].casefold() == t["term"].casefold() and g["meaning"] == t["meaning"] for g in glossary)
+                    for t in approved["terms"])):
         return "rules_recorded", "Already in the record", {"merged": True}
 
     said, held = rules.parse(prd), [*approved["problems"], *rules.problems(prd, pack, fid)]
     if (said["rules"], said["terms"]) != (approved["rules"], approved["terms"]):
         held.append(f"The spec's rules aren't the ones {approved['gate'].upper()} approved")
-    old = {i: r["id"] for r in approved["rules"] for i in r["supersedes"]}
+    held += [f"{i} in the record isn't the rule that was approved" for i, text in texts.items()
+             if i in have and not rules.same(text, f"rules/{i}.yaml", have[i])]
     held += [f"{i} has changed since {old[i]} was written to replace it" if i in have else
              f"{i}, which {old[i]} replaces, isn't in the record yet" for i in old
              if i not in have or have[i]["digest"] != approved["basis"].get(i)]
     held = list(dict.fromkeys(held))
 
-    hld = services.artifacts.load(arts["HLD"]) if arts.get("HLD") else ""
-    by = {"by": approved["by"], "at": approved["at"], "gate": approved["gate"]}
-    files = {f"rules/{r['id']}.yaml": rules.render_rule(
-        r, feature_id=fid, capabilities=[capability], repos=[x["name"] for x in parse_affected_repos(hld)], approved=by)
-        for r in approved["rules"] if r["id"] not in have}
+    files = {f"rules/{i}.yaml": text for i, text in texts.items() if i not in have}
     files |= {have[i]["path"]: rules.mark_superseded(src.read(gov.org, gov.repo, have[i]["path"], sha), new)
               for i, new in old.items() if i in have and have[i]["status"] == "in_force"}
     taken = {g["term"].casefold() for g in glossary}
-    if new_terms := [{**t, "feature": fid} for t in approved["terms"] if t["term"].casefold() not in taken]:
+    first = {t["term"].casefold(): {**t, "feature": fid} for t in reversed(approved["terms"])}
+    if new_terms := [t for key, t in reversed(first.items()) if key not in taken]:
         # shortcut: rewriting glossary.yaml drops comments people put in it; keep them if anyone asks.
         files["glossary.yaml"] = rules.render_glossary(glossary + new_terms)
     if not files:
         return "rules_not_recorded", "; ".join(held)[:1000], {}
 
+    for path, content in files.items():  # nothing goes to Git that the next feature couldn't read
+        rules.parse_glossary(content) if path == "glossary.yaml" else rules.parse_rule(content, path)
+
     gh, branch = services.github, f"valxel/records/{fid}-rules"
+    # From the commit these were checked against: a change made since then conflicts instead of being undone.
+    gh.create_branch(repo=gov.full_name, branch=branch, sha=sha)
     for path, content in files.items():
         gh.put_file(repo=gov.full_name, branch=branch, path=path, content=content, message=f"{fid}: record {path}")
     body = (f"Released {fid} ({state['title']}). {approved['by'] or 'unknown'} approved these at "

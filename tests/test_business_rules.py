@@ -3,6 +3,7 @@ see them, and the release records them, unless something isn't as it was approve
 
 import os
 import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -14,6 +15,7 @@ from valxel_sdlc.agents.parse import hld_adrs
 from valxel_sdlc.config import load_settings
 from valxel_sdlc.engine import FeatureEngine
 from valxel_sdlc.evaluators.checks import run_checks
+from valxel_sdlc.graph import InvalidDecision
 from valxel_sdlc.knowledge import render, rules, select
 from valxel_sdlc.services import build_services
 
@@ -155,24 +157,160 @@ def test_rules_merge_only_as_they_were_approved(made, monkeypatch, changed, said
         assert (GOV, pr["branch"], f"rules/BR-{fid}-1.yaml") not in svc.github.files
 
 
-def test_an_unreadable_rule_shows_at_g2_and_holds_the_release_s_rules_back(made):
-    eng, svc, gov = made
+BROKEN = "architecture record rules/BR-CLN-1.yaml"
+
+
+def broken(gov):
     (gov / "rules").mkdir()
     (gov / "rules" / "BR-CLN-1.yaml").write_text("id: [")
+
+
+def accept(eng, fid, p):
+    return eng.decide(fid, p["interrupt_id"], {"decision": "approve", "approver": "maria", "accept_unread": True})
+
+
+@pytest.mark.parametrize("profile, product, gate", [("feature", "CLN", "g2"), ("express", "FARM", "g4")])
+@pytest.mark.parametrize("repaired", [False, True])
+def test_a_spec_isnt_approved_over_unread_rules_unless_someone_accepts_that(made, profile, product, gate, repaired):
+    """With the selector off, and even when the file was repaired after the spec was written and shown."""
+    eng, _, clinic = made
+    gov = clinic if product == "CLN" else clinic.parents[1] / "acme-farm" / "farm-governance"
+    broken(gov)
+    fid = eng.start(product_id=product, title="Clinic memberships", description="Staff must sign people up.",
+                    profile=profile)["feature_id"]
+    p = at(eng, fid, gate)
+    assert p["knowledge"] is None and p["rules"]["must_accept"] == [BROKEN]
+    if repaired:
+        write(gov, "BR-CLN-1")
+    with pytest.raises(InvalidDecision, match=r"rules/BR-CLN-1\.yaml"):
+        eng.decide(fid, p["interrupt_id"], {"decision": "approve", "approver": "maria"})
+    accept(eng, fid, p)
+    s = eng._state(fid)
+    assert [g["accepted_unread"] for g in s["gate_decisions"] if g.get("accepted_unread")] == [[BROKEN]]
+    assert not s["rules"]["problems"]
+
+
+def test_a_spec_handed_back_over_unread_rules_waits_for_a_person_at_release(made):
+    eng, svc, gov = made
+    broken(gov)
+    fid = start(eng)
+    g2 = at(eng, fid, "g2")
+    eng.decide(fid, g2["interrupt_id"], {"decision": "takeover", "approver": "maria", "feedback": "mine"})
+    [hb] = eng.pending(fid)
+    eng.decide(fid, hb["interrupt_id"], {"decision": "handback", "approver": "maria",
+                                         "artifact_content": hb["content"]})
+    assert f"Approved without {BROKEN}" in eng._state(fid)["rules"]["problems"][0]
+    write(gov, "BR-CLN-1")
+    v = eng.auto_drive(fid, approver="maria")
+    assert not recorded(v)[0]["merged"] and "nobody accepted" in rules_pr(svc)[0]["body"]
+
+
+def test_an_unreadable_rule_shows_at_g2_and_holds_the_release_s_rules_back(made):
+    eng, svc, gov = made
+    broken(gov)
     fid = start(eng)
     g2 = at(eng, fid, "g2")
     assert "rules/BR-CLN-1.yaml: not valid YAML" in g2["rules"]["unread"][0]
+    accept(eng, fid, g2)
     v = eng.auto_drive(fid, approver="maria")
     assert v["status"] == "done" and not rules_pr(svc)
     assert recorded(v)[0]["kind"] == "rules_not_recorded"
     assert svc.catalog.rules("CLN")  # still carried, so nobody loses sight of them
 
 
-@pytest.mark.parametrize("found", [{"new": [{}]}, {"terms": [{}]}, {"problems": ["x"]}, {"unread": ["x"]}])
+@pytest.mark.parametrize("found", [{"new": [{}]}, {"terms": [{}]}, {"problems": ["x"]}, {"unread": ["x"]},
+                                   {"must_accept": ["x"]}])
 def test_a_spec_that_sets_rules_or_couldnt_read_them_never_joins_a_batch(found):
     item = {"type": "gate", "gate": "g2", "rules": {"new": [], "terms": [], "problems": [], "unread": []}}
     assert decisions.low_risk(item, "general")[0]
     assert not decisions.low_risk({**item, "rules": {**item["rules"], **found}}, "general")[0]
+
+
+def write_from(svc, gov, branch):
+    """What main holds once the rules pull request is in."""
+    for (_, b, path), text in list(svc.github.files.items()):
+        if b == branch:
+            (gov / path).parent.mkdir(exist_ok=True)
+            (gov / path).write_text(text)
+
+
+@pytest.mark.parametrize("edit", [None, ("statement", "Something else"), ("verified_by", ["X/AC-9"]),
+                                  ("applies_to", {"repos": ["o/other"]}), ("supersedes", [])])
+def test_a_retry_succeeds_only_when_git_holds_what_was_approved(made, monkeypatch, edit):
+    from valxel_sdlc.graph.phase import capability_id
+    from valxel_sdlc.graph.spec_rules import at_release
+
+    eng, svc, gov = made
+    write(gov, "BR-CLN-1", "A patient can hold two memberships")
+    monkeypatch.setattr("valxel_sdlc.agents.templates._rule_lines", lambda ctx: [
+        f"- BR-{ctx['feature_id']}-1: {ONE} (AC-1). Supersedes BR-CLN-1", "## Terms", "- Plan: a paid membership"])
+    fid = start(eng)
+    eng.auto_drive(fid, approver="maria")
+    [pr] = rules_pr(svc)
+    write_from(svc, gov, pr["branch"])
+    mine = gov / "rules" / f"BR-{fid}-1.yaml"
+    if edit:
+        mine.write_text(yaml.safe_dump({**yaml.safe_load(mine.read_text()), edit[0]: edit[1]}, sort_keys=False))
+    before, prs = mine.read_text(), len(svc.github.prs)
+    svc.github.files.clear()
+    [e] = at_release(svc, eng._state(fid), capability_id(eng._state(fid)))
+    assert mine.read_text() == before and not svc.github.files and len(svc.github.prs) == prs
+    if edit:
+        assert e["kind"] == "rules_not_recorded" and "isn't the rule that was approved" in e["detail"]
+    else:
+        assert e["merged"] and e["detail"] == "Already in the record"
+
+
+def test_nothing_unreadable_is_written(made, monkeypatch):
+    eng, svc, _ = made
+    monkeypatch.setattr(rules, "render_rule", lambda *a, **kw: "id: BR-1\nstatus: in_force\nstatement: ''\n")
+    v = eng.auto_drive(start(eng), approver="maria")
+    assert recorded(v)[0]["kind"] == "rules_not_recorded" and not rules_pr(svc)
+
+
+def test_the_rules_branch_starts_at_the_commit_they_were_checked_against(made, monkeypatch):
+    eng, svc, _ = made
+    seen, cut = [], svc.github.create_branch
+    monkeypatch.setattr(svc.github, "create_branch", lambda **kw: seen.append(
+        (kw["sha"], [k for k in svc.github.files if k[1] == kw["branch"]])) or cut(**kw))
+    fid = start(eng)
+    eng.auto_drive(fid, approver="maria")
+    entry = svc.settings.entry("CLN").governance
+    assert seen == [(svc.governance.source.resolve(entry.org, entry.repo, entry.ref), [])]  # before any file
+
+
+def test_the_live_client_cuts_the_branch_at_that_commit(monkeypatch):
+    from valxel_sdlc.integrations.github import GitHubRest
+
+    calls, gh = [], GitHubRest.__new__(GitHubRest)
+    monkeypatch.setattr(gh, "_call", lambda *a, **kw: calls.append(a), raising=False)
+    gh.create_branch(repo="o/r", branch="valxel/x", sha="abc")
+    assert calls[-1] == ("POST", "o/r", "/git/refs", {"ref": "refs/heads/valxel/x", "sha": "abc"})
+
+
+@pytest.mark.parametrize("start_at", ["checked", "newer"])
+def test_a_term_added_meanwhile_is_never_lost(tmp_path, start_at):
+    """Why the branch starts there, with git itself: from a newer commit the older glossary would win silently."""
+    def git(*a):
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C", str(tmp_path), *a],
+                              capture_output=True, text=True, check=False)
+
+    def commit(*names):
+        (tmp_path / "glossary.yaml").write_text(rules.render_glossary(
+            [{"term": n, "meaning": f"what {n} means", "feature": ""} for n in names]))
+        git("add", "-A")
+        git("commit", "-qm", "x")
+
+    git("init", "-qb", "main")
+    commit("Member")
+    checked = git("rev-parse", "HEAD").stdout.strip()
+    commit("Member", "Theirs")
+    git("checkout", "-qb", "rules", checked if start_at == "checked" else "main")
+    commit("Member", "Ours")
+    git("checkout", "-q", "main")
+    merged = git("merge", "-q", "rules").returncode == 0
+    lost = merged and "Theirs" not in (tmp_path / "glossary.yaml").read_text()
+    assert lost is (start_at == "newer")
 
 
 def test_stopped_and_reopened_specs_take_their_rules_back(made):
@@ -254,6 +392,10 @@ HAVE = pack(rule("BR-F-3"), rule("BR-CLN-1"), rule("BR-CLN-2", status="supersede
     (f"- BR-F-1: {ONE} (AC-1). Supersedes BR-CLN-1", ""), ("- Relies on BR-CLN-1", ""), ("- Relies on BR-G-1", ""),
     ("- None: a label changes", ""), ("- None", "or why none do"), ("Free text", "or why none do"),
     ("- Something", "isn't in the form"), (f"- BR-F-1: {ONE}", "names no criterion"),
+    ("- BR-F-1: (AC-1)", "says nothing"), ("- BR-F-1: ... (AC-1). Supersedes BR-CLN-1", "says nothing"),
+    ("- None: x\n## Terms\n- Plan: a\n- plan: b", "already means 'a'"),
+    ("- None: x\n## Terms\n- Plan: a\n- plan: a", ""),
+    ("- None: x\n## Terms\n- : blank", "isn't in the form '- <term>"), ("- None: x\n## Terms\n- None", ""),
     (f"- BR-F-1: {ONE} (AC-9)", "cites AC-9, which the PRD doesn't have"),
     (f"- BR-X-1: {ONE} (AC-1)", "number a new rule BR-F-<n>"), (f"- BR-F-3: {ONE} (AC-1)", "never reused"),
     (f"- BR-F-1: {ONE} (AC-1)\n- BR-F-1: Two (AC-1)", "never reused"),

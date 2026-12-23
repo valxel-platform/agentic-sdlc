@@ -812,6 +812,8 @@ export interface SpecRules {
   more: number;
   problems: string[];
   unread: string[];
+  /** Unread sources of the rules: approving needs `accept_unread`. */
+  must_accept?: string[];
 }
 /** What a phase's agents were given of the product's record, by id. */
 export interface KnowledgeShown {

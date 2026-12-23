@@ -342,7 +342,9 @@ export function DecisionPanel({
   const [reason, setReason] = useState("");
   const [override, setOverride] = useState("");
   const [waiver, setWaiver] = useState("");
-  const mustAccept = item.knowledge?.must_accept ?? [];
+  const mustAccept = [
+    ...new Set([...(item.knowledge?.must_accept ?? []), ...(item.rules?.must_accept ?? [])]),
+  ];
   const [acceptUnread, setAcceptUnread] = useState(false);
   const [remember, setRemember] = useState(false);
   const [lesson, setLesson] = useState("");

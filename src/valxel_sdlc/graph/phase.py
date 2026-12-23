@@ -1577,7 +1577,8 @@ def make_phase_node(phase: str, services):
             if ev:
                 delta["events"].append(ev)
         if phase == "spec" and out.get("draft") and ctx.get("knowledge"):
-            delta["rules"] = {"basis": business.basis(out["draft"]["content"], ctx["knowledge"])}
+            delta["rules"] = {"basis": business.basis(out["draft"]["content"], ctx["knowledge"]),
+                              "unread": business.unread_sources(ctx["knowledge"])}
         if out.get("draft") and phase != "build":
             notes = diary.parse(out["draft"]["content"])
             delta["diaries"] = {phase: notes}

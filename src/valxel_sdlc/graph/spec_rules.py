@@ -23,13 +23,15 @@ def rules_record(services, snap) -> dict:
     return kn.collect(snap, only=("architecture", "capabilities", "features")) if kn is not None else {}
 
 
-def for_gate(services, state, pack: dict, gate: str, approvers: str, ref) -> tuple[dict, list[dict]]:
+def for_gate(services, state, pack: dict, gate: str, records: list, ref) -> tuple[dict, list[dict]]:
     """What an approval of `gate` does about the feature's rules: state to update, and its events. `pack` is
-    empty at a gate that doesn't approve the spec; `ref` is the document this gate approved."""
+    empty at a gate that doesn't approve the spec; `ref` is the document this gate approved, by `records`."""
     update, events = {}, []
     if pack:
         prd = ref if ref["kind"] == "PRD" else state["artifacts"]["PRD"]
-        approved = approve_rules(services, state, pack, prd, gate, approvers)
+        approvers = ", ".join(r["approver"] for r in records if r["decision"] in ("approve", "handback"))
+        accepted = {s for r in records for s in r.get("accepted_unread") or []}
+        approved = approve_rules(services, state, pack, prd, gate, approvers, accepted)
         update = {"rules": approved}
         if said := [f"{r['id']}: {r['statement']}" for r in approved["rules"]] + [
                 f"{t['term']}: {t['meaning']}" for t in approved["terms"]]:
@@ -48,17 +50,23 @@ def resolved_spec(services, state, ref, approver: str) -> dict:
     return {"rules": approve_rules(services, state, pack, ref, gate, approver)} if pack else {}
 
 
-def approve_rules(services, state, pack: dict, ref: dict, gate: str, approvers: str) -> dict:
+def approve_rules(services, state, pack: dict, ref: dict, gate: str, approvers: str,
+                  accepted: set[str] | frozenset[str] = frozenset()) -> dict:
     """The rules and terms this approval approves, in the catalog from now on for the product's other features.
-    `problems` keeps the release from merging them without a person."""
+    `problems` keeps the release from merging them without a person: so do sources of the rules that couldn't be
+    read and that nobody `accepted` (a spec handed back or resolved by a person isn't asked)."""
     prd, was = services.artifacts.load(ref), state.get("rules") or {}
     said = business.parse(prd)
-    readable = "rules" in (pack.get("architecture") or {})
+    missing = sorted({*business.unread_sources(pack), *(was.get("unread") or [])} - accepted)
+    problems = []
+    if missing:
+        problems.append(f"Approved without {', '.join(missing)}: it couldn't be read, and nobody accepted that")
+    if "rules" in (pack.get("architecture") or {}):
+        problems += business.problems(prd, pack, state["feature_id"])
     approved = {"rules": said["rules"], "terms": said["terms"], "by": approvers, "at": now()[:10], "gate": gate,
                 # What the writer and critic read; a rule the approver added is as it is now.
                 "basis": {**business.basis(prd, pack), **(was.get("basis") or {})},
-                "problems": (business.problems(prd, pack, state["feature_id"]) if readable else
-                             ["The product's rules couldn't be read when these were approved"])}
+                "problems": problems}
     carry_rules(services, state, approved)
     return approved
 

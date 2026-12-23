@@ -172,7 +172,7 @@ def low_risk(item: dict, data_class: str) -> tuple[bool, str]:
     if ruled.get("new") or ruled.get("terms"):
         return False, "sets business rules that later features must keep to"
     if (item.get("findings") or (item.get("knowledge") or {}).get("must_accept") or ruled.get("problems")
-            or ruled.get("unread")):
+            or ruled.get("unread") or ruled.get("must_accept")):
         return False, "the evaluators found something, or what binds the work couldn't be read"
     if item.get("score") is not None and float(item["score"]) < MIN_SCORE:
         return False, "low evaluator score"

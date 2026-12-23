@@ -398,7 +398,7 @@ def make_gate(gate: str, services):
                 update["ship"] = ship
             if said is not None:
                 update["events"].append(said)
-        ruled, said_rules = spec_rules.for_gate(services, state, rules_pack, gate, approvers, ref)
+        ruled, said_rules = spec_rules.for_gate(services, state, rules_pack, gate, records, ref)
         update |= ruled
         update["events"] += said_rules
         if gate == "g2":

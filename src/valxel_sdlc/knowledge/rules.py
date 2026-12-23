@@ -50,7 +50,8 @@ def parse_rule(text: str, path: str) -> dict:
     if not isinstance(applies, dict):
         raise ValueError("applies_to must name capabilities and repos")
     many = {k: [str(x) for x in v or []] for k, v in (
-        ("repos", applies.get("repos")), ("verified_by", raw.get("verified_by")),
+        ("repos", applies.get("repos")), ("capabilities", applies.get("capabilities")),
+        ("verified_by", raw.get("verified_by")),
         ("motivated_by", raw.get("motivated_by")), ("supersedes", raw.get("supersedes")))}
     return {"id": str(raw["id"]), "statement": str(raw["statement"]), "why": str(raw.get("why") or ""),
             "status": raw["status"], "feature": str(raw.get("feature") or ""), **many,
@@ -73,7 +74,7 @@ def parse_glossary(text: str) -> list[dict]:
 
 def parse(doc: str) -> dict:
     """What a PRD (or a product brief) says under Business rules and Terms."""
-    out: dict = {"rules": [], "relies_on": [], "none": "", "bad": [], "terms": []}
+    out: dict = {"rules": [], "relies_on": [], "none": "", "bad": [], "terms": [], "bad_terms": []}
     # A typographic hyphen in an id ('BR\u2011CLN\u20111') is a hyphen.
     for line in section(doc, "Business rules").replace("\u2010", "-").replace("\u2011", "-").splitlines():
         if (why := _WHY.match(line)) and out["rules"]:
@@ -94,9 +95,15 @@ def parse(doc: str) -> dict:
         else:
             out["bad"].append(body)
     for b in bullets(section(doc, "Terms")):
-        term, colon, meaning = b.partition(":")
-        if colon and meaning.strip() and term.strip().lower() != "none":
-            out["terms"].append({"term": term.strip(), "meaning": meaning.strip()})
+        term, meaning = (x.strip() for x in (b.partition(":")[0], b.partition(":")[2]))
+        said_before = {"term": term.casefold(), "meaning": meaning} in [
+            {**t, "term": t["term"].casefold()} for t in out["terms"]]
+        if term.lower() == "none" or said_before:
+            continue
+        if term and meaning:
+            out["terms"].append({"term": term, "meaning": meaning})
+        else:
+            out["bad_terms"].append(b)
     return out
 
 
@@ -194,6 +201,8 @@ def _new(prd: str, said: dict, pack: dict, feature_id: str) -> list[str]:
         elif i in used:
             out.append(f"{i} is already used: a rule's id is never reused")
         used.add(i)
+        if not re.search(r"\w", r["statement"]):
+            out.append(f"{i} says nothing: state the rule before its criterion")
         if not r["criteria"]:
             out.append(f"{i} names no criterion: end it with the one that shows it holds, '(AC-1)'")
         out += [f"{i} cites {c}, which the PRD doesn't have" for c in r["criteria"] if c not in criteria]
@@ -217,9 +226,14 @@ def _cited(said: dict, pack: dict, feature_id: str) -> list[str]:
 
 
 def _defined(said: dict, pack: dict, feature_id: str) -> list[str]:
-    have = terms(pack, feature_id)
-    return [f"Terms: '{t['term']}' already means '{old['meaning']}': use it with that meaning, or choose another word"
-            for t in said["terms"] if (old := have.get(t["term"].casefold())) and old["meaning"] != t["meaning"]]
+    have, out = terms(pack, feature_id), [f"Terms: {b!r} isn't in the form '- <term>: <meaning>'"
+                                          for b in said["bad_terms"]]
+    for t in said["terms"]:
+        old = have.setdefault(t["term"].casefold(), t)  # so two meanings in this PRD clash too
+        if old["meaning"] != t["meaning"]:
+            out.append(f"Terms: '{t['term']}' already means '{old['meaning']}': use it with that meaning, or "
+                       "choose another word")
+    return out
 
 
 def basis(prd: str, pack: dict) -> dict[str, str]:
@@ -244,7 +258,16 @@ def view(prd: str, pack: dict, state) -> dict:
             "relies_on": [row(i) for i in said["relies_on"]], "terms": said["terms"], "none": said["none"],
             "closest": [row(r["id"]) for r in near[:8]], "more": max(0, len(near) - 8),
             "problems": problems(prd, pack, fid) if "rules" in (pack.get("architecture") or {}) else [],
-            "unread": unread(pack)}
+            "unread": unread(pack),
+            # Approving without having read these takes saying so, whatever the selector (engine.decide).
+            "must_accept": sorted({*unread_sources(pack), *((state.get("rules") or {}).get("unread") or [])})}
+
+
+def unread_sources(pack: dict) -> list[str]:
+    """Which sources of the rules couldn't be read, named as the knowledge selector names them."""
+    arch = pack.get("architecture") or {}
+    return [k for k in ("architecture", "capabilities") if k in (pack.get("errors") or {})] + [
+        f"architecture record {u['path']}" for u in arch.get("unreadable") or []]
 
 
 def unread(pack: dict) -> list[str]:
@@ -269,6 +292,12 @@ def render_rule(r: dict, *, feature_id: str, capabilities: list[str], repos: lis
                   **({"motivated_by": r["motivated_by"]} if r.get("motivated_by") else {}),
                   **({"feature": feature_id} if feature_id else {}), "approved": approved,
                   "supersedes": r.get("supersedes") or [], "superseded_by": ""})
+
+
+def same(approved: str, path: str, have: dict) -> bool:
+    """Whether the recorded rule is the approved one. A later feature may have superseded it since."""
+    ours = parse_rule(approved, path)
+    return all(ours[k] == have[k] for k in ours if k not in ("digest", "path", "status", "superseded_by"))
 
 
 def mark_superseded(text: str, by: str) -> str:

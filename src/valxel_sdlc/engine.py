@@ -758,8 +758,8 @@ class FeatureEngine(WatchingMixin, RoadmapMixin, OperationsMixin, CostsMixin, Re
         return self.view(feature_id)
 
     def _unread(self, item: dict, d: dict) -> None:
-        """Approving work done without the decisions or contracts that bind it takes saying so (ADR 0019)."""
-        missing = (item.get("knowledge") or {}).get("must_accept") or []
+        """Approving work done without the rules, decisions or contracts that bind it takes saying so (ADR 0019)."""
+        missing = sorted({s for k in ("knowledge", "rules") for s in (item.get(k) or {}).get("must_accept") or []})
         accepted = d.pop("accept_unread", False)
         if d["decision"] != "approve" or not missing:
             return

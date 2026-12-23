@@ -709,7 +709,8 @@ to; one that names no repo applies to the whole product.
 - **After release the tool writes and merges the files.** If anything isn't as it was approved (a rule it replaces
   has changed, an id or a term is taken), the pull request says why and waits for a person.
 - **To change one yourself**, open a pull request on the file; never give an id a new meaning. A file the tool
-  can't read is named at G2, and new rules aren't recorded until it is fixed.
+  can't read is named at G2, approving takes accepting that (recorded with the decision), and new rules aren't
+  recorded until it is fixed.
 - A hotfix sets no rules. A new product's first ones come from its brief.
 
 **What agents get.** Every design and build agent's prompt carries the business rules and
