@@ -12,7 +12,7 @@ RUN npm run build
 # (sdlc-config's config/plugins.yaml), so moving it goes through the release evals; this default must name
 # the same commit (tests/test_plugins.py checks), and CI builds with the config's. CI also checks
 # that every skill the phases name is in them.
-FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS plugins
+FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS plugins
 ARG KNOWLEDGE_WORK_PLUGINS_REF=e605d8ddbfb688da57dfaaceebd93f12a64ef1d3
 ADD --keep-git-dir=false https://github.com/anthropics/knowledge-work-plugins.git#${KNOWLEDGE_WORK_PLUGINS_REF} /upstream
 COPY plugins /src/plugins
@@ -22,7 +22,7 @@ RUN /src/plugins/prepare.sh /upstream /src/plugins/valxel /plugins \
  && echo "${KNOWLEDGE_WORK_PLUGINS_REF}" > /plugins/REF
 
 # Stage 3: OpenAI's Codex CLI, for roles that run on the codex runtime (models.yaml).
-FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS codex
+FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS codex
 ARG CODEX_VERSION=0.167.0
 # The download must match this checksum (moving the version moves both, by pull request).
 ADD --checksum=sha256:9d64836106d5b374e90ee4454c7ebcde7ca7106558bd7e41a34b9f26ebda251a \
