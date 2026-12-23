@@ -15,6 +15,7 @@ from . import lessons
 from .agents import PHASE_SPECS
 from .agents.context import build_layers, skills_dir_of
 from .gateway import CallTags, ProviderUnavailable
+from .knowledge import selector as knowledge
 from .runtime import AgentResult, AgentTask
 
 log = logging.getLogger(__name__)
@@ -38,11 +39,16 @@ def call_agent(services, *, role: str, phase: str, ctx: dict, skills: tuple[str,
     learned = lessons.instruction(snap.lessons, phase) if role not in NO_LESSON_ROLES else ""
     if learned:  # what people taught earlier features of this product, for this phase
         tail = f"{tail}\n\n{learned}"
+    chosen = knowledge.for_agent(services, ctx, role)
+    if chosen is not None and ctx.get("budget_remaining_usd") is not None:  # a feature's run, not an eval's replay
+        knowledge.keep(services, chosen, ctx, phase=phase, role=role)
     variant = ctx.get("config_variant", "")  # a canary feature's agents run with the candidate config
     layers = build_layers(
         role=role, skills=skills, constitution=snap.constitution, product=product,
         parent_texts=ctx.get("parent_texts", {}), tail=tail, product_context=snap.product_context,
-        design_knowledge=ctx.get("knowledge_text", ""), skills_dir=skills_dir_of(services, variant),
+        design_knowledge=ctx.get("knowledge_text", "") if chosen is None else "",
+        selected=chosen.text if chosen else "",
+        skills_dir=skills_dir_of(services, variant),
         caps=services.settings.context_caps,
     )
     for layer, note in (layers.meta.get("trimmed") or {}).items():
@@ -113,10 +119,21 @@ def handoff_text(services, session: dict | None) -> str:
 
 
 def run_agent(services, *, role: str, product_id: str, thread_id: str, phase: str, skills: tuple[str, ...],
-              tail: str, stub_text: str, max_tokens: int = 3000):
+              tail: str, stub_text: str, max_tokens: int = 3000, about: dict | None = None):
+    """`about` ({"title", "description", "repo"}): what the work is, for an agent that should see the
+    product's record; a source that can't be read is named, and never stops the work."""
     snap = services.snapshot(product_id)
+    chosen = None
+    if about and knowledge.enabled(services):
+        ctx = {"product_id": product_id, "feature_id": thread_id, "title": about["title"],
+               "description": about.get("description", ""), "knowledge_task": {"repo": about.get("repo") or ""},
+               "knowledge": services.knowledge.collect(snap)}
+        chosen = knowledge.for_agent(services, ctx, role)
+        if chosen is not None:
+            knowledge.keep(services, chosen, ctx, phase=phase, role=role)
     layers = build_layers(role=role, skills=skills, constitution=snap.constitution, product=snap.product,
                           parent_texts={}, tail=tail, product_context=snap.product_context,
+                          selected=chosen.text if chosen else "",
                           skills_dir=skills_dir_of(services), caps=services.settings.context_caps)
     tags = CallTags(product_id=product_id, feature_id=thread_id, phase=phase, role=role,
                     data_class=snap.product.data_class, workspace=snap.product.workspace, prompt_version=f"{phase}@1")

@@ -108,6 +108,9 @@ def _create_engine_from_env() -> tuple[FeatureEngine, Any]:
         from ..confidence import PostgresOutcomeStore
 
         services.gate_outcomes = PostgresOutcomeStore(pool)
+        from ..knowledge.selector import PostgresSelectionStore
+
+        services.knowledge_selections = PostgresSelectionStore(pool)
         from ..lessons import PostgresLessonStore
 
         services.lessons = PostgresLessonStore(pool)

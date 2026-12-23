@@ -29,6 +29,8 @@ def cap_tokens(text: str) -> int:
     return -(-len(text) * 2 // 7) if text else 0
 
 
+NOTE_TOKENS = 60  # room for the note saying what a cut left out
+
 _HEADING = re.compile(r"(?m)^(?=#{1,3} )")
 
 
@@ -40,7 +42,7 @@ def fit(text: str, cap: int, label: str) -> tuple[str, str]:
     if not cap or cap_tokens(text) <= cap:
         return text, ""
     chunks = [c for c in _HEADING.split(text) if c]
-    budget = cap - 60  # room for the note
+    budget = cap - NOTE_TOKENS
     kept, left = [], []
     for c in chunks:
         if not left and cap_tokens("".join(kept) + c) <= budget:

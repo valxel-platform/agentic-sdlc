@@ -696,6 +696,14 @@ current API versions and operations, live and in-flight capabilities, and the ov
 in size with decisions first. Design knowledge is read at the governance repo's current head, not
 the feature's pin, so it is current; the constitution stays pinned.
 
+**With `selector: on`** in `knowledge.yaml` (off by default, ADR 0019), each agent gets the records its work
+needs instead of the first 12,000 characters. The accepted decisions on the repos it touches and the APIs it
+changes are always there, at least by title. The rest is ranked by words and repos shared with the request,
+with a minimum for each kind. The prompt and the gate name what was left out and what couldn't be read. If
+the decisions that bind the work don't fit even as titles, the phase stops and asks a person. The architect
+also answers for every accepted decision on a repo it changes: cited under `## Builds on`, or
+`- ADR-x doesn't apply: <why>`, which G4 shows.
+
 **The design check (before G4).** An HLD must:
 - list the ADRs it builds on in `## Builds on` (or `- None: <why>`); each must exist and be accepted,
   not superseded;

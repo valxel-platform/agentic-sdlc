@@ -115,6 +115,11 @@ def critique(services, *, phase: str, rubric_skills: tuple[str, ...], content: s
            "concern you can't tie to the document goes in notes, not as an unmet item)."
            "\n\nChecklist:\n" + rubrics.as_text(items) + "\n\n" + structured.instruction(structured.CriticReply)
            + "\n\nThe document:\n" + untrusted.wrap(f"{phase}-document", content))
+    from ..agents import PHASE_SPECS
+    from ..knowledge.selector import for_agent
+
+    # What the writer was shown, so the critic can tell a design that ignores it.
+    shown = for_agent(services, ctx, PHASE_SPECS[phase].role) if phase in PHASE_SPECS else None
     tags = CallTags(
         product_id=ctx["product_id"], feature_id=ctx["feature_id"], phase=phase, role=role,
         data_class=product.data_class, workspace=product.workspace,
@@ -125,6 +130,7 @@ def critique(services, *, phase: str, rubric_skills: tuple[str, ...], content: s
         variant = ctx.get("config_variant", "")
         layers = build_layers(role="critic", skills=rubric_skills, constitution=snap.constitution, product=product,
                               product_context=snap.product_context, parent_texts=ctx.get("parent_texts", {}), tail=tail,
+                              selected=shown.text if shown else "",
                               skills_dir=skills_dir_of(services, variant), caps=services.settings.context_caps)
         runtime = services.runtime_for(role, variant) if variant else services.runtime_for(role)
         res = runtime.run(AgentTask(

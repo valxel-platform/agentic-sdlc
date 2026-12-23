@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import {
   api,
   type DesignReview,
+  type KnowledgeShown,
   type SimilarItem,
   type Diagram,
   type Feature,
@@ -270,6 +271,35 @@ export function SimilarList({ items }: { items: SimilarItem[] }) {
   );
 }
 
+/** What the agents of this phase were shown of the product's record, and what they weren't. */
+export function KnowledgePanel({ knowledge: k }: { knowledge: KnowledgeShown }) {
+  return (
+    <div>
+      {k.unread.length > 0 && (
+        <p>
+          <span className="chip stop">Not read</span> The agents worked without: {k.unread.join(", ")}.
+          Approving accepts that.
+        </p>
+      )}
+      <details>
+        <summary>
+          The agents were shown {k.shown} records from this product; {k.left_out.length} left out for space
+        </summary>
+        {k.titles_only.length > 0 && <p className="small">By title only: {k.titles_only.join(", ")}</p>}
+        {k.left_out.length > 0 && (
+          <ul className="plain-list small">
+            {k.left_out.map((r) => (
+              <li key={`${r.kind} ${r.id}`}>
+                {r.id} <span className="muted">({r.kind})</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </details>
+    </div>
+  );
+}
+
 /** G4: the design against what the product already has, read from its architecture record and repos. */
 export function DesignReviewPanel({ review }: { review: DesignReview }) {
   const record = review.record?.repo
@@ -340,6 +370,20 @@ export function DesignReviewPanel({ review }: { review: DesignReview }) {
                 {review.related.map((a) => (
                   <li key={a.id}>
                     <strong>{a.id}</strong> {a.title}
+                  </li>
+                ))}
+              </ul>
+            </dd>
+          </>
+        )}
+        {(review.not_applicable ?? []).length > 0 && (
+          <>
+            <dt>Doesn&apos;t apply</dt>
+            <dd>
+              <ul className="plain-list">
+                {review.not_applicable?.map((a) => (
+                  <li key={a.id}>
+                    <strong>{a.id}</strong> {a.title}: {a.why}
                   </li>
                 ))}
               </ul>

@@ -66,6 +66,29 @@ def test_each_workspace_sees_only_its_rows_and_an_unscoped_query_sees_none(tenan
 
 
 @needs_db
+def test_what_agents_were_shown_stays_in_its_workspace(tenant_dsn, settings):
+    import psycopg
+
+    from valxel_sdlc.engine import PostgresIndex
+    from valxel_sdlc.knowledge.selector import PostgresSelectionStore
+
+    row = {"product_id": "CLN", "feature_id": "CLN-FEAT-1", "phase": "plan", "role": "planner", "task": "",
+           "commit": "", "shown": [{"id": "ADR-1", "kind": "decision", "full": True}], "left_out": [], "unread": []}
+    with _pool(tenant_dsn) as pool:
+        with bound(PLATFORM):
+            PostgresIndex(pool)
+            store = PostgresSelectionStore(pool)
+            assert tenancy.apply(pool, settings.registry, enforce=True)["valxel_knowledge_selections"] == "on"
+        with bound(CLINIC):
+            store.add(row)
+            assert len(store.rows("CLN-FEAT-1")) == 1
+        with bound(DENTAL):
+            assert store.rows("CLN-FEAT-1") == []
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                store.add(row)
+
+
+@needs_db
 def test_turning_it_off_opens_the_tables_again(tenant_dsn, settings):
     from valxel_sdlc.engine import PostgresIndex
 
