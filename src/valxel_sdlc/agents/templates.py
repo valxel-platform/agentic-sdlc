@@ -73,6 +73,15 @@ def _instrumentation_lines(ctx: dict) -> list[str]:
             "properties: source, duration_ms"]
 
 
+def _rule_lines(ctx: dict) -> list[str]:
+    """Stub judgement: 'must', 'only' or 'at most' in the request states a rule; a live agent decides."""
+    said = " ".join((ctx.get("description") or "").split())
+    rule = next((s for s in re.split(r"(?<=[.!?])\s+", said) if re.search(r"\b(must|only|at most)\b", s, re.I)), "")
+    if not rule:
+        return ["- None: the request states no rule beyond its acceptance criteria"]
+    return [f"- BR-{ctx['feature_id']}-1: {rule[:300].rstrip('.')} (AC-1)", "    why: the request says so"]
+
+
 def spec(ctx: dict, defective: bool) -> str:
     title = ctx["title"]
     if defective:
@@ -92,6 +101,7 @@ def spec(ctx: dict, defective: bool) -> str:
         "", "## Non-functional requirements",
         f"- NFR-1 (performance, G1): {title} answers 95% of requests within 500 ms at the expected peak",
         f"- NFR-2 (accessibility, G1): {title} meets WCAG 2.1 AA (keyboard path, labels, 4.5:1 contrast)",
+        "", "## Business rules", *_rule_lines(ctx),
         "", "## Instrumentation", *_instrumentation_lines(ctx),
         "", "## Constitution articles", "- VX-5", f"- {product_article}",
     ]
@@ -233,6 +243,8 @@ def architecture(ctx: dict, defective: bool) -> str:
         (f"- ADR-{ctx['feature_id']}-1: Start {provider} with a versioned API (/api/v1) for {ctx['title'].lower()}"
          if not ctx["repos"] else
          f"- ADR-{ctx['feature_id']}-1: Extend the {provider} API with a versioned endpoint (expand, then contract)"),
+        "    alternatives: change the existing endpoint in place, which breaks its callers",
+        "    consequences: callers move when they are ready; the old version is retired later",
     ]
     if new:
         lines.append(f"- ADR-{ctx['feature_id']}-2: Create {new['name']} as its own service: it has its own data, "
@@ -409,7 +421,7 @@ def _resource_lines(ctx: dict, repos: list[dict], provider: str, lines: list[str
                    f"  writes: {owner}; reads: {', '.join(workers)}")
         adrs.append(f"- ADR-{ctx['feature_id']}-R{i}: Keep {name} in {label} ({kind}): the request needs it and the "
                     "platform defaults don't serve that access pattern")
-    at = lines.index("## ADRs") + 2 if "## ADRs" in lines else len(lines)
+    at = lines.index("## ADRs") + 1 if "## ADRs" in lines else len(lines)
     lines[at:at] = adrs
     return out
 

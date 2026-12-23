@@ -1,6 +1,7 @@
 """After a production release, propose the feature's decisions to the product's architecture
-record. The tool opens a pull request in the governance repo; people merge it. Until it merges,
-the capability catalog carries the decisions, so other features already see them."""
+record, and record the business rules and terms its spec's gate approved. For the decisions the tool
+opens a pull request in the governance repo; people merge it. Until it merges, the capability catalog
+carries the decisions, so other features already see them."""
 
 from __future__ import annotations
 
@@ -60,8 +61,9 @@ def propose_record_update(services, state: dict, hld: str, design: dict) -> dict
             {"id": a["id"], "title": a["title"].split(" (", 1)[0][:120], "status": "accepted", "date": today,
              "repos": repos, "supersedes": [a["supersedes"]] if a.get("supersedes") else [],
              "feature": state["feature_id"]},
-            context=f"{state['title']}. {state.get('description', '')}".strip(),
-            decision=a["title"], consequences=consequences)
+            context=a.get("context") or f"{state['title']}. {state.get('description', '')}".strip(),
+            decision=a["title"], alternatives=a.get("alternatives", ""),
+            consequences="\n\n".join(x for x in (a.get("consequences"), consequences) if x))
         old = existing.get(a.get("supersedes") or "")
         if old and old["status"] != "superseded":
             files[old["path"]] = mark_superseded(src.read(gov.org, gov.repo, old["path"], sha) or "", a["id"])
@@ -96,3 +98,65 @@ def propose_record_update(services, state: dict, hld: str, design: dict) -> dict
     pr = gh.open_pr(repo=gov.full_name, branch=branch, title=f"{state['feature_id']}: record architecture decisions",
                     body=body, files=sorted(files), labels=["valxel", "architecture"])
     return {"url": pr["url"], "files": sorted(files)}
+
+
+def record_rules(services, state: dict, capability: str, merge) -> tuple[str, str, dict]:
+    """The rules and terms approved with the spec, into rules/ and glossary.yaml. The gate was the review, so
+    the pull request merges at once (`merge`: records.merge_now), unless something isn't as it was approved:
+    then a person decides it.
+    Returns the event's kind, detail and fields."""
+    from ..agents.parse import parse_affected_repos
+    from . import rules
+
+    approved, fid, arts = state["rules"], state["feature_id"], state.get("artifacts") or {}
+    prd = services.artifacts.load(arts["PRD"])
+    pack = services.knowledge.collect(services.feature_snapshot(state),
+                                      only=("architecture", "capabilities", "features"))
+    if missing := rules.unread(pack):
+        raise RuntimeError(f"the product's rules can't be read ({'; '.join(missing)})")
+    gov, src = services.settings.entry(state["product_id"]).governance, services.governance.source
+    sha, have, glossary = pack["architecture"]["sha"], rules.recorded(pack), pack["architecture"]["terms"]
+    if all(r["id"] in have and have[r["id"]]["feature"] == fid for r in approved["rules"]) and all(
+            any(g["term"].casefold() == t["term"].casefold() and g["meaning"] == t["meaning"] for g in glossary)
+            for t in approved["terms"]):
+        return "rules_recorded", "Already in the record", {"merged": True}
+
+    said, held = rules.parse(prd), [*approved["problems"], *rules.problems(prd, pack, fid)]
+    if (said["rules"], said["terms"]) != (approved["rules"], approved["terms"]):
+        held.append(f"The spec's rules aren't the ones {approved['gate'].upper()} approved")
+    old = {i: r["id"] for r in approved["rules"] for i in r["supersedes"]}
+    held += [f"{i} has changed since {old[i]} was written to replace it" if i in have else
+             f"{i}, which {old[i]} replaces, isn't in the record yet" for i in old
+             if i not in have or have[i]["digest"] != approved["basis"].get(i)]
+    held = list(dict.fromkeys(held))
+
+    hld = services.artifacts.load(arts["HLD"]) if arts.get("HLD") else ""
+    by = {"by": approved["by"], "at": approved["at"], "gate": approved["gate"]}
+    files = {f"rules/{r['id']}.yaml": rules.render_rule(
+        r, feature_id=fid, capabilities=[capability], repos=[x["name"] for x in parse_affected_repos(hld)], approved=by)
+        for r in approved["rules"] if r["id"] not in have}
+    files |= {have[i]["path"]: rules.mark_superseded(src.read(gov.org, gov.repo, have[i]["path"], sha), new)
+              for i, new in old.items() if i in have and have[i]["status"] == "in_force"}
+    taken = {g["term"].casefold() for g in glossary}
+    if new_terms := [{**t, "feature": fid} for t in approved["terms"] if t["term"].casefold() not in taken]:
+        # shortcut: rewriting glossary.yaml drops comments people put in it; keep them if anyone asks.
+        files["glossary.yaml"] = rules.render_glossary(glossary + new_terms)
+    if not files:
+        return "rules_not_recorded", "; ".join(held)[:1000], {}
+
+    gh, branch = services.github, f"valxel/records/{fid}-rules"
+    for path, content in files.items():
+        gh.put_file(repo=gov.full_name, branch=branch, path=path, content=content, message=f"{fid}: record {path}")
+    body = (f"Released {fid} ({state['title']}). {approved['by'] or 'unknown'} approved these at "
+            f"{approved['gate'].upper()} on {approved['at']}.\n\n"
+            + "\n".join([f"- {r['id']}: {r['statement']}"
+                         + (f" (supersedes {', '.join(r['supersedes'])})" if r["supersedes"] else "")
+                         for r in approved["rules"]] + [f"- {t['term']}: {t['meaning']}" for t in approved["terms"]])
+            + ("\n\nNot merged by the tool, because:\n" + "\n".join(f"- {h}" for h in held) if held else ""))
+    pr = gh.open_pr(repo=gov.full_name, branch=branch, title=f"{fid}: record business rules", body=body,
+                    files=sorted(files), labels=["valxel", "rules"])
+    status, pr = ("open", pr) if held else merge(gh, gov.full_name, pr, approved["by"])
+    waits = "; ".join(held) or pr.get("why", "")
+    return ("rules_recorded", f"{len(files)} files to {gov.full_name}"
+            + ("" if status == "merged" else f"; the pull request waits for a person ({waits})")[:1000],
+            {"url": pr["url"], "files": sorted(files), "merged": status == "merged"})

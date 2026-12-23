@@ -11,7 +11,9 @@ from ..state import FeatureState
 from ..trace_links import deployed_image
 from .. import lessons, profiles, separation
 from ..independent_review import for_feature as independent_reviews
+from ..knowledge import rules as business
 from ..knowledge.selector import at_gate
+from . import spec_rules
 from .phase import capability_id, design_knowledge, event, gates_status, now, touched_lanes
 from .briefs import hotfix_approvers
 from .infra import _alarms_firing, _apply_capacity, _build_cost, _capacity_change, aws_plan, aws_summary, bind_resource, env_for, oc_target
@@ -96,6 +98,9 @@ def make_gate(gate: str, services):
         # overrides, the contract changes from the versions actually merged, related decisions it
         # doesn't mention, and other approved designs in flight that change the same APIs.
         review = design_review_for(services, snap, ref, state) if gate == "g4" and ref else None
+        # Approving the spec approves its business rules: at G2, or at G4 when there is no G2.
+        prd = (state.get("artifacts") or {}).get("PRD")
+        rules_pack = spec_rules.rules_record(services, snap) if prd and gate == spec_rules.rules_gate(state) else {}
 
         # A feature in a release train is approved with its train: it waits here until the train's
         # release gate decides, then promotes like any approved G6 (a cancelled train falls back to G6).
@@ -207,6 +212,9 @@ def make_gate(gate: str, services):
                 "aws_access": (_aws_access(services.artifacts.load(ref))
                                if gate == "g4" and ref and lane_id == state["product_id"] else []),
                 "design_review": review,
+                "rules": (business.view(human if human is not None and kind == "PRD" else services.artifacts.load(prd),
+                                        rules_pack, state)
+                          if rules_pack and lane_id == state["product_id"] else None),
                 # What the phase's agents had in front of them, and what was left out (ADR 0019).
                 "knowledge": at_gate(services, state, phase, PHASE_SPECS[phase].role),
                 # G6 sees each screen built in staging beside the mockup G3 approved (valxel_sdlc.screens).
@@ -332,6 +340,8 @@ def make_gate(gate: str, services):
                         # the rewriter here, and remembers them for later rounds of this phase.
                         d = normalize(interrupt({
                             **packet, "rewritten_by": hb["approver"], "preview": mine[:2000],
+                            **({"rules": business.view(mine, rules_pack, state)}
+                               if rules_pack and kind == "PRD" else {}),
                             "allowed": ["approve", "abort"],
                             "separation": f"{hb['approver']} rewrote this document: another approver approves it.",
                         }), ("approve", "abort"))
@@ -388,6 +398,9 @@ def make_gate(gate: str, services):
                 update["ship"] = ship
             if said is not None:
                 update["events"].append(said)
+        ruled, said_rules = spec_rules.for_gate(services, state, rules_pack, gate, approvers, ref)
+        update |= ruled
+        update["events"] += said_rules
         if gate == "g2":
             # G2 settles whether UX design runs: the creation-time judgement, or what the approver said.
             said = next((r.get("ui") for r in [d] if r.get("ui") is not None), None)
@@ -868,6 +881,9 @@ def make_escalation(phase: str, services):
             # Approvals build has now undone didn't hold: the confidence record counts them as misses.
             services.gate_outcomes.missed(state["feature_id"], REOPEN_UNDOES[d["decision"]],
                                           f"reopened from build: {d['decision']}")
+        if d["decision"] == "spec" and state.get("rules"):  # its rules aren't approved any more
+            spec_rules.carry_rules(services, state, {})
+            update["rules"] = {}
         if d["decision"] in REOPEN:  # build found the approved design wrong: back to that document
             return Command(goto=d["decision"], update=update | reopen(state, d["decision"], esc, d) | {
                 "events": [event(f"escalate_{phase}", "reopened", d["feedback"], approver=d["approver"],
@@ -892,6 +908,9 @@ def make_escalation(phase: str, services):
             return Command(goto=spec.gate, update=update)
         if spec.gate:  # the human's resolution stands in for the gate approval
             update["approvals"] = {spec.gate: True}
+            if phase == "spec":
+                update |= spec_rules.resolved_spec(
+                    services, state, (update.get("artifacts") or state["artifacts"]).get("PRD"), d["approver"])
             if phase == "spec" and "g2" in profiles.get(state.get("profile")).skips_gates:
                 return Command(goto="architecture", update=update)  # express: G4 reviews the spec too
             return Command(goto=approve_target(spec.gate, state), update=update)

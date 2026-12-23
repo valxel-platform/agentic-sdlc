@@ -19,6 +19,7 @@ Every step is safe to repeat; a failure is recorded and the rest carries on.
 from __future__ import annotations
 
 import os
+import re
 from datetime import datetime, timezone
 
 import yaml
@@ -202,6 +203,16 @@ def recorded_decisions(services, product_id: str) -> set[str]:
     return taken
 
 
+def recorded_rules(services, product_id: str) -> dict[str, dict]:
+    """An existing product's rules. Raises when one can't be read: its number must not be given out again."""
+    from ..knowledge.rules import parse_rule
+
+    gov, src = services.settings.entry(product_id).governance, services.governance.source
+    sha = src.resolve(gov.org, gov.repo, gov.ref)
+    return {r["id"]: r for path in src.list(gov.org, gov.repo, "rules", sha) if path.endswith((".yaml", ".yml"))
+            for r in [parse_rule(src.read(gov.org, gov.repo, path, sha) or "", path)]}
+
+
 def decision_clashes(services, vision: Vision, architecture: str) -> list[str]:
     """Founding ADRs whose number the product's record has taken, read again just before setup writes."""
     if not vision.existing:
@@ -227,6 +238,20 @@ def decision_files(architecture: str) -> dict[str, str]:
     return out
 
 
+def rule_files(brief: str, approved_by: str, have: dict[str, dict] | None = None) -> dict[str, str]:
+    """The rules the brief states, as BR-<product id>-<n>, numbered after the ones the product has (`have`)."""
+    from ..knowledge.rules import render_rule
+
+    pid, have = ids(brief)["product_id"], have or {}
+    stated = {" ".join(r["statement"].split()).rstrip(".") for r in have.values()}
+    n = max((int(m[1]) for i in have if (m := re.fullmatch(rf"BR-{pid}-(\d+)", i))), default=0)
+    new = [b.rstrip(".") for b in formats.bullets(brief, "Business rules") if not b.lower().startswith("none")]
+    return {f"rules/BR-{pid}-{k}.yaml": render_rule(
+        {"id": f"BR-{pid}-{k}", "statement": b}, feature_id="", capabilities=[], repos=[],
+        approved={"by": approved_by, "at": _today(), "gate": "product"})
+        for k, b in enumerate([b for b in dict.fromkeys(new) if b not in stated], n + 1)}
+
+
 def overview_md(vision: Vision, architecture: str) -> str:
     """The current design, as features first read it. Each release logs its changes here (knowledge.writeback)."""
     from ..agents.parse import section
@@ -238,7 +263,8 @@ def overview_md(vision: Vision, architecture: str) -> str:
 
 
 def governance_files(vision: Vision, brief: str, architecture: str, roadmap: str, approved_by: str,
-                     research: str = "", plat: dict | None = None, launch: dict | None = None) -> dict[str, str]:
+                     research: str = "", plat: dict | None = None, launch: dict | None = None,
+                     rules: dict[str, dict] | None = None) -> dict[str, str]:
     i = ids(brief)
     goals, _ = goals_yaml(brief)
     sized = capacity_file(brief, architecture, plat)
@@ -247,6 +273,7 @@ def governance_files(vision: Vision, brief: str, architecture: str, roadmap: str
         "architecture/brief.md": brief,
         "architecture/product-architecture.md": architecture,
         **decision_files(architecture),
+        **rule_files(brief, approved_by, rules),
         "roadmap/goals.yaml": goals,
         **initiative_files(brief, roadmap, approved_by, launch),
         **({"architecture/research.md": research} if research else {}),
@@ -321,7 +348,8 @@ def run(services, vision: Vision, *, brief: str, architecture: str, roadmap: str
     vision, placed = resolve_cloud(services, vision, brief)
     if placed:
         steps.append(placed)
-    files = governance_files(vision, brief, architecture, roadmap, approved_by, research, plat, launch)
+    files = governance_files(vision, brief, architecture, roadmap, approved_by, research, plat, launch,
+                             recorded_rules(services, vision.product_id) if vision.existing else None)
     if not vision.existing:
         files.update(starter_contracts(services))
     from .diagrams import drawio_files

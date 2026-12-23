@@ -104,7 +104,8 @@ or `- None: <why>`. New terms go under `## Terms`, one line each, and are approv
 - **G2 approves rules** with the PRD. In the express profile, where G4 approves the spec, G4 does. There
   is no new gate. Rules set at inception are approved at its product gate. A hotfix can't add or change a rule.
 - **Until release**, an approved rule is kept in the capability catalog from G2 on, as designs are from G4,
-  and other features see it as "approved, in flight".
+  and other features see it as "approved, in flight". It has an entry of its own there, so the feature's design and
+  release entries don't replace it, and it counts until the record has a rule with that id.
 - **At release**, the tool writes the rule files and merges them, as it does feature records: the gate was
   the review. If the rules to write differ from what G2 approved, or a rule they supersede has changed
   since, the pull request stays open for a person.

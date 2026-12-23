@@ -52,6 +52,9 @@ def brief(v: Vision, ctx: dict) -> str:
         "", "## Users", *users, "", "## Goals", *goals,
         *evidence_lines(ctx.get("research", "")),
         "", "## Non-goals", f"- {v.name} doesn't replace the systems its users already rely on for other work",
+        "", "## Business rules", *([f"- {c}" for c in v.constraints if c not in {x.removeprefix("- ") for x in comp}
+                                    and re.search(r"\b(must|only|at most|never)\b", c, re.I)]
+                                   or ["- None: the vision states none"]),
         "", "## Scope", "- The first year covers the goals above, for the users above",
         "", "## Scale", "- launch: 50 customers", "- year one: 500 customers",
         "- busy hour: 3 times the daily average, over a 10-hour day", "- where: the country the vision names",

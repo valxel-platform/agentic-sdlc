@@ -429,13 +429,15 @@ def parse_threats(hld: str) -> dict:
 
 
 def hld_adrs(hld: str) -> list[dict]:
-    """The HLD's own ADR lines as {id, title, supersedes}."""
-    import re
-
-    out = []
-    for line in bullets(section(hld, "ADRs")):
-        m = re.match(r"(ADR-[A-Za-z0-9-]+):\s*(.*)", line)
-        if m:
+    """The HLD's own ADR lines as {id, title, supersedes}, with the context, alternatives and
+    consequences written under each."""
+    out: list[dict] = []
+    for line in section(hld, "ADRs").splitlines():
+        if m := re.match(r"- (ADR-[A-Za-z0-9-]+):\s*(.*)", line):
             sup = re.search(r"[Ss]upersedes\s+(ADR-[A-Z0-9-]+)", line)
             out.append({"id": m.group(1), "title": m.group(2).strip(), "supersedes": sup.group(1) if sup else ""})
-    return out
+        elif line.startswith("- "):
+            out.append({})  # another bullet: what is under it isn't the last ADR's
+        elif out and out[-1] and (f := re.match(r"\s+(?:- )?(context|alternatives|consequences):\s*(.+)", line, re.I)):
+            out[-1][f.group(1).lower()] = f.group(2).strip()
+    return [a for a in out if a]

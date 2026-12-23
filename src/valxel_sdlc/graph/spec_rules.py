@@ -1,0 +1,90 @@
+"""A feature's business rules through the pipeline (ADR 0019): approved with its spec, carried in the catalog
+for the product's other features, and recorded in the product's repo after release."""
+
+from __future__ import annotations
+
+from .. import profiles
+from ..agents.parse import parse_affected_repos
+from ..graph_events import event, now
+from ..knowledge import rules as business
+from ..knowledge.writeback import record_rules
+from ..records import merge_now
+
+
+def rules_gate(state) -> str:
+    """The gate that approves this feature's spec, and its business rules with it. A hotfix sets none."""
+    if state.get("track") == "hotfix":
+        return ""
+    return "g4" if "g2" in profiles.get(state.get("profile")).skips_gates else "g2"
+
+
+def rules_record(services, snap) -> dict:
+    kn = getattr(services, "knowledge", None)
+    return kn.collect(snap, only=("architecture", "capabilities", "features")) if kn is not None else {}
+
+
+def for_gate(services, state, pack: dict, gate: str, approvers: str, ref) -> tuple[dict, list[dict]]:
+    """What an approval of `gate` does about the feature's rules: state to update, and its events. `pack` is
+    empty at a gate that doesn't approve the spec; `ref` is the document this gate approved."""
+    update, events = {}, []
+    if pack:
+        prd = ref if ref["kind"] == "PRD" else state["artifacts"]["PRD"]
+        approved = approve_rules(services, state, pack, prd, gate, approvers)
+        update = {"rules": approved}
+        if said := [f"{r['id']}: {r['statement']}" for r in approved["rules"]] + [
+                f"{t['term']}: {t['meaning']}" for t in approved["terms"]]:
+            events = [event(gate, "rules_approved", "; ".join(said)[:1000], approver=approvers,
+                            problems=approved["problems"])]
+    if gate == "g4" and ref and "at" in (agreed := update.get("rules") or state.get("rules") or {}):
+        carry_rules(services, state, agreed, services.artifacts.load(ref))  # now with the repos they apply to
+    return update, events
+
+
+def resolved_spec(services, state, ref, approver: str) -> dict:
+    """A person finished the spec in place of its gate: that approves its rules too."""
+    gate, pack = rules_gate(state), {}
+    if gate == "g2" and ref:
+        pack = rules_record(services, services.feature_snapshot(state))
+    return {"rules": approve_rules(services, state, pack, ref, gate, approver)} if pack else {}
+
+
+def approve_rules(services, state, pack: dict, ref: dict, gate: str, approvers: str) -> dict:
+    """The rules and terms this approval approves, in the catalog from now on for the product's other features.
+    `problems` keeps the release from merging them without a person."""
+    prd, was = services.artifacts.load(ref), state.get("rules") or {}
+    said = business.parse(prd)
+    readable = "rules" in (pack.get("architecture") or {})
+    approved = {"rules": said["rules"], "terms": said["terms"], "by": approvers, "at": now()[:10], "gate": gate,
+                # What the writer and critic read; a rule the approver added is as it is now.
+                "basis": {**business.basis(prd, pack), **(was.get("basis") or {})},
+                "problems": (business.problems(prd, pack, state["feature_id"]) if readable else
+                             ["The product's rules couldn't be read when these were approved"])}
+    carry_rules(services, state, approved)
+    return approved
+
+
+def carry_rules(services, state, approved: dict, hld: str = "") -> None:
+    """In the catalog as approved, or withdrawn when nothing is. A feature that never had any gets no entry."""
+    fid, some = state["feature_id"], bool(approved.get("rules") or approved.get("terms"))
+    if not some and not any(e["feature"] == fid for e in services.catalog.rules(state["product_id"])):
+        return
+    repos = [r["name"] for r in parse_affected_repos(hld)]
+    services.catalog.register({
+        "id": f"RULES-{fid}", "product_id": state["product_id"], "name": state["title"],
+        "status": "rules" if some else "rules_withdrawn", "feature": fid,
+        "rules": [{"id": r["id"], "statement": r["statement"], "why": r["why"], "status": "approved", "feature": fid,
+                   "repos": repos, "verified_by": [f"{fid}/{c}" for c in r["criteria"]],
+                   "motivated_by": r["motivated_by"], "supersedes": r["supersedes"]}
+                  for r in approved.get("rules") or []],
+        "terms": [{**t, "feature": fid} for t in approved.get("terms") or []]})
+
+
+def at_release(services, state, capability: str) -> list[dict]:
+    """The approved rules and terms, into the product's repo; the event it leaves."""
+    if not any((state.get("rules") or {}).get(k) for k in ("rules", "terms")):
+        return []
+    try:
+        kind, said, more = record_rules(services, state, capability, merge_now)
+    except Exception as exc:  # noqa: BLE001 - the catalog still carries them, so other features keep seeing them
+        kind, said, more = "rules_not_recorded", f"{type(exc).__name__}: {exc}"[:500], {}
+    return [event("operate", kind, said, **more)]

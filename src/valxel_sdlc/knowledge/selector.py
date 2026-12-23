@@ -21,9 +21,12 @@ from .. import context_budget
 from ..agents import untrusted
 from ..duplicates import similarity
 from ..gateway.prompt import cap_tokens
+from . import rules as business
 
 # kind -> its heading, which says whose word it is (ADR 0019, section 3), in the prompt's order.
 HEADINGS = {
+    "rule": business.RULES,
+    "term": business.TERMS,
     "decision": "Decisions (approved: follow them, or supersede one with a new ADR that says so)",
     "contract": "API contracts (implemented: as merged on each repo's default branch)",
     "capability": "Capabilities (live, or approved and in flight)",
@@ -35,10 +38,11 @@ HEADINGS = {
 # Titles and causes that began outside the tool: requests, alerts, repo content (ADR 0008).
 OUTSIDE = ("contract", "capability", "feature", "incident")
 FAVORS = {
-    "discovery": ("capability", "feature", "roadmap"), "spec": ("capability", "feature"),
-    "designer": ("capability", "feature"), "architect": ("decision", "contract", "incident"),
-    "planner": ("contract", "decision"), "coder": ("decision", "contract"), "reviewer": ("decision", "contract"),
-    "release": ("contract", "incident"), "ops": ("incident", "capability", "decision"),
+    "discovery": ("rule", "term", "capability", "feature", "roadmap"),
+    "spec": ("rule", "term", "capability", "feature"), "designer": ("rule", "capability", "feature"),
+    "architect": ("decision", "contract", "incident", "rule"), "planner": ("contract", "decision", "rule"),
+    "coder": ("rule", "decision", "contract"), "reviewer": ("rule", "decision", "contract"),
+    "release": ("contract", "incident", "rule"), "ops": ("incident", "capability", "decision"),
 }
 SHARE, FAVORED = 0.04, 0.12  # of the budget, kept for each kind before the rest is filled by rank
 LEFT_OUT_CHARS = 1000  # how much of the prompt may name what was left out
@@ -80,6 +84,21 @@ def _record(kind, ident, title, note="", detail="", **kw) -> Record:
     title = _one_line(title)
     line = f"- {ident}{f' ({note})' if note else ''}: {title}"
     return Record(ident, kind, title, line, line + detail, **kw)
+
+
+def _rules(pack: dict, scope: set[str]) -> Iterator[Record]:
+    repo = (pack.get("architecture") or {}).get("repo") or ""
+    for r in business.known(pack).values():
+        repos, binds = tuple(r.get("repos") or ()), r["status"] in ("in_force", "approved")
+        said = [f"{label}: {_one_line(', '.join(v) if isinstance(v, list) else v)}" for label, v in (
+            ("Why", r.get("why")), ("Verified by", r.get("verified_by")), ("Supersedes", r.get("supersedes"))) if v]
+        where = "" if r.get("elsewhere") or not r.get("path") else f"{repo}/{r['path']}".strip("/")
+        # A rule naming no repo is the whole product's.
+        yield _record("rule", r["id"], r["statement"], business.note(r),
+                      "".join(f"\n  {s}" for s in said) if binds else "", repos=repos, withheld=not binds, where=where,
+                      always=binds and bool(scope) and (not repos or bool(set(repos) & scope)))
+    for t in business.terms(pack).values():
+        yield _record("term", _one_line(t["term"]), t["meaning"], where=f"{repo}/glossary.yaml".strip("/"))
 
 
 def _decisions(pack: dict, scope: set[str]) -> Iterator[Record]:
@@ -154,14 +173,16 @@ def _overview(pack: dict) -> Iterator[Record]:
 
 def records(pack: dict, task: dict) -> list[Record]:
     scope, changing = set(task.get("repos") or ()), set(task.get("changing") or ())
-    return [*_decisions(pack, scope), *_contracts(pack, changing), *_capabilities(pack), *_roadmap(pack),
-            *_history(pack), *_overview(pack)]
+    return [*_rules(pack, scope), *_decisions(pack, scope), *_contracts(pack, changing), *_capabilities(pack),
+            *_roadmap(pack), *_history(pack), *_overview(pack)]
 
 
 def unread(pack: dict) -> list[dict]:
     out = [{"source": s, "error": str(e)} for s, e in (pack.get("errors") or {}).items()]
     out += [{"source": f"architecture of {lane}", "error": str(d["error"])}
             for lane, d in ((pack.get("architecture") or {}).get("dependencies") or {}).items() if d.get("error")]
+    out += [{"source": f"architecture record {u['path']}", "error": u["error"]}
+            for u in (pack.get("architecture") or {}).get("unreadable") or []]
     out += [{"source": f"contract of {n}", "error": str(a["error"])}
             for n, a in ((pack.get("contracts") or {}).get("apis") or {}).items() if a.get("error")]
     return out
@@ -359,8 +380,8 @@ def for_agent(services, ctx: dict, role: str, skills: tuple[str, ...] = ()) -> S
 
 
 def unresolved_reason(sel: Selection) -> str:
-    return (f"The decisions and contracts this work must follow ({len(sel.shown)} records) don't fit in what an agent "
-            "is given, even as titles. Split the work, or raise the smaller of max_chars (knowledge.yaml) and "
+    return (f"The rules, decisions and contracts this work must follow ({len(sel.shown)} records) don't fit in what "
+            "an agent is given, even as titles. Split the work, or raise the smaller of max_chars (knowledge.yaml) and "
             "context_caps L4 (models.yaml), then retry")
 
 

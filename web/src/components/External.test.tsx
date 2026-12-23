@@ -11,6 +11,7 @@ import {
   KnowledgePanel,
   NewRepos,
   RepoPlans,
+  RulesPanel,
   SimilarList,
   WorkItems,
 } from "./External";
@@ -431,6 +432,55 @@ describe("KnowledgePanel", () => {
   it("warns of nothing when everything was read and fits", () => {
     render(<KnowledgePanel knowledge={{ shown: 3, titles_only: [], left_out: [], unread: [] }} />);
     expect(screen.queryByText(/Not read/)).not.toBeInTheDocument();
+  });
+});
+
+describe("RulesPanel", () => {
+  const none = {
+    new: [],
+    relies_on: [],
+    terms: [],
+    none: "",
+    closest: [],
+    more: 0,
+    problems: [],
+    unread: [],
+  };
+
+  it("shows what approving sets and replaces, and the nearest rules it doesn't mention", () => {
+    render(
+      <RulesPanel
+        rules={{
+          ...none,
+          new: [
+            {
+              id: "BR-CLN-FEAT-12-2",
+              statement: "Family plans cover up to three patients",
+              why: "",
+              criteria: ["AC-4"],
+              supersedes: [{ id: "BR-CLN-FEAT-4-1", statement: "Plans cover one patient", note: "in force" }],
+            },
+          ],
+          closest: [{ id: "BR-CLN-2", statement: "Refunds go to the original card", note: "in force" }],
+          more: 3,
+        }}
+      />,
+    );
+    expect(screen.getByText(/Approving this approves these rules/)).toBeInTheDocument();
+    expect(screen.getByText(/shown by AC-4/)).toBeInTheDocument();
+    expect(screen.getByText(/Plans cover one patient/)).toBeInTheDocument();
+    expect(screen.getByText(/Refunds go to the original card/)).toBeInTheDocument();
+    expect(screen.getByText(/And 3 more/)).toBeInTheDocument();
+  });
+
+  it("says when the rules in force couldn't be read, and why a spec sets none", () => {
+    render(
+      <RulesPanel
+        rules={{ ...none, none: "a label changes", unread: ["rules/BR-1.yaml: not valid YAML"] }}
+      />,
+    );
+    expect(screen.getByText(/Check for conflicts yourself: rules\/BR-1\.yaml/)).toBeInTheDocument();
+    expect(screen.getByText("This spec sets no new rules: a label changes.")).toBeInTheDocument();
   });
 });
 

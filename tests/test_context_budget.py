@@ -29,7 +29,7 @@ def big_record(svc, n=400, repos=()):
     """More decisions than any budget here holds."""
     inner = svc.knowledge.collect
 
-    def collect(snap):
+    def collect(snap, **only):
         pack = inner(snap)
         pack["architecture"] = {**pack["architecture"], "adrs": pack["architecture"]["adrs"] + [
             {**adr(f"ADR-CLN-{i}", repos=repos), "decision": "Patient consent is captured at intake. " * 8}
@@ -234,7 +234,7 @@ def test_an_unread_binding_source_is_accepted_by_name_or_not_at_all(ready):
     eng, svc = ready
     fid = eng.start(product_id="CLN", title="Consent capture at intake")["feature_id"]
     inner = svc.knowledge.collect
-    svc.knowledge.collect = lambda snap: {**inner(snap), "contracts": {}, "errors": {
+    svc.knowledge.collect = lambda snap, **only: {**inner(snap), "contracts": {}, "errors": {
         "contracts": "TimeoutError: x", "incidents": "TimeoutError: x"}}
     gate = until_gate_accepting(eng, fid, "g4")
     assert gate["knowledge"]["unread"] == ["contracts", "incidents"]
@@ -267,7 +267,7 @@ def test_a_lost_row_never_clears_what_was_unread(ready, row):
     if row == "stale":  # the architect read everything the first time, and its row says so
         gate = until_gate_accepting(eng, fid, "g4")
         assert gate["knowledge"]["must_accept"] == [] and gate["knowledge"]["shown"] > 0
-    svc.knowledge.collect = lambda snap: {**inner(snap), **UNREAD}
+    svc.knowledge.collect = lambda snap, **only: {**inner(snap), **UNREAD}
     if row == "unreadable":
         store.rows = lost
     else:
@@ -331,7 +331,7 @@ def until_gate_accepting(eng, fid, gate):
 def test_sending_it_back_needs_no_acceptance(ready):
     eng, svc = ready
     inner = svc.knowledge.collect
-    svc.knowledge.collect = lambda snap: {**inner(snap), "architecture": {}, "errors": {"architecture": "x"}}
+    svc.knowledge.collect = lambda snap, **only: {**inner(snap), "architecture": {}, "errors": {"architecture": "x"}}
     fid = eng.start(product_id="CLN", title="Consent capture at intake")["feature_id"]
     p = next(x for x in eng.pending(fid) if x["type"] == "gate")
     while not (p.get("knowledge") or {}).get("must_accept"):
@@ -348,7 +348,7 @@ def test_a_triage_case_keeps_the_record_without_its_own_incident(ready):
 
     _, svc = ready
     inner = svc.knowledge.collect
-    svc.knowledge.collect = lambda snap: {**inner(snap), "incidents": {"incidents": [
+    svc.knowledge.collect = lambda snap, **only: {**inner(snap), "incidents": {"incidents": [
         {"id": "INC-1", "title": "this one", "cause": "the answer"}, {"id": "INC-0", "title": "an older one"}]}}
     state = {"incident_id": "INC-1", "product_id": "CLN", "title": "Consent errors"}
     about = about_incident(svc, state, {"component": "acme-clinic/cln-intake-api", "signals": [{"title": "500s"}]})
