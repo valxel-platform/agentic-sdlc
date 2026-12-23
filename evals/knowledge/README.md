@@ -50,13 +50,13 @@ Only the estate read is stubbed. No release is executed.
 repo in scope, so every record is ranked. `--strict paraphrase` exits 1 on any miss. The regular
 suite only requires the control (the record's own words) to pass and every miss to be disclosed.
 
-| Request | 40 unrelated of each | 100 | 200 |
-| --- | --- | --- | --- |
-| Same words | Found | Found | Found |
-| Some shared words | Found | Found | Found |
-| No shared words | Found (everything fits) | Missed | Missed |
-| Domain synonym ("refunds") | Found (everything fits) | Missed | Missed |
+| Request | 12,000 characters: 40 of each | 100 to 600 | 70,000 characters: up to 200 | 400 and 600 |
+| --- | --- | --- | --- | --- |
+| Same words, or some shared | Found | Found | Found | Found |
+| No shared words | Found (all fits) | Missed | Found (all fits) | Missed |
+| Domain synonym ("refunds") | Found (all fits) | Missed | Found (all fits) | Missed |
 
-That is at 12,000 characters. At 70,000 (20,000 tokens, an adaptive budget) every request finds it at every
-size, because everything fits. So a larger record budget answers this before semantic search does, up to
-the size where the record outgrows that too.
+70,000 characters is an adaptive budget of 20,000 tokens. A larger budget helps only while everything
+fits: it adds room, not understanding. Once records are left out, a request that shares no words with its
+record misses at either budget. That is the baseline for the domains' own terms (step 6 of #408), to be
+measured before semantic search is considered.

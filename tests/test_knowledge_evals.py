@@ -84,4 +84,6 @@ def test_reworded_requests_are_measured_and_every_miss_is_disclosed(current):
     # The control: a request in the record's own words is always found.
     assert all(v["pass"] for k, v in got.items() if k.startswith("same words"))
     # It measures ranking only where not everything fits.
-    assert all(v["omitted"] for k, v in got.items() if "200 unrelated, 12000" in k)
+    crowded = [v for k, v in got.items() if "200 unrelated, 12000" in k or "400 unrelated, 70000" in k
+               or "600 unrelated, 70000" in k]
+    assert len(crowded) == 3 * len(paraphrase.REQUESTS) and all(v["omitted"] for v in crowded)

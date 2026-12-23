@@ -9,7 +9,7 @@ from valxel_sdlc import knowledge
 
 from . import cases
 
-SIZES = (40, 100, 200)
+SIZES = (40, 100, 200, 400, 600)  # the last two overflow the wide budget too
 FIXED, WIDE = 12000, 70000  # characters: knowledge.yaml's max_chars, and an adaptive 20,000 tokens
 CAP = ("capability", "PAY-CAP-1")
 NAME = "Reverse a settled card payment"
