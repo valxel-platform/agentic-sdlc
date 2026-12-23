@@ -68,6 +68,7 @@ class MappingState(TypedDict, total=False):
     # already approved by an earlier mapping (no repos gate; no domain map gate unless it changed) |
     # "estate" create the workspace's estate from its registered products (no repos, no Estate Mapper job)
     mode: str
+    accepted: dict  # single-domain approval retained on its mapping thread
     previous: dict  # refresh with no estate: the domains the last mapping recorded, to compare with
     heads: Annotated[dict, last]  # repo -> the commit Estate Mapper read, for the refresh job
     estate_repo: Annotated[str, last]  # <estate_org>/estate-governance, when it's to be created
@@ -263,7 +264,8 @@ def draft(services, state: MappingState) -> Command:
     if mode == "estate":
         d: dict = {"domains": _registered(services, ws)}
     else:
-        d = services.estate_mapper.draft(ws, prefix=state.get("prefix", ""))
+        owners, catalogs = estate.redraft_inputs(services, ws, state.get("accepted") or {})
+        d = services.estate_mapper.draft(ws, prefix=state.get("prefix", ""), overrides=owners, existing=catalogs)
     domains = dict(d.get("domains") or {})
     has_estate = estate.estate_of(services.settings, ws) is not None
     estate_repo = state.get("estate_repo") or ""

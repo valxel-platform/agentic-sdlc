@@ -78,10 +78,15 @@ def steps_from_plan(domain: str, plan: dict) -> list[dict]:
     ids = {p["id"]: _slug(p["id"])[:48] for p in firm}
     if len(set(ids.values())) != len(ids):
         raise SequenceError("Two of the plan's packages have the same id once shortened")
-    steps = [{"id": ids[p["id"]], "domain": domain, "kind": "change", "contract": "",
+    steps: list[dict] = [{"id": ids[p["id"]], "domain": domain, "kind": "change", "contract": "",
               "what": f"{p['id']}: {', '.join(p.get('capabilities') or []) or 'see the package'}",
               "needs": [ids[d] for d in p.get("depends_on") or [] if d in ids]} for p in firm]
     left_out = {p["id"] for p in firm for d in p.get("depends_on") or [] if d not in ids}
+    brief = plan.get("brief") or {}
+    for step, package in zip(steps, firm, strict=True):
+        step["migration"] = {
+            "program": brief.get("program"), "revision": brief.get("mapping_revision"), "package": package,
+        }
     return without(steps, {ids[i] for i in left_out})
 
 
