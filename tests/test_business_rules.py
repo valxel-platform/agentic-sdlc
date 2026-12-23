@@ -274,15 +274,110 @@ def test_nothing_unreadable_is_written(made, monkeypatch):
     assert recorded(v)[0]["kind"] == "rules_not_recorded" and not rules_pr(svc)
 
 
-def test_the_rules_branch_starts_at_the_commit_they_were_checked_against(made, monkeypatch):
-    eng, svc, _ = made
-    seen, cut = [], svc.github.reset_branch
-    monkeypatch.setattr(svc.github, "reset_branch", lambda **kw: seen.append(
-        (kw["sha"], [k for k in svc.github.files if k[1] == kw["branch"]])) or cut(**kw))
+REPLACES = ["- BR-{}-1: " + ONE + " (AC-1). Supersedes BR-CLN-1"]
+
+
+def replacing(made, monkeypatch, before_release=None):
+    """A feature that replaces BR-CLN-1, released; and its at_release, to run again."""
+    from valxel_sdlc.graph.phase import capability_id
+    from valxel_sdlc.graph.spec_rules import at_release
+
+    eng, svc, gov = made
+    write(gov, "BR-CLN-1", "A patient can hold two memberships")
+    monkeypatch.setattr("valxel_sdlc.agents.templates._rule_lines",
+                        lambda ctx: [REPLACES[0].format(ctx["feature_id"])])
     fid = start(eng)
-    eng.auto_drive(fid, approver="maria")
-    entry = svc.settings.entry("CLN").governance
-    assert seen == [(svc.governance.source.resolve(entry.org, entry.repo, entry.ref), [])]  # before any file
+    at(eng, fid, "g6")
+    if before_release:
+        before_release()
+    [e] = recorded(eng.auto_drive(fid, approver="maria"))
+    return fid, e, lambda: at_release(svc, eng._state(fid), capability_id(eng._state(fid)))[0]
+
+
+def test_the_rules_are_one_commit_on_the_one_they_were_checked_against(made, monkeypatch):
+    svc, seen = made[1], []
+    commit, entry = svc.github.commit_files, svc.settings.entry("CLN").governance
+    monkeypatch.setattr(svc.github, "commit_files", lambda **kw: seen.append(kw) or commit(**kw))
+    fid, e, _ = replacing(made, monkeypatch)
+    assert e["merged"] and seen[0]["base"] == svc.governance.source.resolve(entry.org, entry.repo, entry.ref)
+    assert set(seen[0]["files"]) == {f"rules/BR-{fid}-1.yaml", "rules/BR-CLN-1.yaml"} == set(e["files"])
+
+
+@pytest.mark.parametrize("when", ["before the pull request", "after it", "never"])
+def test_another_writers_edit_on_the_branch_is_never_merged(made, monkeypatch, when):
+    svc = made[1]
+    gh, opened = svc.github, svc.github.open_pr
+
+    def meddle(branch):
+        gh.put_file(repo=GOV, branch=branch, path="rules/BR-CLN-1.yaml", content=rule("BR-CLN-1"), message="x")
+
+    def open_pr(**kw):
+        rules_one = kw["branch"].endswith("-rules")
+        if rules_one and when == "before the pull request":
+            meddle(kw["branch"])
+        pr = opened(**kw)
+        if rules_one and when == "after it":
+            meddle(kw["branch"])
+        return pr
+
+    monkeypatch.setattr(gh, "open_pr", open_pr)
+    _, e, _ = replacing(made, monkeypatch)
+    [pr] = rules_pr(svc)
+    assert e["merged"] is (when == "never") and (pr["state"] == "merged") is (when == "never")
+    if when != "never":
+        assert "was modified since" in e["detail"] and (GOV, "main", "rules/BR-CLN-1.yaml") not in gh.files
+
+
+@pytest.mark.parametrize("edited", [True, False])
+def test_a_retry_leaves_a_waiting_pull_request_as_its_reviewer_left_it(made, monkeypatch, edited):
+    svc, gov = made[1], made[2]
+    fid, e, again = replacing(made, monkeypatch, lambda: write(gov, "BR-CLN-1", "Changed meanwhile"))
+    [pr] = rules_pr(svc)
+    assert not e["merged"]
+    path = (GOV, pr["branch"], f"rules/BR-{fid}-1.yaml")
+    if edited:
+        svc.github.put_file(repo=GOV, branch=pr["branch"], path=path[2], message="review",
+                            content=svc.github.files[path] + "note: ask legal\n")
+        svc.github.prs[f"{GOV}#{pr['number']}"]["body"] = "the reviewer's description"
+    before, files = dict(rules_pr(svc)[0]), dict(svc.github.files)
+    for _ in range(2):
+        e = again()
+        assert (e["url"], e["merged"]) == (pr["url"], False) and ("left as it is" in e["detail"]) is edited
+    assert rules_pr(svc) == [before] and svc.github.files == files
+
+
+def test_the_live_client_commits_once_and_never_moves_a_branch(monkeypatch):
+    from valxel_sdlc.integrations.github import GitHubRest
+
+    refs, commits, calls = {}, {"base": {"tree": {"sha": "t0"}, "parents": []}}, []
+
+    def call(method, repo, path, body=None, *, ok404=False):
+        calls.append((method, path))
+        if path == "/git/trees":
+            return {"sha": f"{body['base_tree']}+{sorted((t['path'], t['content']) for t in body['tree'])}"}
+        if (method, path) == ("POST", "/git/commits"):
+            commits[sha := f"c{len(commits)}"] = {"tree": {"sha": body["tree"]},
+                                                  "parents": [{"sha": p} for p in body["parents"]]}
+            return {"sha": sha}
+        if path == "/git/refs":
+            refs[body["ref"].removeprefix("refs/heads/")] = body["sha"]
+            return {}
+        if path.startswith("/git/ref/heads/"):
+            head = refs.get(path.removeprefix("/git/ref/heads/").replace("%2F", "/"))
+            return {"object": {"sha": head}} if head else None
+        return commits[path.removeprefix("/git/commits/")]
+
+    gh = GitHubRest.__new__(GitHubRest)
+    monkeypatch.setattr(gh, "_call", call, raising=False)
+    put = dict(repo="o/r", branch="valxel/x", base="base", files={"a": "1"}, message="m")
+    sha = gh.commit_files(**put)
+    assert commits[sha]["parents"] == [{"sha": "base"}] and refs == {"valxel/x": sha}
+    assert gh.commit_files(**put) == sha and len(commits) == 2  # an unchanged retry
+    assert gh.commit_files(**{**put, "files": {"a": "2"}}) == ""  # other content
+    commits["theirs"] = {**commits[sha], "parents": [{"sha": sha}]}
+    refs["valxel/x"] = "theirs"
+    assert gh.commit_files(**put) == "" and refs == {"valxel/x": "theirs"}  # someone's commit on top
+    assert not [c for c in calls if c[0] == "PATCH"]
 
 
 def merges_cleanly(tmp_path, path, checked, theirs, ours, start_at="checked"):

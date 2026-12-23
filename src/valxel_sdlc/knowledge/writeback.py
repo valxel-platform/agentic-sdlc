@@ -157,21 +157,26 @@ def record_rules(services, state: dict, capability: str, merge) -> tuple[str, st
     for path, content in files.items():  # nothing goes to Git that the next feature couldn't read
         rules.parse_glossary(content) if path == "glossary.yaml" else rules.parse_rule(content, path)
 
-    # The branch starts at the commit these were checked against, so GitHub's merge compares main with exactly
-    # that: a replaced rule changed since then conflicts, and the pull request waits (rules.always_conflicts).
+    # One commit on top of the one these were checked against, so GitHub's merge compares main with exactly that:
+    # a replaced rule changed since then conflicts, and the pull request waits (rules.always_conflicts).
     gh, branch = services.github, f"valxel/records/{fid}-rules"
-    gh.reset_branch(repo=gov.full_name, branch=branch, sha=sha)
-    for path, content in files.items():
-        gh.put_file(repo=gov.full_name, branch=branch, path=path, content=content, message=f"{fid}: record {path}")
+    commit = gh.commit_files(repo=gov.full_name, branch=branch, base=sha, files=files,
+                             message=f"{fid}: record business rules")
+    pr = next((p for p in gh.open_pull_requests(repo=gov.full_name) if p["branch"] == branch and not p["fork"]), None)
+    if not commit:  # someone's edits, or an earlier attempt's: a person's to settle, never to overwrite
+        held.insert(0, f"{branch} already holds something else, left as it is")
+        return ("rules_recorded" if pr else "rules_not_recorded", "; ".join(held)[:1000],
+                {"url": pr["url"], "merged": False} if pr else {})
     body = (f"Released {fid} ({state['title']}). {approved['by'] or 'unknown'} approved these at "
             f"{approved['gate'].upper()} on {approved['at']}.\n\n"
             + "\n".join([f"- {r['id']}: {r['statement']}"
                          + (f" (supersedes {', '.join(r['supersedes'])})" if r["supersedes"] else "")
                          for r in approved["rules"]] + [f"- {t['term']}: {t['meaning']}" for t in approved["terms"]])
             + ("\n\nNot merged by the tool, because:\n" + "\n".join(f"- {h}" for h in held) if held else ""))
-    pr = gh.open_pr(repo=gov.full_name, branch=branch, title=f"{fid}: record business rules", body=body,
-                    files=sorted(files), labels=["valxel", "rules"], reopen_merged=False)
-    status, pr = ("open", pr) if held else merge(gh, gov.full_name, pr, approved["by"])
+    pr = pr or gh.open_pr(repo=gov.full_name, branch=branch, title=f"{fid}: record business rules", body=body,
+                          files=sorted(files), labels=["valxel", "rules"], reopen_merged=False)
+    # Only the commit made above: GitHub refuses if the branch has moved, whether before or after it had its PR.
+    status, pr = ("open", pr) if held else merge(gh, gov.full_name, {**pr, "head_sha": commit}, approved["by"])
     waits = "; ".join(held) or pr.get("why", "")
     return ("rules_recorded", f"{len(files)} files to {gov.full_name}"
             + ("" if status == "merged" else f"; the pull request waits for a person ({waits})")[:1000],
