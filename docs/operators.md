@@ -313,6 +313,19 @@ products:
   them). Its architects approve it at G1-P; each domain accepts or declines its share at its own G0;
   a wave's releases launch together after one portfolio release gate, approved by each product's
   release approvers, and are rolled back together.
+- **Breaking contracts.** At G1-P, compare the declared migrations with the provider's `used_by`
+  and other domains' `depends_on` entries. For providers with mapped components and a live Estate
+  Mapper connection, the gate also checks coverage, direct callers and two levels of impact in the
+  workspace. The provider's component IDs come from the approved domain map. Program contract names
+  can be free text, so all direct consumers of the provider are candidates. Indirect impact is
+  advisory. Without a mapping, the gate shows the available domain and declared evidence only.
+  An empty inventory with no declared migrations blocks removal.
+- **Resolving a hold.** Correct inaccurate dependencies in estate governance and retry. If a consumer
+  is missing from the request, abort and resubmit with its migration. The provider can drop the old
+  contract only after expansion and every migration have shipped for the same products. The program
+  checks again before requesting removal and after portfolio approval. Incomplete Mapper evidence or
+  a finding from a connected contract store blocks removal. During a release hold the flags stay off.
+  Restore evidence and retry to request fresh approval, or abort.
 
 #### Connections
 
