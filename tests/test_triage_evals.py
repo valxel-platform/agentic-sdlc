@@ -138,7 +138,7 @@ def test_a_replayed_triage_is_scored_against_what_fixed_the_incident():
     assert evals.triage_score(flag, {"recovered": False}) == (None, None)  # nothing says what was right
 
 
-def test_a_triage_replays_with_the_record_it_had(tmp_path, root, monkeypatch):
+def test_a_triage_replays_with_the_record_it_had(tmp_path, root, monkeypatch):  # noqa: F811
     from types import SimpleNamespace
 
     _, svc = make(tmp_path, root)
