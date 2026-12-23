@@ -139,6 +139,21 @@ INPUTS = ("incident_id", "product_id", "title", "severity", "component", "root_w
           "observed", "may", "analysis")
 
 
+def about_incident(services, state: Mapping, ctx: dict) -> dict:
+    """What run_agent selects the product's record for. The record goes with it while the selector is on,
+    less this incident, so its eval case replays with what this triage could know and not its outcome."""
+    from ..knowledge.selector import enabled
+
+    about = {"title": state.get("title") or "", "repo": ctx.get("component") or "",
+             "description": " ".join(s["title"] for s in ctx["signals"][-20:])}
+    if enabled(services):
+        pack = services.knowledge.collect(services.snapshot(state["product_id"]))
+        known = (pack.get("incidents") or {}).get("incidents") or []
+        others = [i for i in known if i.get("id") != state["incident_id"]]
+        about["knowledge"] = {**pack, "incidents": {"incidents": others}}
+    return about
+
+
 def triage_prompt(ctx: dict, traced: list[str], traced_logs: list[str]) -> tuple[str, str, str]:
     """The triage agent's prompt from an incident's inputs (context(), the traces' evidence): (prompt, its
     logs block, its trace-logs block or ""). The flow and the eval replay both build it here, so a
@@ -451,15 +466,15 @@ def build_incident_graph(services, checkpointer=None):
         from ..telemetry import labels
 
         seen = sorted(set().union(*(trace_ids(sig) for sig in ctx["signals"])) if ctx["signals"] else set())
+        about = about_incident(services, state, ctx)
         with labels(incident_id=state["incident_id"], incident_trace_ids=",".join(seen[:MAX_LINKED])):
             res = run_agent(services, role="ops", product_id=state["product_id"], thread_id=state["incident_id"],
                             phase="incident", skills=TRIAGE_SKILLS, tail=tail, stub_text=stub,
-                            about={"title": state.get("title") or "", "repo": ctx.get("component") or "",
-                                   "description": " ".join(s["title"] for s in ctx["signals"][-20:])})
+                            about=about)
         actions = parse_actions(res.text)
         odd = unverified(actions, tail, components(state))
         keep_case(state, ctx, tail, [logs, *([trace_logs] if traced_logs else [])], stub, res.text,
-                  {"traced": traced, "traced_logs": traced_logs}, odd)
+                  {"traced": traced, "traced_logs": traced_logs}, odd, about)
         if callable(getattr(services, "undo_plan", None)):
             try:  # dependents' flags first; no rollback the data can't survive (ops/undo.py)
                 actions = services.undo_plan(state["product_id"], actions, ctx.get("component", ""))
@@ -484,7 +499,7 @@ def build_incident_graph(services, checkpointer=None):
         return named | ({state["component"]} if state.get("component") else set())
 
     def keep_case(state: IncidentState, ctx: dict, tail: str, logs: list[str], stub: str, output: str,
-                  evidence: dict, odd: list[str]) -> None:
+                  evidence: dict, odd: list[str], about: dict) -> None:
         """Each triage is an eval case (valxel_sdlc.evals), labeled with what fixed the incident when it
         closes: the prompt as sent, and the inputs it was built from, so a replay asks what the current
         code would (triage_prompt). Logs are kept only for general data; for any other class the case
@@ -511,7 +526,7 @@ def build_incident_graph(services, checkpointer=None):
                 feature_id=state["incident_id"], phase="triage", data_class=data_class, at=at(),
                 config_version=getattr(services.gateway, "config_version", ""),
                 ctx={"tail": tail, "stub": stub, "component": state.get("component", ""), "data_class": data_class,
-                     "incident": inputs, "unverified": odd},
+                     "incident": inputs, "unverified": odd, "about": about},
                 output=output, status="passed"))
         except Exception:
             log.warning("%s: triage eval case not kept", state["incident_id"], exc_info=True)

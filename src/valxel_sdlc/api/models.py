@@ -224,6 +224,8 @@ class DecisionIn(BaseModel):
     override_reason: str | None = Field(default=None, max_length=1000, description="G6 only: release although the "
                                         "traceability matrix has gaps (or tracker drift that blocks), and why. "
                                         "Only the product's traceability approvers may.")
+    accept_unread: bool = Field(False, description="Approve although the decisions or API contracts that bind the "
+                                "work couldn't be read (the gate's knowledge.must_accept names them). Recorded.")
     retire: list[str] | None = Field(default=None, description="Initiative reviews, stop: the proposed features to "
                                      "retire (each opens a retire intent)")
     review_by: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$",

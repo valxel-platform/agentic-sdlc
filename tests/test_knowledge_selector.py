@@ -331,8 +331,8 @@ def test_a_retry_replaces_what_the_gate_shows():
     store.add(ROW)
     store.add({**ROW, "shown": [{"id": "ADR-1", "kind": "decision", "full": True}], "left_out": [], "unread": []})
     svc = SimpleNamespace(knowledge_selections=store)
-    assert ks.at_gate(svc, "CLN-FEAT-1", "plan", "planner") == {"shown": 1, "left_out": [], "titles_only": [],
-                                                                "unread": []}
+    assert ks.at_gate(svc, "CLN-FEAT-1", "plan", "planner") == {
+        "shown": 1, "left_out": [], "titles_only": [], "unread": [], "must_accept": []}
     assert ks.at_gate(svc, "CLN-FEAT-1", "spec", "spec") is None
 
 

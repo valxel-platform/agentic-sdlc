@@ -115,11 +115,13 @@ def critique(services, *, phase: str, rubric_skills: tuple[str, ...], content: s
            "concern you can't tie to the document goes in notes, not as an unmet item)."
            "\n\nChecklist:\n" + rubrics.as_text(items) + "\n\n" + structured.instruction(structured.CriticReply)
            + "\n\nThe document:\n" + untrusted.wrap(f"{phase}-document", content))
+    from ..agent_calls import layer_caps
     from ..agents import PHASE_SPECS
     from ..knowledge.selector import for_agent
 
     # What the writer was shown, so the critic can tell a design that ignores it.
-    shown = for_agent(services, ctx, PHASE_SPECS[phase].role) if phase in PHASE_SPECS else None
+    writer = PHASE_SPECS.get(phase)
+    shown = for_agent(services, ctx, writer.role, writer.skills) if writer else None
     tags = CallTags(
         product_id=ctx["product_id"], feature_id=ctx["feature_id"], phase=phase, role=role,
         data_class=product.data_class, workspace=product.workspace,
@@ -131,7 +133,7 @@ def critique(services, *, phase: str, rubric_skills: tuple[str, ...], content: s
         layers = build_layers(role="critic", skills=rubric_skills, constitution=snap.constitution, product=product,
                               product_context=snap.product_context, parent_texts=ctx.get("parent_texts", {}), tail=tail,
                               selected=shown.text if shown else "",
-                              skills_dir=skills_dir_of(services, variant), caps=services.settings.context_caps)
+                              skills_dir=skills_dir_of(services, variant), caps=layer_caps(services, shown))
         runtime = services.runtime_for(role, variant) if variant else services.runtime_for(role)
         res = runtime.run(AgentTask(
             role=role, phase=phase, tags=tags, layers=layers, skills=tuple(rubric_skills), stub_text=stub_verdict(content, phase, items), max_tokens=1024,

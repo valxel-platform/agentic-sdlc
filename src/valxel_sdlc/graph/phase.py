@@ -30,7 +30,7 @@ from ..evaluators import critique, run_checks, weakening
 from ..agents import formats, structured, untrusted
 from ..agent_calls import NO_LESSON_ROLES, call_agent, handoff_text  # noqa: F401  (the core's; patched and read here)
 from ..knowledge import design_knowledge  # the core's; inception reads it too
-from ..knowledge.selector import for_agent, unresolved_reason
+from ..knowledge.selector import for_agent, keep, unresolved_reason
 from ..graph_events import event, now  # the core's; kept importable from here
 from ..repo_roles import REPO_ORDER
 from ..runtime import AgentResult
@@ -1528,11 +1528,14 @@ def make_phase_node(phase: str, services):
 
         ctx = feature_ctx(services, state, phase)
         # What binds this work must fit before any agent starts on it (ADR 0019).
-        for c in [for_task(ctx, t) for t in ctx["tasks"]] if phase == "build" else [ctx]:
-            chosen = for_agent(services, c, spec.role)
-            if chosen is not None and chosen.unresolved:
-                return stop(unresolved_reason(chosen))
         ctx["budget_remaining_usd"] = left
+        agents = [(spec.role, spec.skills), *([("reviewer", spec.critic_skills)] if phase == "build" else [])]
+        for c in [for_task(ctx, t) for t in ctx["tasks"]] if phase == "build" else [ctx]:
+            for role, skills in agents:
+                chosen = for_agent(services, c, role, skills)
+                if chosen is not None and chosen.unresolved:
+                    keep(services, chosen, c, phase=phase, role=role, escalated=True)
+                    return stop(unresolved_reason(chosen))
         all_tasks = list(ctx["tasks"])
         if phase == "build" and state.get("rerun_repos"):
             # CI failed in some repos: only their tasks go back to the coder, with the failures.

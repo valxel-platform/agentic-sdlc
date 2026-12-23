@@ -278,7 +278,7 @@ export function KnowledgePanel({ knowledge: k }: { knowledge: KnowledgeShown }) 
       {k.unread.length > 0 && (
         <p>
           <span className="chip stop">Not read</span> The agents worked without: {k.unread.join(", ")}.
-          Approving accepts that.
+          {(k.must_accept ?? []).length > 0 && " Approving needs you to accept that, below."}
         </p>
       )}
       <details>

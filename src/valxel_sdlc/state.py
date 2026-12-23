@@ -58,6 +58,7 @@ class GateDecision(TypedDict, total=False):
     viewed_s: float  # how long the approver had the decision open and in view, as the web app reported
     batch: bool  # approved with other low-risk decisions at once
     separation: str  # "checked": the rule applied and the decider passed it; "waived": the author approved
+    accepted_unread: list[str]  # approved although these binding sources couldn't be read (ADR 0019)
     waiver_reason: str  # with "waived": why no one else could approve it
     rewritten_by: str  # a second approval: whose rewritten document it approved
 

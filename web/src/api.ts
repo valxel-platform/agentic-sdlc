@@ -798,6 +798,8 @@ export interface ContractChange {
 export interface KnowledgeShown {
   shown: number;
   titles_only: string[];
+  /** Unread sources of what binds the design: approving needs `accept_unread`. */
+  must_accept?: string[];
   left_out: { kind: string; id: string }[];
   unread: string[];
 }

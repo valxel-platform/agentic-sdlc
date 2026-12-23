@@ -136,10 +136,9 @@ def product_floor(product: ProductConfig) -> int:
     return cap_tokens(product_pack(product)) + NOTE_TOKENS
 
 
-def selection_room(product: ProductConfig, caps: dict) -> int | None:
-    """How many characters of L4 selected knowledge may take; None when the layer has no cap."""
-    cap = int(caps.get("L4") or 0)
-    return max(0, cap - product_floor(product) - 1) * 7 // 2 if cap else None
+def selection_room(product: ProductConfig, cap: int) -> int:
+    """How many characters selected knowledge may take of an L4 of `cap` tokens."""
+    return max(0, cap - product_floor(product) - 1) * 7 // 2
 
 
 def build_layers(

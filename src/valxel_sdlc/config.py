@@ -269,6 +269,8 @@ class Settings:
     # heading, with a note naming what was left out (gateway.prompt.fit). `reserve` is the room a
     # role's model must have left for the task, its tool results and the reply.
     context_caps: dict[str, int] = field(default_factory=lambda: dict(DEFAULT_CONTEXT_CAPS))
+    # Room past those caps for the roles it names (models.yaml `adaptive_context`): valxel_sdlc.context_budget.
+    adaptive_context: Any = None
     tools: ToolsConfig = field(default_factory=ToolsConfig)
     quality: Any = None  # valxel_sdlc.quality.QualityConfig
     repos: Any = None  # valxel_sdlc.provisioning.RepoStandards
@@ -467,6 +469,7 @@ def load_settings(
         prices={m: tuple(float(x) for x in v) for m, v in (models_raw.get("prices") or {}).items()},
         context_windows={m: int(v) for m, v in (models_raw.get("context_windows") or {}).items()},
         context_caps={**DEFAULT_CONTEXT_CAPS, **{k: int(v) for k, v in (models_raw.get("context_caps") or {}).items()}},
+        adaptive_context=_load_adaptive(models_raw),
         tools=load_tools(config_file(cfg_dir, "tools.yaml")),
         quality=_load_quality(config_file(cfg_dir, "quality.yaml")),
         knowledge=_load_knowledge(config_file(cfg_dir, "knowledge.yaml")),
@@ -482,6 +485,12 @@ def load_settings(
 
     validate(settings)
     return settings
+
+
+def _load_adaptive(models_raw: dict):
+    from .context_budget import load
+
+    return load(models_raw.get("adaptive_context"), models_raw["roles"])
 
 
 def _load_repos(path: Path):
