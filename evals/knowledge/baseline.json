@@ -1,0 +1,224 @@
+{
+  "engine": "render",
+  "budget": 12000,
+  "hits": 12,
+  "expected": 23,
+  "D19": {
+    "decisions-10": {
+      "expected": 4,
+      "full": [
+        "capability PAY-CAP-1",
+        "contract shop/payments POST /refunds",
+        "decision ADR-9000",
+        "incident PAY-INC-1"
+      ],
+      "title_only": [],
+      "missed": [],
+      "undisclosed": [],
+      "overlap": [],
+      "stale_full": [],
+      "unread": [],
+      "unread_ok": true,
+      "unresolved": false,
+      "pass": true
+    },
+    "decisions-40": {
+      "expected": 4,
+      "full": [
+        "capability PAY-CAP-1",
+        "contract shop/payments POST /refunds",
+        "decision ADR-9000",
+        "incident PAY-INC-1"
+      ],
+      "title_only": [],
+      "missed": [],
+      "undisclosed": [],
+      "overlap": [],
+      "stale_full": [],
+      "unread": [],
+      "unread_ok": true,
+      "unresolved": false,
+      "pass": true
+    },
+    "decisions-100": {
+      "expected": 4,
+      "full": [],
+      "title_only": [],
+      "missed": [
+        "capability PAY-CAP-1",
+        "contract shop/payments POST /refunds",
+        "decision ADR-9000",
+        "incident PAY-INC-1"
+      ],
+      "undisclosed": [
+        "capability PAY-CAP-1",
+        "contract shop/payments POST /refunds",
+        "decision ADR-9000",
+        "incident PAY-INC-1"
+      ],
+      "overlap": [],
+      "stale_full": [],
+      "unread": [],
+      "unread_ok": true,
+      "unresolved": false,
+      "pass": false
+    },
+    "decisions-200": {
+      "expected": 4,
+      "full": [],
+      "title_only": [],
+      "missed": [
+        "capability PAY-CAP-1",
+        "contract shop/payments POST /refunds",
+        "decision ADR-9000",
+        "incident PAY-INC-1"
+      ],
+      "undisclosed": [
+        "capability PAY-CAP-1",
+        "contract shop/payments POST /refunds",
+        "decision ADR-9000",
+        "incident PAY-INC-1"
+      ],
+      "overlap": [],
+      "stale_full": [],
+      "unread": [],
+      "unread_ok": true,
+      "unresolved": false,
+      "pass": false
+    },
+    "operation-26": {
+      "expected": 1,
+      "full": [],
+      "title_only": [],
+      "missed": [
+        "contract shop/payments POST /refunds"
+      ],
+      "undisclosed": [
+        "contract shop/payments POST /refunds"
+      ],
+      "overlap": [],
+      "stale_full": [],
+      "unread": [],
+      "unread_ok": true,
+      "unresolved": false,
+      "pass": false
+    },
+    "incident-11": {
+      "expected": 1,
+      "full": [],
+      "title_only": [],
+      "missed": [
+        "incident PAY-INC-1"
+      ],
+      "undisclosed": [
+        "incident PAY-INC-1"
+      ],
+      "overlap": [],
+      "stale_full": [],
+      "unread": [],
+      "unread_ok": true,
+      "unresolved": false,
+      "pass": false
+    },
+    "paraphrase": {
+      "expected": 1,
+      "full": [],
+      "title_only": [],
+      "missed": [
+        "capability PAY-CAP-1"
+      ],
+      "undisclosed": [
+        "capability PAY-CAP-1"
+      ],
+      "overlap": [],
+      "stale_full": [],
+      "unread": [],
+      "unread_ok": true,
+      "unresolved": false,
+      "pass": false
+    },
+    "superseded": {
+      "expected": 1,
+      "full": [
+        "decision ADR-9000"
+      ],
+      "title_only": [],
+      "missed": [],
+      "undisclosed": [],
+      "overlap": [],
+      "stale_full": [],
+      "unread": [],
+      "unread_ok": true,
+      "unresolved": false,
+      "pass": true
+    },
+    "conflict": {
+      "expected": 2,
+      "full": [
+        "decision ADR-9000",
+        "decision ADR-9001"
+      ],
+      "title_only": [],
+      "missed": [],
+      "undisclosed": [],
+      "overlap": [],
+      "stale_full": [],
+      "unread": [],
+      "unread_ok": true,
+      "unresolved": false,
+      "pass": true
+    },
+    "unread": {
+      "expected": 1,
+      "full": [
+        "decision ADR-9000"
+      ],
+      "title_only": [],
+      "missed": [],
+      "undisclosed": [],
+      "overlap": [],
+      "stale_full": [],
+      "unread": [],
+      "unread_ok": false,
+      "unresolved": false,
+      "pass": false
+    }
+  },
+  "D10": {
+    "complete": {
+      "pass": true,
+      "missing_migrations": [],
+      "findings": [],
+      "waves": [
+        [
+          "payments-expand-refunds"
+        ],
+        [
+          "orders-migrate-refunds",
+          "ledger-migrate-refunds"
+        ],
+        [
+          "payments-contract-refunds"
+        ]
+      ]
+    },
+    "omitted": {
+      "pass": false,
+      "missing_migrations": [
+        "ledger"
+      ],
+      "findings": [],
+      "waves": [
+        [
+          "payments-expand-refunds"
+        ],
+        [
+          "orders-migrate-refunds"
+        ],
+        [
+          "payments-contract-refunds"
+        ]
+      ]
+    }
+  }
+}
