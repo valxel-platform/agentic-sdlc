@@ -3,12 +3,15 @@ records an approved product as pull requests."""
 
 from __future__ import annotations
 
+import time
+
 import pytest
 import yaml
 from fastapi.testclient import TestClient
 
 from test_api import SECRET, sign_in, wait_idle
 from valxel_sdlc.api.app import create_app
+from valxel_sdlc.governance.errors import GovernanceError
 from valxel_sdlc.governance.manifest import parse_manifest
 from valxel_sdlc.inception import setup
 from valxel_sdlc.web.auth import AuthConfig
@@ -202,3 +205,65 @@ def test_an_adr_line_splits_into_its_parts():
     assert adr_parts(full) == ("use X (fast)", "Y; Z (old)", "cost")
     assert adr_parts("use X (alternatives: Y).") == ("use X", "Y", "")
     assert adr_parts("use X, alternatives: Y") == ("use X, alternatives: Y", "", "")
+
+
+def existing_farm(client, engine):
+    """An inception for the existing FARM product, waiting at its product gate."""
+    sign_in(client, "lead", teams=COUNCIL, orgs=["acme-farm"])
+    body = {**BODY, "name": "Farm app", "org": "", "product_id": "FARM"}
+    tid = client.post("/api/inceptions", json=body).json()["feature_id"]
+    decide(client, engine, tid, "approve")
+    wait_idle(engine, tid)
+    return tid
+
+
+def test_a_decision_recorded_after_the_draft_sends_the_plan_back(client, engine, services, monkeypatch):
+    from valxel_sdlc.inception import formats
+
+    tid = existing_farm(client, engine)
+    real = setup.recorded_decisions
+    monkeypatch.setattr(setup, "recorded_decisions", lambda *a: real(*a) | {"ADR-FARM-1"})
+    decide(client, engine, tid, "approve")
+    v = wait_idle(engine, tid)
+    assert [p["gate"] for p in v["pending"]] == ["product"]  # it asks again, with the decisions renumbered
+    ids = [a["id"] for a in formats.adrs(v["architecture"])]
+    assert ids and "ADR-FARM-1" not in ids
+    assert not [k for k in services.github.files if k[1] == setup.BRANCH]  # nothing was written
+    decide(client, engine, tid, "approve")
+    wait_idle_status(engine, tid, "set_up")
+    written = {path for (_, branch, path) in services.github.files if branch == setup.BRANCH}
+    assert "architecture/decisions/ADR-FARM-2.md" in written and "architecture/decisions/ADR-FARM-1.md" not in written
+
+
+def test_an_unreadable_record_stops_setup_and_can_be_resumed(client, engine, services, monkeypatch):
+    tid = existing_farm(client, engine)
+    real = setup.recorded_decisions
+
+    def unreadable(*_):
+        raise GovernanceError("GitHub 502 reading the record")
+
+    monkeypatch.setattr(setup, "recorded_decisions", unreadable)
+    decide(client, engine, tid, "approve")
+    end = time.time() + 20
+    while time.time() < end and not (engine.errors.get(tid) and tid not in engine.running):
+        time.sleep(0.02)
+    assert "502" in str(engine.errors.get(tid))
+    assert not [k for k in services.github.files if k[1] == setup.BRANCH]
+    monkeypatch.setattr(setup, "recorded_decisions", real)
+    engine.resume(tid)
+    wait_idle_status(engine, tid, "set_up")
+    assert [k for k in services.github.files if k[1] == setup.BRANCH]
+
+
+def test_an_unreadable_record_never_passes_for_an_empty_one(services, monkeypatch):
+    from valxel_sdlc.inception import Vision
+    from valxel_sdlc.inception.run import context_for
+
+    def unreadable(*_, **__):
+        raise GovernanceError("GitHub 502 reading the record")
+
+    v = Vision(name="Clinic", org="acme-clinic", vision="x", product_id="CLN", existing=True)
+    plat = {"catalog": {}, "capacity": None}
+    monkeypatch.setattr(services.governance.source, "list", unreadable)
+    with pytest.raises(GovernanceError):
+        context_for(services, v, "architecture", plat=plat)

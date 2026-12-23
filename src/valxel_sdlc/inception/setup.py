@@ -188,6 +188,28 @@ def capacity_file(brief: str, architecture: str, plat: dict | None) -> str:
     return capacity.capacity_yaml(p, ids(brief)["product_id"]) if p["components"] else ""
 
 
+def recorded_decisions(services, product_id: str) -> set[str]:
+    """The ids and file names taken in an existing product's architecture record, at its governance
+    repo's current head. Raises when the record can't be read."""
+    from ..knowledge.record import parse_adr
+
+    gov, src = services.settings.entry(product_id).governance, services.governance.source
+    sha = src.resolve(gov.org, gov.repo, gov.ref)
+    taken = set()
+    for path in src.list(gov.org, gov.repo, "architecture/decisions", sha):
+        adr = parse_adr(src.read(gov.org, gov.repo, path, sha) or "", path)
+        taken |= {path.rsplit("/", 1)[-1].removesuffix(".md"), *([adr["id"]] if adr else [])}
+    return taken
+
+
+def decision_clashes(services, vision: Vision, architecture: str) -> list[str]:
+    """Founding ADRs whose number the product's record has taken, read again just before setup writes."""
+    if not vision.existing:
+        return []
+    taken = recorded_decisions(services, vision.product_id)
+    return sorted({a["id"] for a in formats.adrs(architecture)} & taken)
+
+
 def decision_files(architecture: str) -> dict[str, str]:
     """The approved architecture's founding ADRs as records, where features read decisions and cite them."""
     from ..knowledge.record import render_adr

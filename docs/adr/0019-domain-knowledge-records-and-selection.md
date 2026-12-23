@@ -106,7 +106,8 @@ or `- None: <why>`. New terms go under `## Terms`, one line each, and are approv
 - **Until release**, an approved rule is kept in the capability catalog from G2 on, as designs are from G4,
   and other features see it as "approved, in flight".
 - **At release**, the tool writes the rule files and merges them, as it does feature records: the gate was
-  the review. If a rule it supersedes has changed since G2, the pull request stays open for a person.
+  the review. If the rules to write differ from what G2 approved, or a rule they supersede has changed
+  since, the pull request stays open for a person.
 - **Code checks** that every cited rule exists and is in force, that a replacement says `Supersedes`, and
   that every new rule names a criterion.
 - **The critic judges contradictions**, as a must-have item: does the PRD conflict with a rule in force
@@ -119,7 +120,10 @@ or `- None: <why>`. New terms go under `## Terms`, one line each, and are approv
 | --- | --- | --- |
 | Approved | A person approved it at a gate | Rely on it; change it only by superseding it |
 | Implemented | Read from merged code or contracts | Rely on it as today's behavior |
-| Observed | From production or Estate Mapper, not approved | Use it as evidence and say so |
+| Observed | From production, or inferred by Estate Mapper; not approved | Use it as evidence and say so |
+
+Every labelled fact names its evidence: the commit and path, or the production source and time read. A fact
+Estate Mapper reads directly from code or a contract at a known commit is `implemented`.
 
 What Estate Mapper infers from existing code is `observed` and never becomes a rule without a gate. The
 domain's owner accepts it by merging it into the domain's own governance repo. From then on that repo is the
@@ -139,13 +143,15 @@ select(pack: dict, task: dict, role: str, budget: int) -> Selection
 #            .shown       [{"id", "kind", "full": bool}]   full is False when only its id and title fit
 #            .left_out    [{"id", "kind", "title", "where"}]
 #            .unread      [{"source", "error"}]            sources that couldn't be read
+#            .unresolved  bool                             the always-in ids and titles alone don't fit
 # id         the record's own id; for an API operation, "<repo> POST /refunds"
 # kind       rule | term | decision | contract | dataset | capability | feature | incident | roadmap | domain
 ```
 
 1. **Always in:** rules and accepted decisions that apply to the repos in scope, and the contracts being
    changed. If these alone exceed the budget, every one keeps its id and title, and the full text goes to
-   the closest matches. None is dropped silently.
+   the closest matches. If even the ids and titles don't fit, the selection is unresolved: the agent isn't
+   run on part of them, and the gate shows it so a person can split the work or raise the budget.
 2. **Ranked:** everything else, by words shared with the request (the matcher in `duplicates.py`) and repos
    in common. No weighted score until the evals show a need.
 3. **A minimum per section**, so no kind of record can crowd out another.
@@ -197,8 +203,8 @@ They are kept in two Postgres tables, items and links, each row naming the repo,
 from. Row-level security applies as to every product table, and a link across products is visible only
 when both are in the workspace in scope. One command rebuilds the tables.
 
-Where Estate Mapper has mapped the code, its consumer and impact lookups are asked too, and their answers
-are labelled `implemented`.
+Where Estate Mapper has mapped the code, its consumer and impact lookups are asked too, and each link keeps
+its label from section 3: `implemented` when read directly at a known commit, `observed` when inferred.
 
 An impact lookup answers with what is known and what isn't: "five consumers recorded; two repos have
 no contract". It never says a change is safe because nothing was found.
@@ -207,7 +213,9 @@ no contract". It never says a change is safe because nothing was found.
 
 1. Founding decisions reach the record (section 1, inception).
 2. Eval cases score today's renderer: which expected ids appear in its text. Once `select` exists they grade
-   `Selection.shown` the same way. Neither needs a model, so they can run on every pull request.
+   `Selection.shown` the same way, by kind and id, counting records shown in full apart from those shown by
+   title only. `left_out` and `unread` are checked on their own; an id listed there is never a hit. Neither
+   needs a model, so they can run on every pull request.
 3. The selector, behind `selector: on` in `knowledge.yaml`, off until those evals pass. sdlc-config also adds
    `knowledge/` to the eval triggers and the section budgets.
 4. Rules, terms, full ADRs and write-back.
@@ -254,8 +262,8 @@ checkout doesn't find.
 - Two new document sections mean changing the format contracts, stub templates and parsers together.
 - Revisit when the baseline is in, and when a workspace's records outgrow an index in Postgres.
 
-## Questions for review
+## Settled in review
 
-1. Should rules merge by themselves at release, or wait for a person as ADRs do today?
-2. Are three labels enough, or does production evidence need one apart from Estate Mapper's findings?
-3. Is `Selection` enough for the evals to grade, before the selector is written?
+- `Selection` is enough for the evals to grade before the selector exists.
+- Three labels are enough, as long as every fact carries its evidence.
+- Rules merge by themselves at release only when nothing has changed since they were approved.

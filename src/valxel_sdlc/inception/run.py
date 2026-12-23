@@ -82,14 +82,12 @@ def context_for(services, vision: Vision, doc: str, *, brief: str = "", architec
            "brief": brief if doc == "architecture" else "", "capacity_platform": plat.get("capacity")}
     if vision.existing and vision.product_id:
         ctx["product_id"] = vision.product_id
-        try:
-            snap = services.snapshot(vision.product_id)
-            if doc == "architecture":
-                from ..knowledge import design_knowledge
+        if doc == "architecture":  # outside the try: an unreadable record must never pass for an empty one
+            from .setup import recorded_decisions
 
-                arch = design_knowledge(services, snap)[0].get("architecture") or {}
-                ctx["adr_ids"] = [a["id"] for a in arch.get("adrs") or []]
-            repos = snap.product.repos
+            ctx["adr_ids"] = sorted(recorded_decisions(services, vision.product_id))
+        try:
+            repos = services.snapshot(vision.product_id).product.repos
             ctx["prefix"] = ctx["prefix"] or (repos[0].name.split("/", 1)[1].split("-", 1)[0] + "-" if repos else "")
         except Exception:
             pass
