@@ -413,6 +413,32 @@ describe("G6 traceability", () => {
     );
   });
 
+  it("blocks approval until unread business rules are accepted, with no knowledge panel", async () => {
+    const user = userEvent.setup();
+    const source = "architecture record rules/BR-CLN-1.yaml";
+    const rules = {
+      new: [],
+      relies_on: [],
+      terms: [],
+      none: "a label",
+      closest: [],
+      more: 0,
+      problems: [],
+      unread: ["rules/BR-CLN-1.yaml: not valid YAML"],
+      must_accept: [source],
+    };
+    renderPanel(gateItem({ gate: "g2", rules }));
+    const approve = await screen.findByRole("button", { name: /^Approve/ });
+    expect(approve).toBeDisabled();
+    await user.click(screen.getByLabelText(new RegExp(`worked without ${source}`)));
+    await user.click(approve);
+    expect(apiMock.decide).toHaveBeenCalledWith(
+      "CLN-1",
+      "int-1",
+      expect.objectContaining({ decision: "approve", accept_unread: true }),
+    );
+  });
+
   it("blocks approval until an override reason is given", async () => {
     const user = userEvent.setup();
     renderPanel(gateItem({ gate: "g6", traceability }));

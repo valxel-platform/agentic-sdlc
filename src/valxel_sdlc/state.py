@@ -104,6 +104,8 @@ class FeatureState(TypedDict, total=False):
     change_set: Annotated[dict, last]
     lanes_touched: Annotated[list[str], last]  # dependency lanes whose repos the HLD changes
     design: Annotated[dict, last]  # the design review G4 approved: decisions, supersessions, contract changes
+    # The spec's business rules and terms as approved, and what they were judged against (knowledge/rules.py).
+    rules: Annotated[dict, last]
     undo: Annotated[dict, last]  # from the approved HLD: depends_on, flag_off, rollback (ops/undo.py)
     flag: Annotated[str, last]  # the feature's flag key, created when G4 approves ('' = no flag service)
     ci_retries: Annotated[int, last]  # automatic build retries after red CI, since CI was last green

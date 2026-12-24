@@ -101,10 +101,23 @@ def judge(reply: structured.CriticReply, content: str, items: tuple[rubrics.Item
 
 def critique(services, *, phase: str, rubric_skills: tuple[str, ...], content: str, ctx: dict,
              role: str = "critic") -> CriticVerdict:
+    from ..agent_calls import layer_caps
+    from ..agents import PHASE_SPECS
+    from ..knowledge import rules
+    from ..knowledge.selector import for_agent
+
     snap = services.snapshot(ctx["product_id"], ctx.get("governance"))
     product = snap.product
     # The phase's checklist, plus the product's approved lessons marked to be checked.
-    items = rubrics.for_request(phase, ctx.get("description", "")) + lessons.checklist(snap.lessons, phase)
+    pack = ctx.get("knowledge") or {}
+    ruled = phase == "spec" and bool(rules.binding(pack, ctx["feature_id"]))
+    items = (rubrics.for_request(phase, ctx.get("description", ""), rules=ruled)
+             + lessons.checklist(snap.lessons, phase))
+    # What the writer was shown, so the critic can tell a design that ignores it.
+    writer = PHASE_SPECS.get(phase)
+    shown = for_agent(services, ctx, writer.role, writer.skills) if writer else None
+    unseen = rules.for_critic(pack, {r["id"] for r in shown.shown if r["kind"] == "rule"} if shown else set(), ctx
+                              ) if ruled else ""
     ask = (f"Check this {phase} document against the checklist below and the constitution. Try to refute it: "
            "assume an item isn't met until the document's own words show it is, and look for what is missing as "
            "hard as for what is wrong. For each item, say whether it is met; when it is, copy a short exact quote "
@@ -114,14 +127,7 @@ def critique(services, *, phase: str, rubric_skills: tuple[str, ...], content: s
            "score from 0 to 1, and notes on what to improve (a "
            "concern you can't tie to the document goes in notes, not as an unmet item)."
            "\n\nChecklist:\n" + rubrics.as_text(items) + "\n\n" + structured.instruction(structured.CriticReply)
-           + "\n\nThe document:\n" + untrusted.wrap(f"{phase}-document", content))
-    from ..agent_calls import layer_caps
-    from ..agents import PHASE_SPECS
-    from ..knowledge.selector import for_agent
-
-    # What the writer was shown, so the critic can tell a design that ignores it.
-    writer = PHASE_SPECS.get(phase)
-    shown = for_agent(services, ctx, writer.role, writer.skills) if writer else None
+           + (f"\n\n{unseen}" if unseen else "") + "\n\nThe document:\n" + untrusted.wrap(f"{phase}-document", content))
     tags = CallTags(
         product_id=ctx["product_id"], feature_id=ctx["feature_id"], phase=phase, role=role,
         data_class=product.data_class, workspace=product.workspace,

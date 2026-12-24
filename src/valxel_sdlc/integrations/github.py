@@ -140,7 +140,11 @@ class GitHub(Protocol):
     # Point the branch at sha, creating it if missing, whatever it held (valxel_sdlc.release_proposals).
     def reset_branch(self, *, repo: str, branch: str, sha: str) -> None: ...
     # sha: the head the gates approved; GitHub refuses the merge if the branch has moved since.
-    def merge(self, *, repo: str, number: int, actor: str, sha: str = "") -> dict: ...
+    # base: the branch it must go into; refused if the pull request points anywhere else by now.
+    def merge(self, *, repo: str, number: int, actor: str, sha: str = "", base: str = "") -> dict: ...
+    # These files on top of `base`, as one commit on a new branch; its SHA. "" when the branch is already there
+    # with anything else (someone's edits, an earlier attempt): an existing branch is never moved.
+    def commit_files(self, *, repo: str, branch: str, base: str, files: dict[str, str], message: str) -> str: ...
     def put_file(self, *, repo: str, branch: str, path: str, content: str, message: str) -> dict: ...
     def put_bytes(self, *, repo: str, branch: str, path: str, content: bytes, message: str) -> dict: ...  # a binary file
     def delete_file(self, *, repo: str, branch: str, path: str, message: str) -> bool: ...  # False: it wasn't there
@@ -157,7 +161,7 @@ class GitHub(Protocol):
     def dependency_diff(self, *, repo: str, base: str, head: str) -> list | None: ...
     def secret_alerts(self, *, repo: str) -> list | None: ...
     def dependabot_alerts(self, *, repo: str) -> list | None: ...  # open alerts on the default branch
-    # Open pull requests: {number, title, body, author, branch, head_sha} (Dependabot's, for upkeep).
+    # Open pull requests: {number, title, body, author, branch, head_sha, url, fork} (Dependabot's, for upkeep).
     def open_pull_requests(self, *, repo: str) -> list[dict]: ...
     # A pull request's files: {path, status (added|modified|removed|renamed), additions}; None if unknown.
     def pr_files(self, *, repo: str, number: int) -> list[dict] | None: ...
@@ -201,10 +205,16 @@ class GitHub(Protocol):
     def dispatch_workflow(self, *, repo: str, workflow: str, ref: str, inputs: dict) -> None: ...
 
 
+def _into(repo: str, number: int, actual: str | None, expected: str) -> None:
+    if expected and actual != expected:
+        raise GitHubError(f"{repo}#{number} goes into {actual or 'an unknown branch'}, not {expected}", 409)
+
+
 class StubGitHub:
     def __init__(self) -> None:
         self.prs: dict[str, dict] = {}
         self.files: dict[tuple[str, str, str], str] = {}  # (repo, branch, path) -> content
+        self.heads: dict[tuple[str, str], str] = {}  # (repo, branch) -> head, of the branches commit_files made
         self.ci: dict[tuple[str, str], str] = {}  # (repo, sha) -> pending | success | failure
         self.ci_default = "success"
         self.required: dict[tuple[str, str], list[str]] = {}  # (repo, base branch) -> required checks
@@ -264,7 +274,8 @@ class StubGitHub:
                         f"{repo}#{pr['number']}:{body}:{pr['pushes']}".encode(), usedforsecurity=False).hexdigest())
                     return {k: v for k, v in pr.items() if k != "pushes"}
             number = next(self._seq)
-            sha = hashlib.sha1(f"{repo}#{number}:{body}".encode(), usedforsecurity=False).hexdigest()
+            sha = self.heads.get((repo, branch)) or hashlib.sha256(
+                f"{repo}#{number}:{body}".encode()).hexdigest()[:40]
             pr = {"repo": repo, "number": number, "branch": branch, "base": "main", "title": title, "body": body,
                   "files": list(files), "labels": list(labels), "state": "open", "head_sha": sha,
                   "url": f"https://github.com/{repo}/pull/{number}"}
@@ -273,9 +284,10 @@ class StubGitHub:
                 self.ci[(repo, sha)] = "failure"
             return dict(pr)
 
-    def merge(self, *, repo, number, actor, sha="") -> dict:
+    def merge(self, *, repo, number, actor, sha="", base="") -> dict:
         with self._lock:
             pr = self.prs[f"{repo}#{number}"]
+            _into(repo, number, pr.get("base", "main"), base)
             if pr["state"] != "merged" and sha and sha != pr["head_sha"]:
                 raise GitHubError(f"{repo}#{number}: head branch was modified since {sha[:7]}", 409)
             if pr["state"] != "merged":
@@ -287,9 +299,27 @@ class StubGitHub:
                         self.files[(repo, "main", p)] = v
             return dict(pr)
 
+    def commit_files(self, *, repo, branch, base, files, message) -> str:
+        sha = hashlib.sha256(json.dumps([base, files]).encode()).hexdigest()[:40]
+        with self._lock:
+            if (repo, branch) in self.heads:
+                return sha if self.heads[(repo, branch)] == sha else ""
+            self.heads[(repo, branch)] = sha
+            self.files |= {(repo, branch, path): content for path, content in files.items()}
+        return sha
+
+    def _pushed(self, repo, branch, what: str) -> None:
+        """A branch commit_files made has a new head, and so has its open pull request."""
+        if old := self.heads.get((repo, branch)):
+            sha = self.heads[(repo, branch)] = hashlib.sha256((old + what).encode()).hexdigest()[:40]
+            for pr in self.prs.values():
+                if (pr["repo"], pr["branch"], pr["state"]) == (repo, branch, "open"):
+                    pr["head_sha"] = sha
+
     def put_file(self, *, repo, branch, path, content, message) -> dict:
         with self._lock:
             self.files[(repo, branch, path)] = content
+            self._pushed(repo, branch, path + content)
         return {"repo": repo, "branch": branch, "path": path, "message": message,
                 "sha": hashlib.sha1(content.encode(), usedforsecurity=False).hexdigest()}
 
@@ -397,7 +427,8 @@ class StubGitHub:
     def open_pull_requests(self, *, repo):
         with self._lock:
             return [{"number": p["number"], "title": p["title"], "body": p["body"], "author": p.get("author", "valxel[bot]"),
-                     "branch": p["branch"], "base": p.get("base", "main"), "head_sha": p["head_sha"]}
+                     "branch": p["branch"], "base": p.get("base", "main"), "head_sha": p["head_sha"],
+                     "url": p.get("url", ""), "fork": False}
                     for p in self.prs.values() if p["repo"] == repo and p["state"] == "open"]
 
     def workflow_runs(self, *, repo, branch=None, head_sha=None, event=None) -> list[dict]:
@@ -617,6 +648,18 @@ class GitHubRest:
                 "labels": [lbl["name"] for lbl in pr.get("labels", [])]}
 
     # -- interface
+    def commit_files(self, *, repo, branch, base, files, message) -> str:
+        tree = self._call("POST", repo, "/git/trees", {
+            "base_tree": self._call("GET", repo, f"/git/commits/{base}")["tree"]["sha"],
+            "tree": [{"path": p, "mode": "100644", "type": "blob", "content": c} for p, c in files.items()]})["sha"]
+        if ref := self._call("GET", repo, f"/git/ref/heads/{quote(branch, safe='')}", ok404=True):
+            head = self._call("GET", repo, f"/git/commits/{ref['object']['sha']}")
+            ours = head["tree"]["sha"] == tree and [p["sha"] for p in head["parents"]] == [base]
+            return ref["object"]["sha"] if ours else ""
+        sha = self._call("POST", repo, "/git/commits", {"message": message, "tree": tree, "parents": [base]})["sha"]
+        self._call("POST", repo, "/git/refs", {"ref": f"refs/heads/{branch}", "sha": sha})
+        return sha
+
     def put_file(self, *, repo, branch, path, content, message) -> dict:
         return self.put_bytes(repo=repo, branch=branch, path=path, content=content.encode("utf-8"), message=message)
 
@@ -664,8 +707,9 @@ class GitHubRest:
             pr = {**pr, "labels": [{"name": n} for n in labels]}
         return self._pr(repo, pr)
 
-    def merge(self, *, repo, number, actor, sha="") -> dict:
+    def merge(self, *, repo, number, actor, sha="", base="") -> dict:
         pr = self._call("GET", repo, f"/pulls/{number}")
+        _into(repo, number, (pr.get("base") or {}).get("ref"), base)
         if not pr.get("merged"):
             # Branch protection still applies: required checks must pass, or GitHub refuses. With the
             # approved sha, GitHub also refuses if anything was pushed after the gates approved.
@@ -674,6 +718,7 @@ class GitHubRest:
                 "commit_title": f"{pr['title']} (#{number})",
                 "commit_message": f"Merged by the Valxel merge train. Approved by {actor}."})
             pr = self._call("GET", repo, f"/pulls/{number}")
+            _into(repo, number, (pr.get("base") or {}).get("ref"), base)  # moved since: never reported as done
         return {**self._pr(repo, pr), "merged_by": actor}
 
     def checks(self, *, repo, sha) -> dict:
@@ -882,7 +927,8 @@ class GitHubRest:
         return [{"number": p["number"], "title": p.get("title", ""), "body": p.get("body") or "",
                  "author": (p.get("user") or {}).get("login", ""), "branch": (p.get("head") or {}).get("ref", ""),
                  "base": (p.get("base") or {}).get("ref", ""),
-                 "head_sha": (p.get("head") or {}).get("sha", "")} for p in rows]
+                 "head_sha": (p.get("head") or {}).get("sha", ""), "url": p.get("html_url", ""),
+                 "fork": ((p.get("head") or {}).get("repo") or {}).get("full_name") != repo} for p in rows]
 
     # -- provisioning
     def _abs(self, method: str, org: str, path: str, body: dict | None = None, *, ok404: bool = False):

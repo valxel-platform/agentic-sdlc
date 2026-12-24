@@ -58,6 +58,7 @@ valxel-platform/                          tools org
 acme-clinic/                           one org per product; each owns its runtime
   cln-governance                       product.yaml · constitution.md · context.md · CODEOWNERS
                                        architecture/ (overview.md, decisions/ADR-*.md)
+                                       rules/ (BR-*.yaml) · glossary.yaml
                                        roadmap/ (goals.yaml, initiatives/, releases/)
                                        incidents/ (postmortems)
   cln-intake-api, cln-web, ...         product code; PRs are opened here
@@ -672,6 +673,7 @@ approved, versioned with the code. The tools around them are views:
 | Source | Holds | How the pipeline uses it |
 | --- | --- | --- |
 | Governance repo, `architecture/` | The current design (`overview.md`) and decisions (`decisions/ADR-*.md`) | Read before every design phase; updated by a pull request after each release |
+| Governance repo, `rules/` and `glossary.yaml` | What the business requires, and what its words mean | Read with the architecture record; written after each release from what the spec's gate approved |
 | API repos, `api/openapi.yaml` | Contracts as merged on the default branch | Read before design; contract changes are checked against them |
 | Capability catalog (Backstage in the OpenChoreo portal) | What is live, and approved designs still in flight | Read before design; written at G4 and at release |
 | Jira or OpenProject | Intent, scope and status of work | Written by the pipeline (one item per feature and task); not read back as design truth |
@@ -691,14 +693,34 @@ architecture/
                               supersedes, superseded_by) and Context, Decision, Alternatives, Consequences
 ```
 
-**What agents get.** Every design and build agent's prompt carries the accepted decisions, the
-current API versions and operations, live and in-flight capabilities, and the overview, bounded
-in size with decisions first. Design knowledge is read at the governance repo's current head, not
+**Business rules.** A rule says what the business requires, whatever the implementation ("a patient can hold
+one active membership at a time"). How the system is built is a decision; how agents should work is a lesson.
+Each rule is a file with its reason, the criteria that show it holds, and the capabilities and repos it applies
+to; one that names no repo applies to the whole product.
+
+- **A spec states them** under `## Business rules`: new ones (`- BR-<feature>-1: <rule> (AC-1)`), ones it
+  replaces (`... Supersedes BR-x`) and ones it depends on (`- Relies on BR-x`), or `- None: <why>`. New words go
+  under `## Terms`. The tool checks that a cited rule exists and is in force, and that a new one names a criterion.
+- **G2 approves them with the spec** (G4 under the express profile). It shows what the spec sets and replaces,
+  and the rules in force closest to the request that it doesn't mention. The critic looks for conflicts, but it is
+  a model and can miss one, so read those. A G2 that sets rules is never approved in a batch.
+- **Other features see them at once**, as approved and in flight. If build sends the spec back, or the feature is
+  stopped, they go.
+- **After release the tool writes and merges the files.** If anything isn't as it was approved (a rule it replaces
+  has changed, an id or a term is taken), the pull request says why and waits for a person.
+- **To change one yourself**, open a pull request on the file; never give an id a new meaning. A file the tool
+  can't read is named at G2, approving takes accepting that (recorded with the decision), and new rules aren't
+  recorded until it is fixed.
+- A hotfix sets no rules. A new product's first ones come from its brief.
+
+**What agents get.** Every design and build agent's prompt carries the business rules and
+terms, the accepted decisions, the current API versions and operations, live and in-flight capabilities, and the overview, bounded
+in size with rules first. Design knowledge is read at the governance repo's current head, not
 the feature's pin, so it is current; the constitution stays pinned.
 
 **With `selector: on`** in `knowledge.yaml` (off by default, ADR 0019), each agent gets the records its work
-needs instead of the first 12,000 characters. The accepted decisions on the repos it touches and the APIs it
-changes are always there, at least by title. The rest is ranked by words and repos shared with the request,
+needs instead of the first 12,000 characters. The rules and accepted decisions on the repos it touches and
+the APIs it changes are always there, at least by title. The rest is ranked by words and repos shared with the request,
 with a minimum for each kind. The prompt and the gate name what was left out and what couldn't be read. When
 that is the decisions or the API contracts, approving takes accepting it (recorded with the decision). If
 the decisions that bind the work don't fit even as titles, the phase stops and asks a person. The architect
@@ -854,7 +876,7 @@ stopping writes nothing. Approving the product gate runs setup (`valxel_sdlc/inc
 - creates `<org>/<prefix>governance` and opens a pull request with `product.yaml` (approver teams per
   gate, `repo_prefix`, a per-feature budget), a starter constitution, `context.md`, `CODEOWNERS`,
   `architecture/brief.md`, `architecture/product-architecture.md`, `architecture/overview.md`, one
-  `architecture/decisions/` file per founding ADR, `roadmap/goals.yaml` and one file per initiative
+  `architecture/decisions/` file per founding ADR, one `rules/` file per business rule in the brief, `roadmap/goals.yaml` and one file per initiative
   with its candidate features;
 - opens a pull request on the config repo (`VALXEL_CONFIG_REPO`) adding the product to
   `config/registry.yaml` (without one, the line to add is shown);

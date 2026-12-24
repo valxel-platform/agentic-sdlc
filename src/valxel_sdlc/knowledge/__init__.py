@@ -15,6 +15,7 @@ from pathlib import Path
 
 import yaml
 
+from . import rules
 from .contracts import semver
 from .record import ADR_ID
 from .selector import select
@@ -43,11 +44,13 @@ class Knowledge:
             module, _, cls = dotted.partition(":")
             self.sources[name] = getattr(importlib.import_module(module), cls)(services)
 
-    def collect(self, snap) -> dict:
+    def collect(self, snap, only: tuple[str, ...] = ()) -> dict:
         """Plain data (it travels in checkpointed phase state). A source that fails reports its
         error instead of failing the phase; G4 shows what could not be read."""
         pack: dict = {"errors": {}, **({"selector": True} if self.cfg.settings.get("selector") else {})}
         for name, source in self.sources.items():
+            if only and name not in only:
+                continue
             try:
                 pack[name] = source.collect(snap, self.cfg.settings)
             except Exception as exc:
@@ -64,7 +67,7 @@ def _cut(text: str, limit: int) -> str:
 
 
 def render(pack: dict, max_chars: int = 12000) -> str:
-    """The pack as a prompt section: decisions and contracts first (they constrain), then the
+    """The pack as a prompt section: rules, decisions and contracts first (they constrain), then the
     overview and the catalog. Bounded so a large record never crowds out the feature."""
     if not pack:
         return ""
@@ -72,6 +75,7 @@ def render(pack: dict, max_chars: int = 12000) -> str:
     out = ["# Existing design (build on it; supersede a decision only with a new ADR that says so)"]
     if arch.get("repo"):
         out.append(f"Architecture record: {arch['repo']}@{str(arch.get('sha', ''))[:7]}")
+    out += rules.render(pack)
     adrs = arch.get("adrs") or []
     if adrs:
         out.append("\n## Decisions (ADRs)")

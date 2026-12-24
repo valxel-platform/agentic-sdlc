@@ -144,6 +144,17 @@ def approval_record(state: dict, gate: str, approvers: str, files: dict, left: l
     return "\n".join(lines) + "\n"
 
 
+def merge_now(gh, repo: str, pr: dict, actor: str = "", base: str = "") -> tuple[str, dict]:
+    """Merge a record its gate already reviewed: ("merged" or "open", the pull request, with why it's open).
+    `base`: the only branch it may go into."""
+    try:
+        merged = gh.merge(repo=repo, number=pr["number"], actor=actor or "valxel", sha=pr.get("head_sha", ""),
+                          **({"base": base} if base else {}))
+        return "merged" if merged.get("state") == "merged" or merged.get("merged") else "open", pr
+    except Exception as exc:  # noqa: BLE001 — the repo's rules may want another review; the PR waits for it
+        return "open", {**pr, "why": str(exc)[:300]}
+
+
 def record(services, state: dict, gate: str, approvers: str, *, env=None) -> dict:
     """Commit what `gate` approved to the product's governance repo. Returns an event's fields."""
     gh = services.github
@@ -168,11 +179,7 @@ def record(services, state: dict, gate: str, approvers: str, *, env=None) -> dic
             "part of it.")
     pr = gh.open_pr(repo=repo, branch=branch, title=message, body=body, files=sorted(files),
                     labels=["valxel", "records"])
-    try:
-        merged = gh.merge(repo=repo, number=pr["number"], actor=approvers or "valxel", sha=pr.get("head_sha", ""))
-        status = "merged" if merged.get("state") == "merged" or merged.get("merged") else "open"
-    except Exception as exc:  # noqa: BLE001 — the repo's rules may want another review; the PR waits for it
-        status, pr = "open", {**pr, "why": str(exc)[:300]}
+    status, pr = merge_now(gh, repo, pr, approvers)
     return {"status": status, "repo": repo, "url": pr.get("url", ""), "files": len(files),
             "left_out": len(left), **({"why": pr["why"]} if "why" in pr else {})}
 
@@ -221,9 +228,5 @@ def record_outcome(services, state: dict, readouts: list[dict], *, env=None) -> 
     pr = gh.open_pr(repo=repo, branch=branch, title=message, files=[path], labels=["valxel", "records"],
                     body="The feature's goals before and after release, from the Valxel SDLC's readouts: aggregates "
                          "only. A before-and-after readout is not proof the feature caused the change.")
-    try:
-        merged = gh.merge(repo=repo, number=pr["number"], actor="valxel", sha=pr.get("head_sha", ""))
-        status = "merged" if merged.get("state") == "merged" or merged.get("merged") else "open"
-    except Exception as exc:  # noqa: BLE001 — the repo's rules may want another review; the PR waits
-        status, pr = "open", {**pr, "why": str(exc)[:300]}
+    status, pr = merge_now(gh, repo, pr)
     return {"status": status, "repo": repo, "path": path, "url": pr.get("url", "")}

@@ -82,6 +82,10 @@ def _spec(text: str, ctx: dict) -> list[str]:
                 out.append(f"{ac_id} serves {g}, which isn't one of the PRD's goals")
     out += _nfrs(text, goals)
     out += _instrumentation(text, ctx)
+    if "rules" in ((ctx.get("knowledge") or {}).get("architecture") or {}):
+        from ..knowledge.rules import problems
+
+        out += problems(text, ctx["knowledge"], ctx["feature_id"])
     return out
 
 

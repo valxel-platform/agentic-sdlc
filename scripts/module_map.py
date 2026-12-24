@@ -107,6 +107,7 @@ CAPS = [
             "graph.routing",
             "graph.briefs",
             "graph.gates",
+            "graph.spec_rules",
             "confidence",
             "fit",
             "pilot",

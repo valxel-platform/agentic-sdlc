@@ -99,9 +99,17 @@ BRIEF = Item("brief", "Follows the request's experience brief: the screen or flo
                      "notes as a choice made")
 
 
-def for_request(phase: str, description: str) -> tuple[Item, ...]:
-    """The phase's items, plus the experience brief's when the person gave one (intake)."""
+RULES = Item("rules", "Nothing in the PRD conflicts with a business rule in force that its Business rules section "
+                      "doesn't say it supersedes (quote that section when it is met; name the rule and the "
+                      "criterion when not)")
+
+
+def for_request(phase: str, description: str, rules: bool = False) -> tuple[Item, ...]:
+    """The phase's items, plus the experience brief's when the person gave one (intake), and `rules` when the
+    product has any."""
     items = for_phase(phase)
+    if phase == "spec" and rules:
+        items = (*items, RULES)
     if phase == "design" and "Experience brief:" in (description or ""):
         items = items + (BRIEF,)
     return items

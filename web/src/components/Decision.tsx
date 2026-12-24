@@ -46,7 +46,7 @@ import { ArtifactBody } from "./Artifact";
 import { QualityTable } from "./Quality";
 import { AgentSessions } from "./AgentSessions";
 import { AlarmsFiring, AwsResourcesTable, SelfProvisionedList } from "./AwsResources";
-import { DesignReviewPanel, KnowledgePanel, RepoPlans, SimilarList } from "./External";
+import { DesignReviewPanel, KnowledgePanel, RepoPlans, RulesPanel, SimilarList } from "./External";
 
 const DELIVERY_FAILED: Record<string, string> = {
   build: "The OpenChoreo build failed",
@@ -342,7 +342,9 @@ export function DecisionPanel({
   const [reason, setReason] = useState("");
   const [override, setOverride] = useState("");
   const [waiver, setWaiver] = useState("");
-  const mustAccept = item.knowledge?.must_accept ?? [];
+  const mustAccept = [
+    ...new Set([...(item.knowledge?.must_accept ?? []), ...(item.rules?.must_accept ?? [])]),
+  ];
   const [acceptUnread, setAcceptUnread] = useState(false);
   const [remember, setRemember] = useState(false);
   const [lesson, setLesson] = useState("");
@@ -514,6 +516,7 @@ export function DecisionPanel({
     !!item.roadmap_fit ||
     (item.related_features?.length ?? 0) > 0 ||
     !!item.design_review ||
+    !!item.rules ||
     !!item.separation;
   const suites = item.quality?.suites ?? [];
   const failing = suites.filter((q) => q.state !== "passed").length;
@@ -1147,6 +1150,7 @@ export function DecisionPanel({
       )}
 
       {item.design_review && <DesignReviewPanel review={item.design_review} />}
+      {item.rules && <RulesPanel rules={item.rules} />}
       {item.knowledge && <KnowledgePanel knowledge={item.knowledge} />}
 
       {item.separation && <p className="small">{item.separation}</p>}

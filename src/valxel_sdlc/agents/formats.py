@@ -40,6 +40,15 @@ Extends: CAP-<id> (<name>)        or        New capability: <why nothing existin
                         kinds: performance, availability, reliability, scalability, security, privacy,
                         accessibility, compliance, usability, maintainability, observability, other
                         (or '- None: <why this feature adds no requirement beyond the product's own>')
+## Business rules              (what the business requires, whatever the implementation; approved with this PRD and
+                             binding on later features. How the system is built is a decision, not a rule)
+- BR-<feature id>-1: <one rule, in one sentence> (AC-1)
+    why: <the reason, naming the incident or decision behind it if there is one>
+- BR-<feature id>-2: <a rule that replaces one in force> (AC-2). Supersedes BR-<id>
+- Relies on BR-<id>              (a rule in force this feature depends on)
+                        (or '- None: <why>')
+## Terms                       (only words the business uses that the product hasn't defined yet; omit when none)
+- <term>: <meaning>
 ## Instrumentation             (the events that show whether the feature moves the brief's product goal)
 - <event_name> (GOAL-<id>): fires when <what happened>; properties: <property>, <property>
                         lowercase names; properties are categories and numbers, never a person's name,
@@ -78,6 +87,9 @@ Extends: CAP-<id> (<name>)        or        New capability: <why nothing existin
     why not: <why option 1 is recommended over it>
 ## ADRs
 - ADR-<feature id>-<n>: <decision>
+    context: <what made a decision necessary>
+    alternatives: <what else was weighed, and why not>
+    consequences: <what follows, good and bad>
 ## Affected repos
 - <org>/<repo> (<role>)        role: one of the platform's roles (Repositories in the product context)
 ## New repos                   (only when a repo must be created)

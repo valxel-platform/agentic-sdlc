@@ -4,6 +4,8 @@ import {
   api,
   type DesignReview,
   type KnowledgeShown,
+  type RuleRef,
+  type SpecRules,
   type SimilarItem,
   type Diagram,
   type Feature,
@@ -298,6 +300,93 @@ export function KnowledgePanel({ knowledge: k }: { knowledge: KnowledgeShown }) 
           </ul>
         )}
       </details>
+    </div>
+  );
+}
+
+function RuleRefs({ rules }: { rules: RuleRef[] }) {
+  return (
+    <ul className="plain-list small">
+      {rules.map((r) => (
+        <li key={r.id}>
+          <b>{r.id}</b> {r.statement} <span className="muted">({r.note})</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** Approving a spec approves its business rules: what it sets and replaces, and the nearest it doesn't mention. */
+export function RulesPanel({ rules: r }: { rules: SpecRules }) {
+  return (
+    <div>
+      <h3>Business rules</h3>
+      {r.unread.length > 0 && (
+        <p>
+          <span className="chip stop">Not read</span> Check for conflicts yourself: {r.unread.join("; ")}
+        </p>
+      )}
+      {r.problems.length > 0 && (
+        <ul className="findings">
+          {r.problems.map((p) => (
+            <li key={p}>{p}</li>
+          ))}
+        </ul>
+      )}
+      {r.new.length > 0 ? (
+        <>
+          <p className="small">Approving this approves these rules. Later features must keep to them.</p>
+          <ul className="plain-list">
+            {r.new.map((n) => (
+              <li key={n.id}>
+                <b>{n.id}</b> {n.statement}{" "}
+                <span className="muted">
+                  (
+                  {[n.why, n.criteria.length > 0 && `shown by ${n.criteria.join(", ")}`]
+                    .filter(Boolean)
+                    .join("; ")}
+                  )
+                </span>
+                {n.supersedes.length > 0 && (
+                  <>
+                    <p className="small">Replaces:</p>
+                    <RuleRefs rules={n.supersedes} />
+                  </>
+                )}
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : (
+        <p className="small">This spec sets no new rules{r.none ? `: ${r.none}` : ""}.</p>
+      )}
+      {r.terms.length > 0 && (
+        <>
+          <p className="small">New terms:</p>
+          <ul className="plain-list small">
+            {r.terms.map((t) => (
+              <li key={t.term}>
+                <b>{t.term}</b>: {t.meaning}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {r.relies_on.length > 0 && (
+        <>
+          <p className="small">Relies on:</p>
+          <RuleRefs rules={r.relies_on} />
+        </>
+      )}
+      {r.closest.length > 0 && (
+        <details open>
+          <summary>
+            Rules in force the spec doesn't mention, closest first: does it conflict with any?
+          </summary>
+          <RuleRefs rules={r.closest} />
+          {r.more > 0 && <p className="small">And {r.more} more in the product's rules/ folder.</p>}
+        </details>
+      )}
     </div>
   );
 }

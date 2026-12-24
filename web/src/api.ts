@@ -381,6 +381,7 @@ export interface PendingItem {
   }[];
   design_review?: DesignReview | null;
   knowledge?: KnowledgeShown | null;
+  rules?: SpecRules | null;
   related_features?: SimilarItem[];
   kind?: "feature" | "initiative" | "release";
   initiative?: InitiativeDraft;
@@ -794,6 +795,25 @@ export interface ContractChange {
   next: string;
   breaking: boolean;
   note: string;
+}
+export interface RuleRef {
+  id: string;
+  statement: string;
+  note: string;
+}
+/** The business rules a spec sets, for the person whose approval approves them. */
+export interface SpecRules {
+  new: { id: string; statement: string; why: string; criteria: string[]; supersedes: RuleRef[] }[];
+  relies_on: RuleRef[];
+  terms: { term: string; meaning: string }[];
+  none: string;
+  /** Rules in force closest to the request that the spec doesn't mention. */
+  closest: RuleRef[];
+  more: number;
+  problems: string[];
+  unread: string[];
+  /** Unread sources of the rules: approving needs `accept_unread`. */
+  must_accept?: string[];
 }
 /** What a phase's agents were given of the product's record, by id. */
 export interface KnowledgeShown {

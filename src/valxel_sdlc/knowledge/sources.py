@@ -2,7 +2,8 @@
 Sources are named in config/knowledge.yaml, so a product line can swap one (say, read ADRs from
 Backstage TechDocs or Confluence) without touching the pipeline.
 
-  architecture   the product's architecture record in its governance repo (Git, the system of record)
+  architecture   the product's architecture record, business rules and terms in its governance repo (Git,
+                 the system of record), all read at one commit
   contracts      each API repo's OpenAPI document, as merged on its default branch
   capabilities   the capability catalog: what is live, and which designs are approved and in flight
   features       the features the pipeline has run for the product, and where each got to
@@ -14,6 +15,7 @@ from typing import Protocol
 
 from .contracts import parse_openapi
 from .record import parse_adr
+from .rules import parse_glossary, parse_rule
 
 
 class KnowledgeSource(Protocol):
@@ -21,8 +23,8 @@ class KnowledgeSource(Protocol):
 
 
 class GovernanceArchitecture:
-    """architecture/overview.md and architecture/decisions/*.md, read at the governance repo's
-    current head (not the feature's pin): design knowledge must be current, while the constitution
+    """architecture/overview.md, architecture/decisions/*.md, rules/*.yaml and glossary.yaml, read at the
+    governance repo's current head (not the feature's pin): design knowledge must be current, while the constitution
     stays pinned. The SHA read is returned so G4 records exactly what reviewers saw."""
 
     def __init__(self, services) -> None:
@@ -40,7 +42,19 @@ class GovernanceArchitecture:
                 adr = parse_adr(src.read(gov.org, gov.repo, path, sha) or "", path)
                 if adr:
                     adrs.append({**adr, "lane": lane.product_id})
-        return {"repo": gov.full_name, "sha": sha, "overview": overview, "adrs": sorted(adrs, key=lambda a: a["id"])}
+        rules, terms, unreadable = [], [], []
+        for path in src.list(gov.org, gov.repo, "rules", sha):
+            if path.endswith((".yaml", ".yml")):
+                try:
+                    rules.append(parse_rule(src.read(gov.org, gov.repo, path, sha) or "", path))
+                except ValueError as exc:  # one bad file doesn't hide the rest, and is never dropped unseen
+                    unreadable.append({"path": path, "error": str(exc)})
+        try:
+            terms = parse_glossary(src.read(gov.org, gov.repo, "glossary.yaml", sha, optional=True) or "")
+        except ValueError as exc:
+            unreadable.append({"path": "glossary.yaml", "error": str(exc)})
+        return {"repo": gov.full_name, "sha": sha, "overview": overview, "adrs": sorted(adrs, key=lambda a: a["id"]),
+                "rules": sorted(rules, key=lambda r: r["id"]), "terms": terms, "unreadable": unreadable}
 
     def collect(self, snap, cfg: dict) -> dict:
         own = self._lane(snap.product, cfg)
@@ -131,4 +145,5 @@ class CatalogCapabilities:
     def collect(self, snap, cfg: dict) -> dict:
         caps = self.services.catalog.lookup(snap.product.product_id)
         return {"live": [c for c in caps if c.get("status", "live") == "live"],
-                "in_design": [c for c in caps if c.get("status") == "in_design"]}
+                "in_design": [c for c in caps if c.get("status") == "in_design"],
+                "rules": self.services.catalog.rules(snap.product.product_id)}

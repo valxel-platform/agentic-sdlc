@@ -30,9 +30,11 @@ from ..evaluators import critique, run_checks, weakening
 from ..agents import formats, structured, untrusted
 from ..agent_calls import NO_LESSON_ROLES, call_agent, handoff_text  # noqa: F401  (the core's; patched and read here)
 from ..knowledge import design_knowledge  # the core's; inception reads it too
+from ..knowledge import rules as business
 from ..knowledge.selector import for_agent, keep, read_by, unresolved_reason
 from ..graph_events import event, now  # the core's; kept importable from here
 from ..repo_roles import REPO_ORDER
+from .spec_rules import at_release
 from ..runtime import AgentResult
 from ..state import FeatureState, PhaseState
 
@@ -1574,6 +1576,9 @@ def make_phase_node(phase: str, services):
                 delta["diagrams"] = [diagram]
             if ev:
                 delta["events"].append(ev)
+        if phase == "spec" and out.get("draft") and ctx.get("knowledge"):
+            delta["rules"] = {"basis": business.basis(out["draft"]["content"], ctx["knowledge"]),
+                              "unread": business.unread_sources(ctx["knowledge"])}
         if out.get("draft") and phase != "build":
             notes = diary.parse(out["draft"]["content"])
             delta["diaries"] = {phase: notes}
@@ -1736,6 +1741,7 @@ def _knowledge_writeback(services, state: FeatureState, ctx: dict) -> list[dict]
         "release": state.get("change_set", {}).get("id"),
     })
     events = [event("operate", "capability_registered", cap_id)]
+    events += at_release(services, state, cap_id)
     hld_ref = state.get("artifacts", {}).get(PHASE_SPECS["architecture"].kind)
     if hld_ref and getattr(services, "knowledge", None) is not None:
         from ..knowledge.writeback import propose_record_update
