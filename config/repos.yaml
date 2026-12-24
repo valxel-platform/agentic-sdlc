@@ -53,10 +53,11 @@ defaults:
     require_last_push_approval: false
     require_conversation_resolution: false
     linear_history: true
-    # Every commit on the default branch carries a verified signature. A squash merge is a commit
-    # GitHub makes and signs, so pull requests pass unchanged; an unsigned commit pushed straight to
-    # the branch (a laptop, a stolen token, a bypass) is refused. Needs squash-only merges: a merge
-    # commit or rebase would bring the pull request's own, usually unsigned, commits onto the branch.
+    # Every commit on the default branch carries a verified signature. GitHub makes and signs the squash
+    # commit, but checks the pull request's own commits too: an unsigned one blocks the merge for everyone
+    # who can't bypass this ruleset. Agents hold no key, so the App makes their commits again and GitHub
+    # signs those (GitHubRest.sign_commits). The App can still bypass (bypass_app_id), so today this stops
+    # people, not the merge train. Needs squash-only merges.
     signed_commits: true
     # On repos the pipeline delivers to (lane repos), a pull request also needs this status, which
     # the tool posts once every gate the change needs is approved (G1, G2, G3 or G4, and G5 for

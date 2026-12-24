@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import time
 from datetime import datetime, timezone
@@ -1129,6 +1130,22 @@ def design_issues(results: dict, reviews: dict) -> list[dict]:
     return out
 
 
+def sign_commits(services, ctx: dict, repo: str, branch: str) -> str:
+    """Has the App sign what the coders pushed, once they are all done: they share the branch, and signing
+    gives its commits new ids. Why it couldn't, or "": the change goes on either way, and people see why."""
+    if services.settings.mode == "stub":
+        return ""
+    slug = os.environ.get("VALXEL_GITHUB_APP_SLUG", "")
+    if not slug:
+        return "VALXEL_GITHUB_APP_SLUG isn't set, so the App can't tell its own pushes"
+    try:
+        return services.github.sign_commits(repo=repo, branch=branch, app=f"{slug}[bot]",
+                                            trailer=f"Valxel-Feature: {ctx['feature_id']}")
+    except Exception as exc:  # the branch is as the coders left it
+        log.warning("%s: %s not signed", ctx["feature_id"], repo, exc_info=True)
+        return f"GitHub couldn't be asked ({type(exc).__name__})"
+
+
 def build_build_subgraph(services):
     """Build fans out one coder agent per task (Send), then a reviewer agent per PR."""
     spec = PHASE_SPECS["build"]
@@ -1264,6 +1281,8 @@ def build_build_subgraph(services):
                 continue  # not ready for review, or this attempt has been reviewed
             token = telemetry.push_labels(task=tid, attempt=r.get("attempt"), repo=r["repo"])
             catalog_entry(services, ctx, r)
+            # Before the pull request: its checks and approvals are for the signed commits.
+            unsigned = sign_commits(services, ctx, r["repo"], r["branch"])
             # Providers in this change set are built now: the consumer's copies are their specs as built.
             from ..api_contracts import sync as sync_specs
 
@@ -1364,6 +1383,7 @@ def build_build_subgraph(services):
                              "blocking": [f"The review reply didn't fit its schema: {error}"]})
             # The consumer was coded against an earlier spec: its contract job checks the new one.
             reviews[tid].update({"specs_refreshed": refreshed} if refreshed else {})
+            reviews[tid]["unsigned"] = unsigned
             second = services.second_opinion("reviewer", product_data_class(services, ctx), reviewed_by=res.role)
             if second.role:
                 # Another model reads the same PR and rules, focused on failure modes, blind to the first verdict.
@@ -1651,6 +1671,10 @@ def make_phase_node(phase: str, services):
                 delta["events"].append(event("build", "change_inventory_incomplete",
                                              "couldn't list the files these pull requests change, so people "
                                              "approve it at G5: " + ", ".join(unlisted[:10])))
+            unsigned = {rv["pr"]["repo"]: rv["unsigned"] for rv in reviews.values() if rv.get("unsigned")}
+            if unsigned:
+                delta["events"].append(event("build", "commits_unsigned", "the agents' commits aren't signed: "
+                                             + "; ".join(f"{r}: {why}" for r, why in sorted(unsigned.items()))))
             touched = agent_instructions([f for _, f in changed])
             if touched:
                 delta["events"].append(event("build", "agent_instructions_changed",

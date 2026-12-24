@@ -362,7 +362,8 @@ record. To turn installs on, in each App's settings on GitHub:
    **Request user authorization (OAuth) during installation** and **Redirect on update**.
 2. Give Valxel the App's slug and OAuth client: `VALXEL_GITHUB_APP_SLUG`, `VALXEL_GITHUB_APP_CLIENT_ID`
    and `VALXEL_GITHUB_APP_CLIENT_SECRET`, and the same with `VALXEL_GITHUB_PROVISIONER_APP_` for
-   Provisioning.
+   Provisioning. Without the Delivery slug, agents' commits stay unsigned: Valxel signs only what
+   it can tell its own App pushed.
 
 How it behaves:
 - **Each install is checked as the installer's own.** GitHub returns a code with the install, and

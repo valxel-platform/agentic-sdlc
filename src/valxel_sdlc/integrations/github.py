@@ -73,8 +73,8 @@ def ruleset_body(spec: dict, *, target: str = "branch") -> dict:
         if spec.get("linear_history"):
             rules.append({"type": "required_linear_history"})
         if spec.get("signed_commits"):
-            # Every commit on the branch is signed. Squash merges are signed by GitHub, so pull
-            # requests pass; what it stops is an unsigned commit pushed straight to the branch.
+            # Every commit on the branch is signed. GitHub also checks a pull request's own commits, though
+            # it signs the squash: an unsigned one blocks the merge for whoever can't bypass the ruleset.
             rules.append({"type": "required_signatures"})
         rules.append({"type": "pull_request", "parameters": {
             "required_approving_review_count": int(spec.get("required_approvals", 0)),
@@ -145,6 +145,9 @@ class GitHub(Protocol):
     # These files on top of `base`, as one commit on a new branch; its SHA. "" when the branch is already there
     # with anything else (someone's edits, an earlier attempt): an existing branch is never moved.
     def commit_files(self, *, repo: str, branch: str, base: str, files: dict[str, str], message: str) -> str: ...
+    # Make the branch's unsigned commits again through GitHub's API, which signs what an App makes there: an
+    # agent's sandbox holds no key. Only when `app` pushed them all. "" when every commit is signed, else why not.
+    def sign_commits(self, *, repo: str, branch: str, app: str, trailer: str) -> str: ...
     def put_file(self, *, repo: str, branch: str, path: str, content: str, message: str) -> dict: ...
     def put_bytes(self, *, repo: str, branch: str, path: str, content: bytes, message: str) -> dict: ...  # a binary file
     def delete_file(self, *, repo: str, branch: str, path: str, message: str) -> bool: ...  # False: it wasn't there
@@ -307,6 +310,9 @@ class StubGitHub:
             self.heads[(repo, branch)] = sha
             self.files |= {(repo, branch, path): content for path, content in files.items()}
         return sha
+
+    def sign_commits(self, *, repo, branch, app, trailer) -> str:
+        return ""  # stand-in agents push no commits of their own
 
     def _pushed(self, repo, branch, what: str) -> None:
         """A branch commit_files made has a new head, and so has its open pull request."""
@@ -659,6 +665,62 @@ class GitHubRest:
         sha = self._call("POST", repo, "/git/commits", {"message": message, "tree": tree, "parents": [base]})["sha"]
         self._call("POST", repo, "/git/refs", {"ref": f"refs/heads/{branch}", "sha": sha})
         return sha
+
+    def sign_commits(self, *, repo, branch, app, trailer) -> str:
+        ref = f"/git/ref/heads/{quote(branch, safe='')}"
+        found = self._call("GET", repo, ref, ok404=True)
+        if not found:
+            return ""
+        head = found["object"]["sha"]
+        diff = self._call("GET", repo, f"/compare/{quote(self._default_branch(repo))}...{head}")
+        commits = diff["commits"]
+        if all(c["commit"]["verification"]["verified"] for c in commits):
+            return ""
+        if len(commits) < diff["total_commits"]:  # shortcut: GitHub lists 250 here, page if branches get longer
+            return f"the branch has {diff['total_commits']} commits, more than GitHub lists at once"
+        # What the App signs has to be what the App pushed: never a person's commit, nor a stolen token's.
+        first = next(i for i, c in enumerate(commits) if not c["commit"]["verification"]["verified"])
+        signed = {diff["merge_base_commit"]["sha"], *(c["sha"] for c in commits[:first])}
+        made: dict[str, str] = {}
+        why = self._pushed_by_others(repo, branch, head, signed, app) or self._make_again(repo, commits, trailer, made)
+        # shortcut: read again, then moved. GitHub's REST API can't do both at once, so a push in between would
+        # be lost from the branch; its GraphQL updateRefs can (beforeOid), if people start pushing here too.
+        if not why and self._call("GET", repo, ref)["object"]["sha"] != head:
+            why = "the branch moved while its commits were being signed"
+        if not why:
+            self._call("PATCH", repo, ref.replace("/git/ref/", "/git/refs/"), {"sha": made[head], "force": True})
+        return why
+
+    def _make_again(self, repo: str, commits: list[dict], trailer: str, made: dict[str, str]) -> str:
+        """Fills `made` with each unsigned commit's signed one, or says why it couldn't. No branch moves."""
+        for i, c in enumerate(commits):
+            if {p["sha"] for p in c["parents"]} & {x["sha"] for x in commits[i:]}:
+                return "GitHub listed a commit before the one it follows"
+            parents = [made.get(p["sha"], p["sha"]) for p in c["parents"]]
+            if c["commit"]["verification"]["verified"] and parents == [p["sha"] for p in c["parents"]]:
+                continue
+            # No author or committer: GitHub signs an App's commit only when it says who made it.
+            new = self._call("POST", repo, "/git/commits", {
+                "message": f"{c['commit']['message'].rstrip()}\n\n{trailer}\nValxel-Signed-From: {c['sha']}",
+                "tree": c["commit"]["tree"]["sha"], "parents": parents})
+            if not (new.get("verification") or {}).get("verified"):
+                return "GitHub didn't sign the commits the App made"
+            made[c["sha"]] = new["sha"]
+        return ""
+
+    def _pushed_by_others(self, repo: str, branch: str, head: str, signed: set[str], app: str) -> str:
+        """Why the pushes that brought the branch from its `signed` commits to `head` aren't all the App's, or ""."""
+        at = head
+        for push in self._call("GET", repo, f"/activity?ref={quote(f'refs/heads/{branch}', safe='')}&per_page=100"):
+            if push["after"] != at:
+                break
+            who = (push.get("actor") or {}).get("login") or "someone GitHub doesn't name"
+            if who != app:
+                return f"{who} pushed to the branch, and the App signs only what it pushed itself"
+            at = push["before"]
+            if at in signed or not at.strip("0"):
+                return ""
+        return "GitHub doesn't list who pushed all of it"
 
     def put_file(self, *, repo, branch, path, content, message) -> dict:
         return self.put_bytes(repo=repo, branch=branch, path=path, content=content.encode("utf-8"), message=message)
