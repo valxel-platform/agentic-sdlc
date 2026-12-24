@@ -39,8 +39,14 @@ When an estate entry and the registry agree on a product, the domains gate lists
 governance repositories that will receive catalog proposals. Review each linked pull request
 in the mapping record. The estate holds the map and stages catalogs for unregistered domains.
 An existing staged copy remains in Git. Once the owner merges catalog.yaml into product
-governance, remaps use that copy. If the map or target revision moves during review, remap
-from the new revision. Decline any proposal that would discard a correction.
+governance, remaps use that copy. Before opening any PR, the recorder checks the files it plans
+to write against their versions at review time. Unrelated commits are retained on the new base.
+If a file conflicts, the mapping record lists its domain under `held`. Remap that domain after
+reviewing the edit. Other domains can proceed. A missing registry domain keeps the catalog in
+estate staging until registration is complete.
+
+Daily refresh ignores revision and citation line changes alone. If a catalog PR already awaits
+review, refresh skips a second proposal. Remap after review to pick up any intervening changes.
 
 For a standalone product, use Mapper's single-domain handoff and review catalog.yaml in
 the product governance repo. Use the lowercase product id as the domain when the registry
