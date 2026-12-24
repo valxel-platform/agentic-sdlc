@@ -328,6 +328,64 @@ def test_another_writers_edit_on_the_branch_is_never_merged(made, monkeypatch, w
         assert "was modified since" in e["detail"] and (GOV, "main", "rules/BR-CLN-1.yaml") not in gh.files
 
 
+@pytest.mark.parametrize("base", ["maintenance", "main"])
+@pytest.mark.parametrize("when", ["before the retry", "as it opens"])
+def test_a_retargeted_pull_request_is_never_merged(made, monkeypatch, when, base):
+    svc = made[1]
+    gh, opened, merge = svc.github, svc.github.open_pr, svc.github.merge
+
+    def open_pr(**kw):
+        pr = opened(**kw)
+        if kw["branch"].endswith("-rules") and when == "as it opens":
+            gh.prs[f"{GOV}#{pr['number']}"]["base"] = base  # after its lookup, before the merge
+        return pr
+
+    def pending(**kw):
+        if kw["repo"] == GOV and gh.prs[f"{GOV}#{kw['number']}"]["branch"].endswith("-rules"):
+            raise RuntimeError("checks are pending")
+        return merge(**kw)
+
+    monkeypatch.setattr(gh, "open_pr", open_pr)
+    if when == "before the retry":
+        monkeypatch.setattr(gh, "merge", pending)
+    _, e, again = replacing(made, monkeypatch)
+    [pr] = rules_pr(svc)
+    if when == "before the retry":
+        assert not e["merged"]
+        monkeypatch.setattr(gh, "merge", merge)
+        gh.prs[f"{GOV}#{pr['number']}"]["base"] = base
+        e = again()
+    [pr] = rules_pr(svc)
+    assert e["merged"] is (base == "main") and (pr["state"] == "merged") is (base == "main") and pr["base"] == base
+    assert base == "main" or "goes into maintenance, not main" in e["detail"]
+
+
+@pytest.mark.parametrize("seen, puts, said", [
+    (["main", "main"], 1, ""), (["maintenance"], 0, "goes into maintenance, not main"),
+    ([None], 0, "an unknown branch, not main"), (["main", "maintenance"], 1, "goes into maintenance, not main")])
+def test_the_live_client_merges_only_into_the_branch_it_was_told(monkeypatch, seen, puts, said):
+    from valxel_sdlc.integrations.github import GitHubError, GitHubRest
+
+    calls, bases = [], list(seen)
+
+    def call(method, repo, path, body=None, **_):
+        calls.append((method, body))
+        merged = any(m == "PUT" for m, _ in calls)
+        return {} if method == "PUT" else {
+            "number": 1, "title": "t", "state": "open", "html_url": "u", "merged": merged,
+            "head": {"ref": "b", "sha": "abc"}, "base": {"ref": b} if (b := bases.pop(0)) else None}
+
+    gh = GitHubRest.__new__(GitHubRest)
+    gh.merge_method = "squash"
+    monkeypatch.setattr(gh, "_call", call, raising=False)
+    if said:
+        with pytest.raises(GitHubError, match=said):
+            gh.merge(repo="o/r", number=1, actor="maria", sha="abc", base="main")
+    else:
+        assert gh.merge(repo="o/r", number=1, actor="maria", sha="abc", base="main")["state"] == "merged"
+    assert [b["sha"] for m, b in calls if m == "PUT"] == ["abc"] * puts
+
+
 @pytest.mark.parametrize("edited", [True, False])
 def test_a_retry_leaves_a_waiting_pull_request_as_its_reviewer_left_it(made, monkeypatch, edited):
     svc, gov = made[1], made[2]

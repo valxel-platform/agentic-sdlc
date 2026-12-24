@@ -140,7 +140,8 @@ class GitHub(Protocol):
     # Point the branch at sha, creating it if missing, whatever it held (valxel_sdlc.release_proposals).
     def reset_branch(self, *, repo: str, branch: str, sha: str) -> None: ...
     # sha: the head the gates approved; GitHub refuses the merge if the branch has moved since.
-    def merge(self, *, repo: str, number: int, actor: str, sha: str = "") -> dict: ...
+    # base: the branch it must go into; refused if the pull request points anywhere else by now.
+    def merge(self, *, repo: str, number: int, actor: str, sha: str = "", base: str = "") -> dict: ...
     # These files on top of `base`, as one commit on a new branch; its SHA. "" when the branch is already there
     # with anything else (someone's edits, an earlier attempt): an existing branch is never moved.
     def commit_files(self, *, repo: str, branch: str, base: str, files: dict[str, str], message: str) -> str: ...
@@ -202,6 +203,11 @@ class GitHub(Protocol):
     def set_env_variable(self, *, repo: str, env: str, name: str, value: str) -> None: ...
     def account_id(self, *, org: str, login: str = "", team: str = "") -> int | None: ...
     def dispatch_workflow(self, *, repo: str, workflow: str, ref: str, inputs: dict) -> None: ...
+
+
+def _into(repo: str, number: int, actual: str | None, expected: str) -> None:
+    if expected and actual != expected:
+        raise GitHubError(f"{repo}#{number} goes into {actual or 'an unknown branch'}, not {expected}", 409)
 
 
 class StubGitHub:
@@ -278,9 +284,10 @@ class StubGitHub:
                 self.ci[(repo, sha)] = "failure"
             return dict(pr)
 
-    def merge(self, *, repo, number, actor, sha="") -> dict:
+    def merge(self, *, repo, number, actor, sha="", base="") -> dict:
         with self._lock:
             pr = self.prs[f"{repo}#{number}"]
+            _into(repo, number, pr.get("base", "main"), base)
             if pr["state"] != "merged" and sha and sha != pr["head_sha"]:
                 raise GitHubError(f"{repo}#{number}: head branch was modified since {sha[:7]}", 409)
             if pr["state"] != "merged":
@@ -700,8 +707,9 @@ class GitHubRest:
             pr = {**pr, "labels": [{"name": n} for n in labels]}
         return self._pr(repo, pr)
 
-    def merge(self, *, repo, number, actor, sha="") -> dict:
+    def merge(self, *, repo, number, actor, sha="", base="") -> dict:
         pr = self._call("GET", repo, f"/pulls/{number}")
+        _into(repo, number, (pr.get("base") or {}).get("ref"), base)
         if not pr.get("merged"):
             # Branch protection still applies: required checks must pass, or GitHub refuses. With the
             # approved sha, GitHub also refuses if anything was pushed after the gates approved.
@@ -710,6 +718,7 @@ class GitHubRest:
                 "commit_title": f"{pr['title']} (#{number})",
                 "commit_message": f"Merged by the Valxel merge train. Approved by {actor}."})
             pr = self._call("GET", repo, f"/pulls/{number}")
+            _into(repo, number, (pr.get("base") or {}).get("ref"), base)  # moved since: never reported as done
         return {**self._pr(repo, pr), "merged_by": actor}
 
     def checks(self, *, repo, sha) -> dict:

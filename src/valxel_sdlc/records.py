@@ -144,10 +144,12 @@ def approval_record(state: dict, gate: str, approvers: str, files: dict, left: l
     return "\n".join(lines) + "\n"
 
 
-def merge_now(gh, repo: str, pr: dict, actor: str = "") -> tuple[str, dict]:
-    """Merge a record its gate already reviewed: ("merged" or "open", the pull request, with why it's open)."""
+def merge_now(gh, repo: str, pr: dict, actor: str = "", base: str = "") -> tuple[str, dict]:
+    """Merge a record its gate already reviewed: ("merged" or "open", the pull request, with why it's open).
+    `base`: the only branch it may go into."""
     try:
-        merged = gh.merge(repo=repo, number=pr["number"], actor=actor or "valxel", sha=pr.get("head_sha", ""))
+        merged = gh.merge(repo=repo, number=pr["number"], actor=actor or "valxel", sha=pr.get("head_sha", ""),
+                          **({"base": base} if base else {}))
         return "merged" if merged.get("state") == "merged" or merged.get("merged") else "open", pr
     except Exception as exc:  # noqa: BLE001 — the repo's rules may want another review; the PR waits for it
         return "open", {**pr, "why": str(exc)[:300]}

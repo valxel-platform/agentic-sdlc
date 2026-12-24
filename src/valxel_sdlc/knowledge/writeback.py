@@ -175,8 +175,10 @@ def record_rules(services, state: dict, capability: str, merge) -> tuple[str, st
             + ("\n\nNot merged by the tool, because:\n" + "\n".join(f"- {h}" for h in held) if held else ""))
     pr = pr or gh.open_pr(repo=gov.full_name, branch=branch, title=f"{fid}: record business rules", body=body,
                           files=sorted(files), labels=["valxel", "rules"], reopen_merged=False)
-    # Only the commit made above: GitHub refuses if the branch has moved, whether before or after it had its PR.
-    status, pr = ("open", pr) if held else merge(gh, gov.full_name, {**pr, "head_sha": commit}, approved["by"])
+    # Only the commit made above, and only into the branch the rules were checked against: refused if the pull
+    # request's head or destination has changed, whenever that was.
+    status, pr = ("open", pr) if held else merge(gh, gov.full_name, {**pr, "head_sha": commit}, approved["by"],
+                                                 gov.ref)
     waits = "; ".join(held) or pr.get("why", "")
     return ("rules_recorded", f"{len(files)} files to {gov.full_name}"
             + ("" if status == "merged" else f"; the pull request waits for a person ({waits})")[:1000],
