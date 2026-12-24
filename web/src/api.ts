@@ -581,6 +581,15 @@ export interface Impact {
   as_of: { product: string; repo: string; commit: string; at: string }[];
 }
 
+/** Who uses what a design changes, beyond the repos it names. */
+export interface DesignImpact {
+  repos: string[];
+  affected: (ImpactRow & { how: "direct" | "indirect"; uses: string[] })[];
+  domains: ImpactRow[];
+  new: string[];
+  unknown: string[];
+}
+
 export interface DomainAnswers {
   product: string;
   question: string;
@@ -2415,6 +2424,8 @@ export const api = {
       "GET",
       `/products/${encodeURIComponent(productId)}/impact?of=${encodeURIComponent(of)}${mapped ? "&mapped=true" : ""}`,
     ),
+  designImpact: (featureId: string) =>
+    request<DesignImpact>("GET", `/features/${encodeURIComponent(featureId)}/impact`),
   askDomain: (productId: string, q: string) =>
     request<DomainAnswers>(
       "GET",

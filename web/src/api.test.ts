@@ -332,6 +332,12 @@ const cases: Case[] = [
     path: "/products/P1/impact?of=a%2Fb&mapped=true",
   },
   {
+    name: "designImpact",
+    call: () => api.designImpact("F1"),
+    method: "GET",
+    path: "/features/F1/impact",
+  },
+  {
     name: "askDomain",
     call: () => api.askDomain("P1", "who pays"),
     method: "GET",

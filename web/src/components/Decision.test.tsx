@@ -392,6 +392,41 @@ describe("G6 traceability", () => {
     override_approvers: ["trace-team"],
   };
 
+  it("shows at G4 who uses what the design changes, and what isn't known", async () => {
+    apiMock.designImpact.mockResolvedValue({
+      repos: ["acme/api"],
+      affected: [
+        { kind: "repo", id: "farm/api", title: "", because: [], how: "direct", uses: ["acme/api"] },
+        { kind: "repo", id: "farm/web", title: "", because: [], how: "indirect", uses: ["acme/api"] },
+      ],
+      domains: [{ kind: "domain", id: "farm", title: "Farm", because: [] }],
+      new: ["acme/new"],
+      unknown: ["FARM: no API contract: farm/api"],
+    });
+    renderPanel(gateItem({ gate: "g4" }));
+    expect(await screen.findByText("2 repos the design doesn't name use what it changes.")).toBeVisible();
+    expect(screen.getByText("(uses acme/api)")).toBeVisible();
+    expect(screen.getByText("(reached through others from acme/api)")).toBeVisible();
+    expect(screen.getByText(/domains depend on it: Farm/)).toBeVisible();
+    expect(screen.getByText(/new or not visible to you: acme\/new/)).toBeVisible();
+    expect(screen.getByText("1 thing not known")).toBeVisible();
+    expect(apiMock.designImpact).toHaveBeenCalledWith("CLN-1");
+  });
+
+  it("never reads an empty or failed impact lookup as safe, and asks only at G4", async () => {
+    apiMock.designImpact.mockResolvedValue({ repos: [], affected: [], domains: [], new: [], unknown: [] });
+    renderPanel(gateItem({ gate: "g4" }));
+    expect(await screen.findByText(/That doesn't mean nothing does/)).toBeVisible();
+    cleanup();
+    apiMock.designImpact.mockRejectedValue(new Error("timeout"));
+    renderPanel(gateItem({ gate: "g4" }));
+    expect(await screen.findByText(/Couldn't look up who uses these repos: timeout/)).toBeVisible();
+    cleanup();
+    apiMock.designImpact.mockClear();
+    renderPanel(gateItem({ gate: "g3" }));
+    expect(apiMock.designImpact).not.toHaveBeenCalled();
+  });
+
   it("blocks approval until an unread binding source is accepted", async () => {
     const user = userEvent.setup();
     const knowledge = {

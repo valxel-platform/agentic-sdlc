@@ -438,6 +438,40 @@ def test_the_api_answers_within_the_persons_products(record):
         assert "acme-farm/farm-api" in str(c.get("/api/products/SHOP/impact", params={"of": API}).json()["direct"])
 
 
+def test_a_design_is_shown_who_else_uses_what_it_changes(record):
+    _, svc = record
+    text = f"# HLD\n## Affected repos\n- {API} (provider)\n- {WEB} (consumer)\n- acme-shop/brand-new (consumer)\n"
+    hld = svc.artifacts.save(feature_id="SHOP-FEAT-9", kind="HLD", phase="architecture", content=text, parents=[],
+                             constitution_version="1")
+    state = {"product_id": "SHOP", "artifacts": {"HLD": hld}}
+    r = answers.design(svc, state, visible=BOTH)
+    assert [(x["id"], x["how"], x["uses"]) for x in r["affected"]] == [
+        ("acme-farm/farm-api", "direct", [API]), ("acme-farm/farm-web", "indirect", [API])]
+    assert [d["id"] for d in r["domains"]] == ["farm"] and r["new"] == ["acme-shop/brand-new"]
+    assert len(r["unknown"]) == len(set(r["unknown"])) > 0
+    alone = answers.design(svc, state, visible=("SHOP",))  # a reader who sees only this product
+    assert alone["affected"] == [] and alone["domains"] == [] and "acme-farm" not in str(alone)
+    assert "1 more product in this workspace you can't see" in alone["unknown"][0]
+    assert answers.design(svc, {**state, "artifacts": {}}, visible=BOTH)["repos"] == []
+
+
+def test_the_design_lookup_is_for_members_only(record):
+    from fastapi.testclient import TestClient
+
+    from valxel_sdlc.api.app import create_app
+    from valxel_sdlc.web.auth import AuthConfig
+
+    eng, _ = record
+    fid = eng.start(product_id="SHOP", title="Faster refunds", not_duplicate_reason="Speed only")["feature_id"]
+    with TestClient(create_app(eng, auth=AuthConfig(mode="dev", secret="x" * 40), web_dist=None)) as c:
+        assert c.get(f"/api/features/{fid}/impact").status_code == 401
+        c.post("/api/auth/dev-login", json={"login": "fay", "teams": [], "orgs": ["acme-farm"]})
+        assert c.get(f"/api/features/{fid}/impact").status_code in (403, 404)
+        c.post("/api/auth/dev-login", json={"login": "sam", "teams": [], "orgs": ["acme-shop"]})
+        assert c.get(f"/api/features/{fid}/impact").json()["affected"] == []
+        assert c.get("/api/features/NOPE-1/impact").status_code == 404
+
+
 def test_the_command_and_the_daily_job_rebuild(record, capsys):
     from argparse import Namespace
 

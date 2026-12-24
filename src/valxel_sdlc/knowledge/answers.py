@@ -1,6 +1,7 @@
 """Two questions about the record, answered without a model (ADR 0019, section 5):
 
   impact   what a change to this repo, rule, decision, dataset or capability affects
+  design   the same for every repo a design changes: who uses them that the design doesn't name
   ask      what another domain knows about something, from that domain's own record
 
 Both say what they don't know, and neither says a change is safe because nothing was found. `visible` is the
@@ -109,6 +110,37 @@ def impact(services, target: str, *, visible: Iterable[str], workspace: str, map
     }
     out["summary"] = _summary(out)
     return out
+
+
+def design(services, state: dict, *, visible: Iterable[str]) -> dict:
+    """What the design at G4 affects beyond the repos it names. Looked up for the person reading it, never kept
+    with the decision: another reader may see fewer products."""
+    from ..agents.parse import parse_affected_repos
+
+    ref = (state.get("artifacts") or {}).get("HLD")
+    named = [r["name"] for r in parse_affected_repos(services.artifacts.load(ref))] if ref else []
+    workspace = services.settings.registry[state["product_id"]].workspace
+    found: dict[str, dict] = {}
+    domains: dict[str, dict] = {}
+    unknown: dict[str, None] = {}
+    new = []
+    for repo in named:
+        try:
+            r = impact(services, repo, visible=visible, workspace=workspace)
+        except KeyError:
+            new.append(repo)
+            continue
+        unknown |= dict.fromkeys(r["unknown"])
+        domains |= {d["id"]: d for d in r["domains"]}
+        for how in ("direct", "indirect"):
+            for x in r[how]:
+                if x["kind"] == "repo" and x["id"] not in named:
+                    row = found.setdefault(x["id"], {**x, "how": how, "uses": []})
+                    row["uses"].append(repo)
+                    if how == "direct":
+                        row["how"] = how
+    return {"repos": named, "affected": sorted(found.values(), key=lambda x: (x["how"], x["id"])),
+            "domains": [domains[d] for d in sorted(domains)], "new": new, "unknown": list(unknown)}
 
 
 def _unknown(services, products: list[str], hidden: int, about: dict, workspace: str) -> list[str]:
