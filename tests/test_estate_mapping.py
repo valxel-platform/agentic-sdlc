@@ -1195,3 +1195,47 @@ def test_workspace_input_failure_releases_repos(tmp_path, gov_root, monkeypatch)
     assert eng.mapping_view(rid)["status"] == "failed"
     assert "map unavailable" in eng.mapping_view(rid)["record"]["error"]
     assert gate(eng, eng.create_mapping(**args), "repos")
+
+
+def test_report_keeps_other_rows_after_unreadable_links(tmp_path, gov_root):
+    _, svc = make(tmp_path, gov_root)
+    root = gov_root / "acme-farm/farm-governance"
+    (root / "catalog.yaml").write_text("""
+domain: farm
+components:
+- id: empty
+  rules:
+- id: crops
+  rule_test_checks:
+  rules:
+  - Plain text
+  - {text: Invalid id, business_rule: 42, tests: null}
+  - {text: Invalid file, business_rule: BR-FARM-1}
+  - {text: Valid file, business_rule: BR-FARM-2}
+""")
+    (root / "rules").mkdir(exist_ok=True)
+    (root / "rules/BR-FARM-1.yaml").write_text("id: [")
+    (root / "rules/BR-FARM-2.yaml").write_text("id: BR-FARM-2\nstatement: Warn only\nstatus: in_force\n")
+    rows = estate.catalog_report(svc, "FARM")["rules"]
+    assert rows[0]["rule"]["text"] == "Plain text"
+    assert rows[1]["test_files"] == []
+    assert [r["business_rule"]["status"] for r in rows[1:]] == ["unreadable", "unreadable", "in_force"]
+
+
+def test_failure_after_first_domain_preserves_review_link(tmp_path, gov_root, monkeypatch):
+    eng, svc = make(tmp_path, gov_root)
+    rid = eng.create_mapping(workspace="wrkspc-shared", repos=["acme-farm/crops", "acme-shop/items"], prefix="acme-")
+    approve(eng, rid, "repos")
+    publish = estate.mapping_pr
+
+    def flaky(gh, **kwargs):
+        if kwargs["repo"].startswith("acme-shop/"):
+            raise OSError("503")
+        return publish(gh, **kwargs)
+
+    monkeypatch.setattr(estate, "mapping_pr", flaky)
+    approve(eng, rid, "domains")
+    view = eng.mapping_view(rid)
+    assert view["status"] == "failed"
+    assert "503" in view["record"]["error"]
+    assert view["record"]["catalog_prs"]["farm"] == next(iter(svc.github.prs.values()))["url"]
