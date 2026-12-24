@@ -90,6 +90,7 @@ class Services:
     change_receipts: object = None  # valxel_sdlc.ops.servicenow receipts store: ServiceNow numbers per change
     effort: object = None  # valxel_sdlc.pilot.EffortStore: people's effort the pilot report counts
     knowledge_selections: object = None  # valxel_sdlc.knowledge.selector.SelectionStore: the ids each agent was shown
+    knowledge_links: object = None  # valxel_sdlc.knowledge.links.RecordLinks: what depends on what
     gate_outcomes: object = None  # valxel_sdlc.confidence.OutcomeStore: each gate's first decision, for confidence
     lessons: object = None  # valxel_sdlc.lessons store: people's corrections, and the lessons proposed from them
     remediation_record: object = None  # (product, window_days) -> the tool's own fixes' track record, set by the engine

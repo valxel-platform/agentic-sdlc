@@ -34,6 +34,7 @@ export const SECTIONS: Section[] = [
       { label: "Roadmap", to: "/roadmap" },
       { label: "Programs", to: "/programs" },
       { label: "Estate mappings", to: "/mappings" },
+      { label: "Connections", to: "/connections" },
     ],
     also: ["/features", "/initiatives", "/releases", "/projects"],
   },

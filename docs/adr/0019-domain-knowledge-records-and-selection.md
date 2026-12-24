@@ -208,12 +208,12 @@ Each type comes from something already recorded. No model infers a link.
 | `motivated_by` | rule -> incident, decision | The rule |
 | `decides` | decision -> repo | The ADR |
 | `supersedes` | rule -> rule, decision -> decision | Both |
-| `calls` | repo -> repo | HLD Endpoints |
+| `calls` | repo -> repo | HLD Endpoints; what Estate Mapper read, once merged into `catalog.yaml` |
 | `publishes`, `reads` | repo -> dataset | Data contracts |
-| `writes` | repo -> table | HLD Data |
+| `writes` | repo -> table | HLD Data, when the design has one API repo |
 | `implements` | repo -> capability | HLD Affected repos |
 | `affects` | incident -> repo | The incident |
-| `depends_on` | feature -> feature, domain -> domain | The HLD, the domain map |
+| `depends_on` | domain -> domain | The domain map |
 
 They are kept in two Postgres tables, items and links, each row naming the repo, path and commit it came
 from. Row-level security applies as to every product table, and a link across products is visible only
@@ -221,6 +221,14 @@ when both are in the workspace in scope. One command rebuilds the tables.
 
 Where Estate Mapper has mapped the code, its consumer and impact lookups are asked too, and each link keeps
 its label from section 3: `implemented` when read directly at a known commit, `observed` when inferred.
+
+Built in `knowledge/links.py`: rebuilt daily, or by `valxel links rebuild`. What can't be read, and what isn't
+recorded (a design that lists no calls, an API without a contract), is kept beside the links as a gap.
+
+**One domain asks another** through `knowledge/answers.py`. The answer is the closest of that domain's rules,
+terms, accepted decisions, contracts and capabilities, plus what its owner keeps in `catalog.yaml`, each with
+its label and source. No model writes it. It never includes incidents, features or plans, nor what the domain
+knows of a third one, and only someone who can see the domain may ask.
 
 An impact lookup answers with what is known and what isn't: "five consumers recorded; two repos have
 no contract". It never says a change is safe because nothing was found.

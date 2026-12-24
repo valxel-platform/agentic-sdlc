@@ -152,6 +152,30 @@ def build(ctx: SimpleNamespace) -> APIRouter:
             return PlainTextResponse(markdown(rep), media_type="text/markdown")
         return rep
 
+    @api.get("/products/{product_id}/impact")
+    def product_impact(product_id: str, of: str, mapped: bool = False, user: User = Depends(current_user)) -> dict:
+        """What a change to `of` (a repo, rule, decision, dataset or capability) affects, across the products
+        of this one's workspace that the person may see, and what isn't known. `mapped` also asks Estate
+        Mapper, which may take minutes to start (knowledge/answers.py)."""
+        from ...knowledge.answers import impact
+
+        member_of(user, product_id)
+        try:
+            return impact(eng().services, of[:300], visible=lanes_for(user), mapped=mapped,
+                          workspace=eng().services.settings.registry[product_id].workspace)
+        except KeyError as exc:
+            raise HTTPException(404, str(exc.args[0])) from exc
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @api.get("/products/{product_id}/answers")
+    def product_answers(product_id: str, q: str, user: User = Depends(current_user)) -> dict:
+        """What this product's own record says about a question (knowledge/answers.py)."""
+        from ...knowledge.answers import ask
+
+        member_of(user, product_id)
+        return ask(eng().services, product_id, q[:300], visible=lanes_for(user))
+
     @api.get("/products/{product_id}/lessons")
     def product_lessons(product_id: str, user: User = Depends(current_user)) -> dict:
         """What the tool learned from people's corrections: lessons approved in the product's

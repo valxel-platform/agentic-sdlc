@@ -190,6 +190,11 @@ def _conditions() -> dict[str, str]:
     out |= {t: f"valxel_thread_visible({col})" for t, col in BY_THREAD.items()}
     out |= {t: "valxel_platform() or (workspace <> '' and workspace = any (valxel_scope()))" for t in BY_WORKSPACE}
     out |= {t: "valxel_platform()" for t in PLATFORM_ONLY}
+    # What a product's record says of another's things shows only to a scope that holds both (ADR 0019).
+    out |= {t: " and ".join(["valxel_product_visible(product_id)",
+                             *(f"({c} = '' or valxel_product_visible({c}))" for c in others)])
+            for t, others in (("valxel_knowledge_items", ("owner",)),
+                              ("valxel_knowledge_links", ("from_product", "to_product")))}
     out["valxel_intake"] = "valxel_platform() or owner = coalesce(current_setting('valxel.principal', true), '')"
     out["valxel_change_receipts"] = ("valxel_platform() or exists (select 1 from valxel_changes c "
                                      "where c.id = change_id and valxel_product_visible(c.product_id))")

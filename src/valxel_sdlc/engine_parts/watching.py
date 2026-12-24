@@ -276,6 +276,7 @@ class WatchingMixin:
             Job("remove_drafts", self.remove_drafts, DAILY),  # finished features' drafts (drafts.py)
             Job("warn_release_dates", self.warn_release_dates, DAILY),  # a week before a release's date
             Job("check_estates", self.check_estates, DAILY),  # domain maps against the registry (ADR 0016)
+            Job("rebuild_links", self.rebuild_links, DAILY),  # what depends on what, from the record (ADR 0019)
             Job("refresh_mappings", self.refresh_mappings, DAILY),  # repos with new commits (ADR 0016)
             # VM tier: fails while the last backup is over 26 hours old, so it alerts within two (T-69).
             Job("check_backups", self.check_backups, 3600, stale_hours=2),
@@ -283,6 +284,11 @@ class WatchingMixin:
             Job("catch_up_receipts", self.catch_up_receipts, 3600),
             Job("tool_health", self.tool_health, 3600),  # the tool's own agents against their baseline
         ]
+
+    def rebuild_links(self) -> dict[str, str]:
+        from ..knowledge.links import rebuild
+
+        return rebuild(self.services)
 
     ESTATES_NOTE = "estate-check"
 

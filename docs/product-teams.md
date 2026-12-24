@@ -2724,3 +2724,20 @@ of the words of `when`, so wording that misses a record once finds it the next t
 surest way to get one. It changes the order only: a record is never made binding, and one that was
 superseded stays that way. If the record you needed doesn't exist, no lesson can show it: write the rule
 or decision.
+
+## What a change affects, and what another domain knows
+
+**Projects > Connections** answers two questions from the records, without a model.
+
+**What does a change affect?** Name a repo, rule, decision, dataset or capability. You see what is affected
+directly and through that, the rules and decisions to respect, and why each is listed: the file it comes from and
+whether a person approved it or it was read from code. **Read "Not known" too.** It lists what the record can't
+say, such as an API without a contract, a design that doesn't say what a repo calls, or a product in the workspace
+you can't see. An empty list never means a change is safe. Tick the box to ask Estate Mapper as well for the calls
+in today's code; it can take a few minutes to start.
+
+**Ask a domain.** Pick a product and type a few words. The answers are the closest of its rules, terms, accepted
+decisions, API contracts and capabilities, and rules its owner accepted from Estate Mapper, which are marked as
+observed. It matches words, so "money back" won't find "refund". Its incidents and features aren't shared.
+
+The links are read again every day. To do it now, an operator runs `valxel links rebuild` (`--product X` for one).
