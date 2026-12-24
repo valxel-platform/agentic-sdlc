@@ -325,6 +325,18 @@ const cases: Case[] = [
     method: "GET",
     path: "/workspaces/ws1/audit",
   },
+  {
+    name: "impact",
+    call: () => api.impact("P1", "a/b", true),
+    method: "GET",
+    path: "/products/P1/impact?of=a%2Fb&mapped=true",
+  },
+  {
+    name: "askDomain",
+    call: () => api.askDomain("P1", "who pays"),
+    method: "GET",
+    path: "/products/P1/answers?q=who%20pays",
+  },
   { name: "lessons", call: () => api.lessons("P1"), method: "GET", path: "/products/P1/lessons" },
   {
     name: "pilotReport",

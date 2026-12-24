@@ -112,6 +112,10 @@ class FeatureEngine(WatchingMixin, RoadmapMixin, OperationsMixin, CostsMixin, Re
             from .knowledge.selector import InMemorySelectionStore
 
             services.knowledge_selections = InMemorySelectionStore()
+        if getattr(services, "knowledge_links", None) is None:
+            from .knowledge.links import InMemoryRecordLinks
+
+            services.knowledge_links = InMemoryRecordLinks()
         if getattr(services, "provision_queue", None) is None:
             from .provision_queue import InMemoryProvisionQueue
 

@@ -392,6 +392,26 @@ def _usage_context(args, engine=None) -> int:
     return 0
 
 
+def _rebuild_links(args, engine=None) -> int:
+    """valxel links rebuild [--product X]: what depends on what, read again from Git (knowledge/links.py)."""
+    from .knowledge.links import rebuild
+
+    if engine is None:
+        if not _database_url():
+            print("Set DATABASE_URL to the tool's database.", file=sys.stderr)
+            return 2
+        from .api.app import create_engine_from_env
+
+        engine, _ = create_engine_from_env()
+    if args.product and args.product not in engine.services.settings.registry:
+        print(f"Unknown product {args.product}", file=sys.stderr)
+        return 2
+    done = rebuild(engine.services, [args.product] if args.product else None)
+    for pid, said in done.items():
+        print(f"{pid:<12} {said}")
+    return 1 if any(said.startswith("not rebuilt") for said in done.values()) else 0
+
+
 def _scaffolding(args, engine=None) -> int:
     from .scaffolding import markdown, report
 
@@ -793,6 +813,10 @@ def _main(argv: list[str] | None = None, *, github=None) -> int:
     us.add_argument("--product", default=None, help="Only this product")
     us.add_argument("--weeks", type=int, default=4, help="How many weeks back (default 4)")
     us.add_argument("--json", action="store_true")
+    li = sub.add_parser("links", help="What depends on what in products' records: read it again now, rather than at "
+                                      "the daily rebuild (DATABASE_URL)")
+    li.add_argument("action", choices=["rebuild"])
+    li.add_argument("--product", default="", help="Only this product")
     sc = sub.add_parser("scaffolding", help="How much of the coder's output is scaffolding a generator could write, "
                                            "by repo role (DATABASE_URL)")
     sc.add_argument("product")
@@ -992,6 +1016,8 @@ def _main(argv: list[str] | None = None, *, github=None) -> int:
         return _scaffolding(args)
     if args.cmd == "workspaces":
         return _workspaces(args)
+    if args.cmd == "links":
+        return _rebuild_links(args)
     if args.cmd == "usage":
         return _usage_context(args)
     if args.cmd == "changes":

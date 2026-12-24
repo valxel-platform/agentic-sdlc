@@ -111,6 +111,9 @@ def _create_engine_from_env() -> tuple[FeatureEngine, Any]:
         from ..knowledge.selector import PostgresSelectionStore
 
         services.knowledge_selections = PostgresSelectionStore(pool)
+        from ..knowledge.links import PostgresRecordLinks
+
+        services.knowledge_links = PostgresRecordLinks(pool)
         from ..lessons import PostgresLessonStore
 
         services.lessons = PostgresLessonStore(pool)

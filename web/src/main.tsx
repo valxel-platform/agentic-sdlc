@@ -22,6 +22,7 @@ import { InventoryPage } from "./pages/Inventory";
 import { PilotPage } from "./pages/Pilot";
 import { HealthPage } from "./pages/Health";
 import { LessonsPage } from "./pages/Lessons";
+import { ConnectionsPage } from "./pages/Connections";
 import { InceptionPage, ProductsPage } from "./pages/Products";
 import { JoinPage, WorkspacePage, WorkspacesPage } from "./pages/Workspace";
 import { StartPage } from "./pages/Start";
@@ -111,6 +112,7 @@ function Shell({ me, onSignOut, onChanged }: { me: Me; onSignOut: () => void; on
       <Route path="/health" element={<HealthPage me={me} />} />
       <Route path="/support" element={<SupportPage />} />
       <Route path="/lessons" element={<LessonsPage me={me} />} />
+      <Route path="/connections" element={<ConnectionsPage me={me} />} />
       <Route path="/pilot" element={<PilotPage me={me} />} />
       <Route path="/changes" element={<ChangesPage me={me} />} />
       <Route path="/inventory" element={<InventoryPage me={me} />} />

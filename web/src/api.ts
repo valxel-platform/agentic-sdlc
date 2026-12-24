@@ -557,6 +557,38 @@ export interface Correction {
   at: string;
 }
 
+export interface ImpactRow {
+  kind: string;
+  id: string;
+  title: string;
+  because: {
+    type: string;
+    label: string;
+    note: string;
+    source: { repo: string; path?: string; commit: string };
+  }[];
+}
+
+/** What a change affects, and what the record can't say (knowledge/answers.py). */
+export interface Impact {
+  target: { kind: string; id: string; title: string };
+  summary: string;
+  direct: ImpactRow[];
+  indirect: ImpactRow[];
+  domains: ImpactRow[];
+  holds: ImpactRow[];
+  unknown: string[];
+  as_of: { product: string; repo: string; commit: string; at: string }[];
+}
+
+export interface DomainAnswers {
+  product: string;
+  question: string;
+  answers: { id: string; kind: string; text: string; label: string; where: string; commit: string }[];
+  more: number;
+  unread: string[];
+}
+
 export interface Lesson {
   id: string;
   phase: string;
@@ -2378,6 +2410,16 @@ export const api = {
     request<ObservabilityStatus>("GET", `/products/${encodeURIComponent(productId)}/observability`),
   reviewObservability: (productId: string) =>
     request<TuningReview>("POST", `/products/${encodeURIComponent(productId)}/observability/review`, {}),
+  impact: (productId: string, of: string, mapped = false) =>
+    request<Impact>(
+      "GET",
+      `/products/${encodeURIComponent(productId)}/impact?of=${encodeURIComponent(of)}${mapped ? "&mapped=true" : ""}`,
+    ),
+  askDomain: (productId: string, q: string) =>
+    request<DomainAnswers>(
+      "GET",
+      `/products/${encodeURIComponent(productId)}/answers?q=${encodeURIComponent(q)}`,
+    ),
   lessons: (productId: string) =>
     request<LessonsOverview>("GET", `/products/${encodeURIComponent(productId)}/lessons`),
   pilotReport: (productId: string) =>

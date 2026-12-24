@@ -145,7 +145,7 @@ BY_PRODUCT = ("valxel_usage", "valxel_costs", "valxel_cost_reviews", "valxel_cha
               "valxel_signals", "valxel_alarm_states", "valxel_findings", "valxel_capabilities", "valxel_eval_cases",
               "valxel_effort", "valxel_corrections", "valxel_lesson_proposals", "valxel_inventory_snapshots",
               "valxel_metric_readings", "valxel_metric_readouts", "valxel_gate_outcomes",
-              "valxel_knowledge_selections")
+              "valxel_knowledge_selections", "valxel_knowledge_items")
 BY_THREAD = {"checkpoints": "thread_id", "checkpoint_blobs": "thread_id", "checkpoint_writes": "thread_id",
              "valxel_work_items": "feature_id", "valxel_release_joins": "feature_id",
              "valxel_notes": "split_part(key, ':', 2)"}
@@ -190,6 +190,9 @@ def _conditions() -> dict[str, str]:
     out |= {t: f"valxel_thread_visible({col})" for t, col in BY_THREAD.items()}
     out |= {t: "valxel_platform() or (workspace <> '' and workspace = any (valxel_scope()))" for t in BY_WORKSPACE}
     out |= {t: "valxel_platform()" for t in PLATFORM_ONLY}
+    # A link between two products shows only to a scope that holds both (ADR 0019).
+    out["valxel_knowledge_links"] = ("valxel_product_visible(product_id) and "
+                                     "(to_product = '' or valxel_product_visible(to_product))")
     out["valxel_intake"] = "valxel_platform() or owner = coalesce(current_setting('valxel.principal', true), '')"
     out["valxel_change_receipts"] = ("valxel_platform() or exists (select 1 from valxel_changes c "
                                      "where c.id = change_id and valxel_product_visible(c.product_id))")
