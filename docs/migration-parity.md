@@ -16,6 +16,12 @@ Start with the [pricing service in Estate Mapper](https://github.com/valxel-adop
 4. **Establish a repeatable baseline.** Run the legacy side twice. If either result differs from its peer or an owner-approved expectation, report an inconclusive case for owner review. Repeat the candidate as well. Never discard a failed attempt. Preserve both observations if a retry differs.
 5. **Compare and report.** Compare HTTP status, JSON field presence, types, values, array order and the outbound trace. Ignore object key order. Use the numeric policy below for JSON numbers. For non-JSON responses compare the media type and body bytes exactly. Treat null and absent as different. Exclude transport-generated headers only. A newly added ignored field requires a reviewed manifest revision. The same response with a different outbound call still fails.
 
+## Case-specific comparison scope
+
+Compare the full response and dependency trace by default. Before execution, the domain owner may narrow a case to named observations in the reviewed manifest. For Q14, `compare: [status, trace]` requires HTTP 500 and exactly one GET to the TX risk endpoint. Framework-specific error text, media type and headers are then outside the comparison. Keep the raw observations and list the exclusions in the report. The baseline smoke test still checks the legacy error body.
+
+Require status and trace in every scope. Reject empty or unknown selections and missing required observations as inconclusive. Include the scope in the manifest digest. Changing it requires review and a fresh run.
+
 ## Owner-defined numeric comparison
 
 By default, parse JSON number tokens directly as decimal values and compare them exactly. JSON has a single numeric type, so `120` equals `120.0`. The string `"120"` and the boolean `true` remain distinct from numbers. Check presence and type before applying rounding.
@@ -29,11 +35,13 @@ rounding:
   /premium: {scale: 2, mode: HALF_UP}
 ```
 
-Each key is an exact JSON Pointer relative to the response body. Each entry requires a nonnegative integer scale (decimal places) and a mode. Support `HALF_UP` (ties away from zero) and `HALF_EVEN` (ties to the even digit). Reject duplicate pointers, wildcards, incomplete policies and unsupported modes before running. An invalid policy makes the run inconclusive. Unlisted fields, statuses and provider traces retain exact comparison.
+Each key is an exact JSON Pointer relative to the response body. Each entry requires a nonnegative integer scale (decimal places) and a mode. Support `HALF_UP` (ties away from zero) and `HALF_EVEN` (ties to the even digit). Reject duplicate pointers, wildcards, incomplete policies and unsupported modes before running. An invalid policy makes the run inconclusive. Within the selected scope, unlisted fields, statuses and provider traces retain exact comparison.
 
 Round both original numeric values independently at comparison time. Keep raw values for repeatability checks. Include the pointer, policy, raw values and compared values in the domain report. Pin the policy in the manifest digest and rerun after any change. Never infer a scale from a response or choose one after seeing a difference.
 
 For Q11, `160.01600000000002` and `160.016` differ under the default. Under the example policy both compare as `160.02`. A candidate already returning `160.02` also matches at that scale. Run the precision-loss tests under the exact default so they remain detectable.
+
+Q15 shows why rounding can leave a real difference. At age 26, base `100.02` and risk `1.25`, the legacy service returns `125.02499999999999` and a decimal implementation returns `125.025`. At scale 2 with HALF_UP, these become `125.02` and `125.03`. Report the one-cent difference for the owner to decide. Do not add a tolerance or round the raw inputs first.
 
 ## Evidence and decisions
 
@@ -44,6 +52,8 @@ For Q11, `160.01600000000002` and `160.016` differ under the default. Under the 
 | Inconclusive | Missing case, unstable baseline, unapproved input, timeout or missing evidence | Repair the run or resolve the rule conflict and rerun |
 
 A run passes only when the manifest is nonempty and every required case matches. Report differences and inconclusive cases separately, even if both occur. An intentional behavior change stays visible as a difference. Its disposition needs a separate owner decision linked to the approved change. Never rewrite the baseline to make the comparison pass.
+
+Show each disposition beside its difference, including case ID, field, raw and compared values, owner, decision timestamp and evidence link. For example, a summary might read “13 match, 2 differ, 0 inconclusive. Both differences accepted by the pricing owner (decision link).” Accepted differences remain in the difference count. Show owner sign-off separately from the computed result and require a new decision if the evidence pins change.
 
 Keep detailed evidence in the domain's access-controlled artifact store. Store synthetic requests, redacted observations, case outcomes, input pins and a digest of the report. Link the immutable report from the package's existing evidence references. Send only the scoped summary and reference to the program. At cutover, recheck the pins and access to the report. Changed source, candidate, contract, scenario or comparator invalidates the affected evidence. Unrelated commits leave it valid. A missing or stale report cannot support sign-off. The initial implementation is advisory and the owner retains release authority.
 
@@ -67,6 +77,7 @@ The baseline ran with Python 3.12.16, FastAPI 0.141.1, HTTPX 0.29.0, requests 2.
 | Q12 | 26 | 100 | TX | 1.25 | 200 | 125 | Floor after risk |
 | Q13 | 26 | 300 | CA | 0.5 | 200 | 150 | Regional discount and routing |
 | Q14 | 26 | 200 | TX | missing | 500 | — | Missing provider factor |
+| Q15 | 26 | 100.02 | TX | 1.25 | 200 | 125.02499999999999 | Half-cent boundary |
 
 ### Reproduce the baseline
 
@@ -104,6 +115,7 @@ cases = [
     (26, 100, "TX", 1.25, 200, 125),
     (26, 300, "CA", 0.5, 200, 150),
     (26, 200, "TX", None, 500, None),
+    (26, 100.02, "TX", 1.25, 200, 125.02499999999999),
 ]
 for i, (age, base, region, risk, status, premium) in enumerate(cases, 1):
     with patch("requests.get") as stub, TestClient(scope["app"], raise_server_exceptions=False) as client:
@@ -126,7 +138,12 @@ PY
 
 ## Step 12 acceptance
 
-- A control replacement with identical behavior matches all 14 cases twice. A reordered JSON object produces no false positive.
+- Build a control replacement in another language or framework. Reproduce the legacy numeric behavior and match all 15 cases twice under the reviewed scope. Exercise equivalent number encodings, JSON key order, error bodies and response headers.
+- Run Q15 separately with a decimal replacement. Assert a difference of one cent under HALF_UP at scale 2 and route it to the owner without a tolerance.
+- For Q14, vary the error body and content type. Require a difference under full comparison and a match under the preapproved status-and-trace scope. Under both scopes, changing the status or skipping the provider call must fail.
+- Show accepted and pending differences side by side with the owner and decision link for each acceptance. Verify that accepting a difference leaves the computed result unchanged and that a stale decision cannot authorize new evidence.
+- Run each side in a separate disposable, workspace-scoped sandbox outside the control plane. Add a row to [ADR 0008](adr/0008-threat-model-agent-plane.md) covering customer code execution, its isolation controls and the test that verifies them. From both sandboxes, verify that credentials, network egress, peer files and grader inputs are inaccessible and that teardown removes case state.
+- Before relying on parity at cutover, complete a second pilot with a real legacy application. Demonstrate repeatable startup, dependency isolation, state reset, replay and teardown with owner-reviewed evidence. The synthetic pricing pilot exercises the comparator only.
 - Seed four independent changes. Reject age 18 (Q02), shift the upper band to 67 (Q06), remove the floor (Q04), and duplicate the provider call without changing the premium (Q09). Detect all four and identify the relevant field or trace.
 - Under exact comparison, seed seven more changes independently. Q11 must detect rounding to cents, rounding to whole units and truncating the base. Q12 must detect applying the floor before risk. Q13 must detect ignoring discounts and hard-coding TX, including a wrong destination even if the premium matches. Q14 must detect silently defaulting a missing factor to 1.
 - Verify that the Q11 decimal replacement matches only with the reviewed rounding exception. At scale 2, `1.005` rounds to `1.01` under HALF_UP and `1.00` under HALF_EVEN. Exercise both modes on different fields in one response, keep a third field exact and verify that a number encoded as a string still fails.
