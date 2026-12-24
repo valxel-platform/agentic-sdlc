@@ -525,7 +525,7 @@ def _estate_changes(services, state, ptr, base):
     return files, held
 
 
-def _record_estate(services, state, ptr, approver):
+def _record_estate(services, state, ptr, approver, recorded):
     base = estate.mapping_base(services, ptr)
     changes, held = _estate_changes(services, state, ptr, base)
     plans = {}
@@ -544,7 +544,6 @@ def _record_estate(services, state, ptr, approver):
 
     # Finish all file comparisons before creating any branches or pull requests.
     files = {p: text for did, group in changes.items() if did not in held for p, text in group.items()}
-    recorded: dict = {}
     events = []
     if held:
         recorded["held"] = held
@@ -575,10 +574,13 @@ def _record(services, state: MappingState) -> dict:
         (g["approver"] for g in reversed(state.get("gate_decisions") or []) if g.get("gate") == "domains"), ""
     )
     if ptr := estate.estate_of(services.settings, ws):
+        recorded: dict = {}
         try:
-            return _record_estate(services, state, ptr, approver)
-        except Exception as exc:  # noqa: BLE001 - the approval stands; record again
-            return _failed(exc)
+            return _record_estate(services, state, ptr, approver, recorded)
+        except Exception as exc:  # noqa: BLE001 - keep the PRs already opened before the failure
+            failure = _failed(exc)
+            failure["record"].update(recorded)
+            return failure
     if len(domains) <= 1 and state.get("mode") != "estate":
         return {
             "status": "recorded",

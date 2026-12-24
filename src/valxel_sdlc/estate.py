@@ -161,7 +161,12 @@ def _current_rules(component: dict):
     from collections import Counter
 
     remaining = Counter(component.get("rule_base") or [])
-    for rule in component.get("rules", []):
+    rules = component.get("rules") or []
+    for item in rules if isinstance(rules, list) else [rules]:
+        rule = {"text": item} if isinstance(item, str) else item
+        if not isinstance(rule, dict) or not isinstance(rule.get("text"), str):
+            yield {"text": "", "status": "unreadable"}
+            continue
         text = rule["text"]
         known = "rule_base" in component and text not in component.get("unattributed_rules", [])
         if rule.get("origin") == "owner" or (known and not remaining[text]):
@@ -172,10 +177,23 @@ def _current_rules(component: dict):
             yield rule
 
 
-def catalog_report(services, product: str) -> dict:
-    """Read only one governance revision. Owner links never promote an observation."""
+def _linked_rule(src, ptr, sha, rid):
     from .knowledge.rules import parse_rule
 
+    if not isinstance(rid, str) or not re.fullmatch(r"BR-[A-Z0-9]+(?:-[A-Z0-9]+)*", rid):
+        return {"id": rid, "status": "unreadable"}
+    path = f"rules/{rid}.yaml"
+    try:
+        raw = src.read(ptr.org, ptr.repo, path, sha, optional=True)
+        if raw is None:
+            return {"id": rid, "status": "missing"}
+        return parse_rule(raw, path)
+    except Exception:  # noqa: BLE001 - report the broken link and continue at the pinned revision
+        return {"id": rid, "status": "unreadable"}
+
+
+def catalog_report(services, product: str) -> dict:
+    """Read only one governance revision. Owner links never promote an observation."""
     entry = services.settings.entry(product)
     ptr = entry.governance
     src = services.governance.source
@@ -188,20 +206,21 @@ def catalog_report(services, product: str) -> dict:
         if component.get("status") == "removed":
             continue
         revision = component.get("commit")
-        checks = {(c["rule"], c["path"]): c["status"] for c in component.get("rule_test_checks", [])
+        checks = {(c["rule"], c["path"]): c["status"] for c in (component.get("rule_test_checks") or [])
                   if revision and c.get("commit") == revision}
         for rule in _current_rules(component):
             text = rule["text"]
             rid = rule.get("business_rule")
-            if rid and rid not in links:
-                if not re.fullmatch(r"BR-[A-Z0-9]+(?:-[A-Z0-9]+)*", rid):
-                    raise EstateError(f"Invalid business rule id {rid}")
-                path = f"rules/{rid}.yaml"
-                raw = src.read(ptr.org, ptr.repo, path, sha, optional=True)
-                links[rid] = parse_rule(raw, path) if raw else {"id": rid, "status": "missing"}
-            tests = [{"path": p, "status": checks.get((text, p), "unknown")} for p in rule.get("tests", [])]
+            link = None
+            if isinstance(rid, str):
+                if rid not in links:
+                    links[rid] = _linked_rule(src, ptr, sha, rid)
+                link = links[rid]
+            elif rid is not None:
+                link = {"id": rid, "status": "unreadable"}
+            tests = [{"path": p, "status": checks.get((text, p), "unknown")} for p in (rule.get("tests") or [])]
             rows.append({"component": component["id"], "commit": revision, "rule": rule,
-                         "business_rule": links.get(rid), "test_files": tests})
+                         "business_rule": link, "test_files": tests})
     return {"domain": domain, "repository": ptr.full_name, "revision": sha, "rules": rows}
 
 
