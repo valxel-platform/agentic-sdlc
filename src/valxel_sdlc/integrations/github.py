@@ -268,8 +268,8 @@ class StubGitHub:
                         f"{repo}#{pr['number']}:{body}:{pr['pushes']}".encode(), usedforsecurity=False).hexdigest())
                     return {k: v for k, v in pr.items() if k != "pushes"}
             number = next(self._seq)
-            sha = self.heads.get((repo, branch)) or hashlib.sha1(
-                f"{repo}#{number}:{body}".encode(), usedforsecurity=False).hexdigest()
+            sha = self.heads.get((repo, branch)) or hashlib.sha256(
+                f"{repo}#{number}:{body}".encode()).hexdigest()[:40]
             pr = {"repo": repo, "number": number, "branch": branch, "base": "main", "title": title, "body": body,
                   "files": list(files), "labels": list(labels), "state": "open", "head_sha": sha,
                   "url": f"https://github.com/{repo}/pull/{number}"}
@@ -293,7 +293,7 @@ class StubGitHub:
             return dict(pr)
 
     def commit_files(self, *, repo, branch, base, files, message) -> str:
-        sha = hashlib.sha1(json.dumps([base, files]).encode(), usedforsecurity=False).hexdigest()
+        sha = hashlib.sha256(json.dumps([base, files]).encode()).hexdigest()[:40]
         with self._lock:
             if (repo, branch) in self.heads:
                 return sha if self.heads[(repo, branch)] == sha else ""
@@ -304,7 +304,7 @@ class StubGitHub:
     def _pushed(self, repo, branch, what: str) -> None:
         """A branch commit_files made has a new head, and so has its open pull request."""
         if old := self.heads.get((repo, branch)):
-            sha = self.heads[(repo, branch)] = hashlib.sha1((old + what).encode(), usedforsecurity=False).hexdigest()
+            sha = self.heads[(repo, branch)] = hashlib.sha256((old + what).encode()).hexdigest()[:40]
             for pr in self.prs.values():
                 if (pr["repo"], pr["branch"], pr["state"]) == (repo, branch, "open"):
                     pr["head_sha"] = sha
