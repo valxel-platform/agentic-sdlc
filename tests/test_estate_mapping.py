@@ -1107,3 +1107,91 @@ def test_refresh_ignores_revision_and_line_noise_and_pending_catalog(tmp_path, g
     result = mapping.record(svc, {**state, **proposal.update})
     assert result["record"]["catalog_prs"]["farm"]
     assert mapping.draft(svc, {**state, "mapping_id": "ESTATE-MAP-13"}).update["status"] == "unchanged"
+
+
+@pytest.mark.parametrize("pending", [True, False])
+def test_next_daily_refresh_retries_without_another_push(tmp_path, gov_root, monkeypatch, pending):
+    eng, svc = make(tmp_path, gov_root)
+    repo = "acme-farm/crops"
+    gov = "acme-farm/farm-governance"
+    heads = {repo: "first"}
+    svc.github.head_sha = lambda repo: heads[repo]
+    rid = eng.create_mapping(workspace="wrkspc-shared", repos=[repo], prefix="acme-")
+    approve(eng, rid, "repos")
+    approve(eng, rid, "domains")
+    catalog = gov_root / gov / "catalog.yaml"
+    initial = svc.github.files[gov, f"valxel/{rid}-farm", "catalog.yaml"]
+    pr = next(p for p in svc.github.prs.values() if p["repo"] == gov)
+    if not pending:
+        catalog.write_text(initial)
+        pr["state"] = "merged"
+    original = svc.estate_mapper.draft
+
+    def remap(*args, **kwargs):
+        from copy import deepcopy
+
+        result = deepcopy(original(*args, **kwargs))
+        result["catalogs"]["farm"]["components"][0]["rules"] = [{"text": "Limit is 200"}]
+        return result
+
+    monkeypatch.setattr(svc.estate_mapper, "draft", remap)
+    heads[repo] = "second"
+    first, = eng.refresh_mappings()
+    idle(eng)
+    if pending:
+        assert eng.mapping_view(first)["status"] == "unchanged"
+        catalog.write_text(initial)
+        pr["state"] = "merged"
+    else:
+        catalog.write_text(initial + "\n# owner correction\n")
+        approve(eng, first, "domains")
+    assert "farm" in eng.mapping_view(first)["record"]["held"]
+    assert repo not in eng._state(first)["heads"]
+    retry, = eng.refresh_mappings()
+    idle(eng)
+    assert gate(eng, retry, "domains")
+    approve(eng, retry, "domains")
+    assert "Limit is 200" in svc.github.files[gov, f"valxel/{retry}-farm", "catalog.yaml"]
+    assert eng.refresh_mappings() == []
+
+
+@pytest.mark.parametrize("problem", ["registry", "components", "rules"])
+def test_bad_domain_is_held_without_staging_or_blocking_healthy_domain(tmp_path, gov_root, problem):
+    from dataclasses import replace
+
+    eng, svc = make(tmp_path, gov_root)
+    if problem == "registry":
+        registry = svc.settings.registry
+        registry["SHOP"] = replace(registry["SHOP"], domain="different")
+    else:
+        suffix = "" if problem == "components" else "\n- id: acme-shop/items\n  rules: [oops]"
+        (gov_root / "acme-shop/shop-governance/catalog.yaml").write_text("domain: shop\ncomponents:" + suffix)
+    rid = eng.create_mapping(
+        workspace="wrkspc-shared", repos=["acme-shop/items", "acme-farm/crops"], prefix="acme-"
+    )
+    approve(eng, rid, "repos")
+    assert "shop held" in gate(eng, rid, "domains")["preview"]
+    approve(eng, rid, "domains")
+    record = eng.mapping_view(rid)["record"]
+    assert set(record["held"]) == {"shop"}
+    assert set(record["catalog_prs"]) == {"farm"}
+    assert set(eng._state(rid)["heads"]) == {"acme-farm/crops"}
+    assert all("shop" not in repo and "shop" not in path for repo, _, path in svc.github.files)
+    retry, = eng.refresh_mappings()
+    idle(eng)
+    assert eng._state(retry)["repos"] == ["acme-shop/items"]
+
+
+def test_workspace_input_failure_releases_repos(tmp_path, gov_root, monkeypatch):
+    eng, _ = make(tmp_path, gov_root)
+    args = dict(workspace="wrkspc-shared", repos=["acme-farm/crops"], prefix="acme-")
+    rid = eng.create_mapping(**args)
+
+    def broken(*args):
+        raise OSError("map unavailable")
+
+    monkeypatch.setattr(estate, "redraft_inputs", broken)
+    approve(eng, rid, "repos")
+    assert eng.mapping_view(rid)["status"] == "failed"
+    assert "map unavailable" in eng.mapping_view(rid)["record"]["error"]
+    assert gate(eng, eng.create_mapping(**args), "repos")

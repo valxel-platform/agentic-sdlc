@@ -80,6 +80,7 @@ class MappingState(TypedDict, total=False):
     catalogs: Annotated[dict, last]
     staged_catalogs: Annotated[list[str], last]
     staging: Annotated[dict, last]
+    prior_repos: Annotated[dict, last]
     map_revision: Annotated[str, last]
     catalog_targets: Annotated[dict, last]
     status: Annotated[str, last]  # awaiting_scope | mapping | awaiting_approval | recorded | dropped | failed
@@ -281,28 +282,40 @@ def _catalog_changed(old: dict, new: dict) -> bool:
 
 
 def draft(services, state: MappingState) -> Command:
+    try:
+        return _draft(services, state)
+    except Exception as exc:  # noqa: BLE001 - end the mapping and release its repos
+        return Command(goto=END, update=_failed(exc))
+
+
+def _read_heads(state, domains, prior, held):
+    """A missing head makes the daily scheduler retry even without another push."""
+    retry = set()
+    for did in held:
+        retry.update(_repos(domains.get(did, {})))
+        retry.update(prior.get(did, []))
+    return {repo: sha for repo, sha in state.get("heads", {}).items() if repo not in retry}
+
+
+def _draft(services, state):
     ws, mode = state["workspace"], state.get("mode", "")
     staging: dict = {}
-    revision = ""
+    est: dict = {}
+    held: dict = {}
     targets: dict = {}
     catalogs: dict = {}
     if mode == "estate":
         d: dict = {"domains": _registered(services, ws)}
     else:
-        owners, catalogs, targets, revision, staging = estate.redraft_inputs(services, ws, state.get("accepted") or {})
+        owners, catalogs, targets, est, staging, held = estate.redraft_inputs(services, ws, state.get("accepted") or {})
         d = services.estate_mapper.draft(ws, prefix=state.get("prefix", ""), overrides=owners, existing=catalogs)
     domains = dict(d.get("domains") or {})
+    have = {d["id"]: d for d in est.get("domains", [])}
+    prior = {did: sorted(_repos(d)) for did, d in have.items()}
     has_estate = estate.estate_of(services.settings, ws) is not None
     estate_repo = state.get("estate_repo") or ""
     if not has_estate and len(domains) > 1 and state.get("estate_org"):
         estate_repo = f"{state['estate_org']}/{estate.DEFAULT_REPO}"
-    dl = (
-        delta(services, ws, domains)
-        if has_estate
-        else delta(services, ws, domains, have=state["previous"])
-        if state.get("previous")
-        else {}
-    )
     proposed = dict(d.get("catalogs") or {})
 
     changed = {
@@ -310,15 +323,24 @@ def draft(services, state: MappingState) -> Command:
         if did in proposed and (target["initial"] or _catalog_changed(catalogs[did], proposed[did]))
     }
     if mode == "refresh":
-        changed = {did: t for did, t in changed.items() if not estate.pending_catalog(services.github, t["repo"], did)}
+        for did, target in list(changed.items()):
+            if pending := estate.pending_catalog(services.github, target["repo"], did):
+                held[did] = f"Catalog awaiting review at {pending['url']}"
+                del changed[did]
+    active = {did: d for did, d in domains.items() if did not in held}
+    previous = have if has_estate else state.get("previous")
+    dl = delta(services, ws, active, have=previous) if has_estate or previous else {}
     staged = [
         did for did, cat in proposed.items()
-        if revision and did not in targets and _catalog_changed(catalogs.get(did, {}), cat)
+        if est and did not in targets and did not in held and _catalog_changed(catalogs.get(did, {}), cat)
     ]
     update = {
         "staging": staging,
         "staged_catalogs": staged,
-        "map_revision": revision,
+        "map_revision": est.get("sha", ""),
+        "prior_repos": prior,
+        "record": {"held": held} if held else {},
+        "heads": _read_heads(state, domains, prior, held),
         "catalog_targets": changed,
         "domains": domains,
         "catalogs": proposed,
@@ -326,7 +348,7 @@ def draft(services, state: MappingState) -> Command:
         "estate_repo": estate_repo,
     }
     if mode == "refresh" and dl and not changed and not staged and not (dl["new"] or dl["changed"] or dl["removed"]):
-        # nothing in the map moved: nobody is asked; the new heads count as read
+        # Deferred domains remain eligible for the next daily refresh.
         return Command(
             goto=END, update={**update, "status": "unchanged", "events": [event("draft", "unchanged")]}
         )
@@ -373,6 +395,7 @@ def summary(state: Any) -> str:
         f"- {did} ({product}) has no registry domain yet. Its catalog stays staged in the estate."
         for did, product in sorted((state.get("staging") or {}).items())
     )
+    lines.extend(f"- {did} held: {reason}" for did, reason in sorted(state.get("record", {}).get("held", {}).items()))
     dl = state.get("delta") or {}
     if dl:
         lines.append(
@@ -475,10 +498,10 @@ def _estate_changes(services, state, ptr, base):
     src = services.governance.source
     revision = state["map_revision"]
     files: dict = {}
-    held = {}
+    held = dict(state.get("record", {}).get("held", {}))
     entries = {entry["id"]: entry for entry in _entries(state)}
     staged_ids = set(state.get("staged_catalogs", []))
-    for did in sorted(entries.keys() | staged_ids):
+    for did in sorted((entries.keys() | staged_ids) - held.keys()):
         proposed = {}
         if did in entries:
             path = f"{estate.DOMAINS_DIR}/{did}.yaml"
@@ -509,7 +532,11 @@ def _record_estate(services, state, ptr, approver):
     for did, target in state.get("catalog_targets", {}).items():
         if did in held:
             continue
-        plan, reason = estate.catalog_plan(services, state, did, target)
+        try:
+            plan, reason = estate.catalog_plan(services, state, did, target)
+        except Exception as exc:  # noqa: BLE001 - a failed catalog read holds only its domain
+            held[did] = str(exc) or type(exc).__name__
+            continue
         if reason:
             held[did] = reason
         else:
@@ -538,7 +565,8 @@ def _record_estate(services, state, ptr, approver):
         )
         recorded["estate_pr"] = url
         events.append(event("record", "estate_pr", url))
-    return {"status": "recorded", "record": recorded, "events": events}
+    heads = _read_heads(state, state["domains"], state.get("prior_repos", {}), held)
+    return {"status": "recorded", "record": recorded, "events": events, "heads": heads}
 
 
 def _record(services, state: MappingState) -> dict:

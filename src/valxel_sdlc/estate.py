@@ -205,36 +205,101 @@ def catalog_report(services, product: str) -> dict:
     return {"domain": domain, "repository": ptr.full_name, "revision": sha, "rules": rows}
 
 
-def redraft_inputs(services, workspace: str, accepted: dict) -> tuple[dict, dict, dict, str, dict]:
-    """Pin the map and each registered owner's baseline before requesting a proposal."""
+def _mapping_catalog(text, did):
+    """Reject malformed owner edits before they reach Mapper's workspace-wide merge."""
+    catalog = _catalog(text, did)
+    # The Mapper request is JSON. Reject unsupported YAML values locally.
+    json.dumps(catalog, allow_nan=False)
+    _validate_entries(catalog, "capabilities", ("id",))
+    seen = set()
+    for component in catalog["components"]:
+        cid = component.get("id") if isinstance(component, dict) else None
+        if not isinstance(cid, str) or not cid or cid in seen:
+            raise EstateError(f"Invalid or duplicate component in {did}")
+        seen.add(cid)
+        for field, keys in (
+            ("capabilities", ("id",)), ("provides", ("kind", "name")), ("consumes", ("kind", "name", "provider")),
+            ("tables", ("name",)), ("external_dependencies", ("id",)), ("exposed", ("via", "paths")),
+        ):
+            _validate_entries(component, field, keys)
+        for key in ("rule_base", "unattributed_rules"):
+            items = component.get(key) or []
+            if not isinstance(items, list) or any(not isinstance(t, str) for t in items):
+                raise EstateError(f"Invalid {key} for {cid}")
+        for key in ("rules", "previously_observed", "observed_rules"):
+            _validate_rows(component.get(key), cid)
+    return catalog
+
+
+def _validate_entries(record, field, keys):
+    items = record.get(field, [])
+    if not isinstance(items, list) or any(not isinstance(item, dict) or not item.keys() >= set(keys) for item in items):
+        raise EstateError(f"Invalid {field} in catalog")
+    for item in items:
+        if field == "exposed" and not isinstance(item["paths"], list):
+            raise EstateError("Invalid exposure paths in catalog")
+        if field == "capabilities" and not isinstance(item.get("uses", []), list):
+            raise EstateError("Invalid capability uses in catalog")
+
+
+def _validate_rows(rows, cid):
+    if rows is None:
+        return
+    if not isinstance(rows, list):
+        raise EstateError(f"Invalid rule list for {cid}")
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get("text"), str):
+            raise EstateError(f"Invalid rule for {cid}")
+        paths = row.get("tests")
+        if paths is not None and (
+            not isinstance(paths, list) or any(not isinstance(p, str) or not p.strip() for p in paths)
+        ):
+            raise EstateError(f"Invalid test links for {cid}")
+
+
+def _domain_input(services, workspace, ptr, est, d, catalogs, targets, staging):
+    src = services.governance.source
+    did, product = d["id"], d["product"]
+    text = None
+    entry = services.settings.registry.get(product)
+    if product and (not entry or not entry.domain):
+        staging[did] = product
+    elif product and entry:
+        if entry.workspace != workspace or entry.domain != did:
+            raise EstateError(f"Registry disagrees with {workspace}/{did} for {product}")
+        gov = entry.governance
+        sha = src.resolve(gov.org, gov.repo, gov.ref)
+        text = src.read(gov.org, gov.repo, "catalog.yaml", sha, optional=True)
+        targets[did] = {"repo": gov.full_name, "base": sha, "initial": text is None, "product": product}
+    if text is None:
+        path = f"{DOMAINS_DIR}/{did}/catalog.yaml"
+        text = src.read(ptr.org, ptr.repo, path, est["sha"], optional=True)
+    if text is not None:
+        catalogs[did] = _mapping_catalog(text, did)
+
+
+def redraft_inputs(services, workspace: str, accepted: dict):
+    """Keep the reviewed assignments even when one owner's catalog cannot be used."""
     ptr = estate_of(services.settings, workspace)
     if not ptr:
         domains = list(accepted.get("domains", {}).values())
-        return component_map({"domains": domains}), accepted.get("catalogs", {}), {}, "", {}
+        return component_map({"domains": domains}), accepted.get("catalogs", {}), {}, {}, {}, {}
     est = read_estate(services, workspace)
     if est["workspace"] != workspace:
         raise EstateError("The domain map belongs to another workspace")
-    src = services.governance.source
-    catalogs, targets, staging = {}, {}, {}
+    catalogs: dict = {}
+    targets: dict = {}
+    staging: dict = {}
+    held = {}
     for d in est["domains"]:
-        did, product = d["id"], d["product"]
-        text = None
-        entry = services.settings.registry.get(product)
-        if product and (not entry or not entry.domain):
-            staging[did] = product
-        elif product and entry:
-            if entry.workspace != workspace or entry.domain != did:
-                raise EstateError(f"Registry disagrees with {workspace}/{did} for {product}")
-            gov = entry.governance
-            sha = src.resolve(gov.org, gov.repo, gov.ref)
-            text = src.read(gov.org, gov.repo, "catalog.yaml", sha, optional=True)
-            targets[did] = {"repo": gov.full_name, "base": sha, "initial": text is None, "product": product}
-        if text is None:
-            path = f"{DOMAINS_DIR}/{did}/catalog.yaml"
-            text = src.read(ptr.org, ptr.repo, path, est["sha"], optional=True)
-        if text is not None:
-            catalogs[did] = _catalog(text, did)
-    return component_map(est), catalogs, targets, est["sha"], staging
+        try:
+            _domain_input(services, workspace, ptr, est, d, catalogs, targets, staging)
+        except Exception as exc:  # noqa: BLE001 - isolate a single unreadable domain
+            did = d["id"]
+            held[did] = str(exc) or type(exc).__name__
+            targets.pop(did, None)
+            staging.pop(did, None)
+    return component_map(est), catalogs, targets, est, staging, held
 
 
 def mapping_base(services, ptr) -> str:
