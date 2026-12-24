@@ -10,11 +10,30 @@ Start with the [pricing service in Estate Mapper](https://github.com/valxel-adop
 
 ## Operating model
 
-1. **The domain owner defines the comparison.** Start from the [reviewed migration package](migration-preparation.md), its component assignments, source commits, retained contracts and acceptance criteria. In the domain's governance repo, review a scenario manifest with stable case IDs, synthetic inputs, dependency responses, expected observable behavior and links to applicable rules and criteria. A catalog observation alone cannot authorize a behavior change.
+1. **The domain owner defines the comparison.** Start from the [reviewed migration package](migration-preparation.md), its component assignments, source commits, retained contracts and acceptance criteria. In the domain's governance repo, review a scenario manifest with stable case IDs, synthetic inputs, dependency responses, expected observable behavior and links to applicable rules and criteria. List the in-scope rules and branches, map each case to at least one, and report any with no case separately from the match count. A catalog observation alone cannot authorize a behavior change.
 2. **The runner binds a run to immutable inputs.** Record workspace, domain, package ID, mapping ID, component commits, both application image digests, scenario and stub digests, comparator version and run ID. Reject missing pins or a scope mismatch. Keep expected results and the grader outside the application processes. The tool's own seeded evaluation cases belong in a separate PR under ADR 0018.
 3. **Run both applications independently.** Give each case fresh state, identical clock and locale settings, identical scripted responses, no credentials and no network egress. Use the same request against each side. Record ordered outbound method, destination, arguments and count at the stub. Fail closed on an unscripted dependency. Bound each case to five seconds per side and cap captured bodies at 64 KiB. A timeout or truncated capture invalidates the comparison.
 4. **Establish a repeatable baseline.** Run the legacy side twice. If either result differs from its peer or an owner-approved expectation, report an inconclusive case for owner review. Repeat the candidate as well. Never discard a failed attempt. Preserve both observations if a retry differs.
-5. **Compare and report.** Compare HTTP status, JSON field presence, types, values, array order and the outbound trace. Ignore object key order. Compare premium values as exact decimal numbers without rounding or tolerance. Treat null and absent as different. Exclude transport-generated headers only. A newly added ignored field requires a reviewed manifest revision. The same response with a different outbound call still fails.
+5. **Compare and report.** Compare HTTP status, JSON field presence, types, values, array order and the outbound trace. Ignore object key order. Use the numeric policy below for JSON numbers. For non-JSON responses compare the media type and body bytes exactly. Treat null and absent as different. Exclude transport-generated headers only. A newly added ignored field requires a reviewed manifest revision. The same response with a different outbound call still fails.
+
+## Owner-defined numeric comparison
+
+By default, parse JSON number tokens directly as decimal values and compare them exactly. JSON has a single numeric type, so `120` equals `120.0`. The string `"120"` and the boolean `true` remain distinct from numbers. Check presence and type before applying rounding.
+
+The domain owner may specify a separate scale and mode for each numeric response field in the reviewed scenario manifest. This example applies only to the premium on successful quotes.
+
+```yaml
+operation: POST /quotes
+response_status: 200
+rounding:
+  /premium: {scale: 2, mode: HALF_UP}
+```
+
+Each key is an exact JSON Pointer relative to the response body. Each entry requires a nonnegative integer scale (decimal places) and a mode. Support `HALF_UP` (ties away from zero) and `HALF_EVEN` (ties to the even digit). Reject duplicate pointers, wildcards, incomplete policies and unsupported modes before running. An invalid policy makes the run inconclusive. Unlisted fields, statuses and provider traces retain exact comparison.
+
+Round both original numeric values independently at comparison time. Keep raw values for repeatability checks. Include the pointer, policy, raw values and compared values in the domain report. Pin the policy in the manifest digest and rerun after any change. Never infer a scale from a response or choose one after seeing a difference.
+
+For Q11, `160.01600000000002` and `160.016` differ under the default. Under the example policy both compare as `160.02`. A candidate already returning `160.02` also matches at that scale. Run the precision-loss tests under the exact default so they remain detectable.
 
 ## Evidence and decisions
 
@@ -30,20 +49,24 @@ Keep detailed evidence in the domain's access-controlled artifact store. Store s
 
 ## Pilot observations
 
-The baseline ran with Python 3.12.16, FastAPI 0.141.1, HTTPX 0.29.0, requests 2.34.2 and PyYAML 6.0.5. Each row uses region TX. Each accepted request made exactly one GET to the stub. Each rejected request made zero calls and returned the detail `age outside the insurable range`.
+The baseline ran with Python 3.12.16, FastAPI 0.141.1, HTTPX 0.29.0, requests 2.34.2 and PyYAML 6.0.5. Ages outside the permitted range return HTTP 422 with detail `age outside the insurable range` and make no provider calls. All other cases make exactly one GET for the listed region. Q14 supplies an empty JSON object from the provider. The legacy service responds with HTTP 500 and plain text `Internal Server Error`. This is an observed failure path, not an endorsement of that error policy.
 
-| Case | Age | Base | Risk | Status | Premium |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Q01 | 17 | 100 | 1 | 422 | — |
-| Q02 | 18 | 100 | 1 | 200 | 160 |
-| Q03 | 25 | 100 | 1 | 200 | 160 |
-| Q04 | 26 | 100 | 1 | 200 | 120 |
-| Q05 | 65 | 200 | 1 | 200 | 200 |
-| Q06 | 66 | 200 | 1 | 200 | 280 |
-| Q07 | 80 | 200 | 1 | 200 | 280 |
-| Q08 | 81 | 200 | 1 | 422 | — |
-| Q09 | 26 | 200 | 1.25 | 200 | 250 |
-| Q10 | 26 | 120 | 1 | 200 | 120 |
+| Case | Age | Base | Region | Risk | Status | Raw premium | Rule or branch |
+| --- | ---: | ---: | --- | ---: | ---: | ---: | --- |
+| Q01 | 17 | 100 | TX | 1 | 422 | — | Below minimum age |
+| Q02 | 18 | 100 | TX | 1 | 200 | 160 | Minimum age |
+| Q03 | 25 | 100 | TX | 1 | 200 | 160 | End of young band |
+| Q04 | 26 | 100 | TX | 1 | 200 | 120 | Standard band and floor |
+| Q05 | 65 | 200 | TX | 1 | 200 | 200 | End of standard band |
+| Q06 | 66 | 200 | TX | 1 | 200 | 280 | Start of senior band |
+| Q07 | 80 | 200 | TX | 1 | 200 | 280 | Maximum age |
+| Q08 | 81 | 200 | TX | 1 | 422 | — | Above maximum age |
+| Q09 | 26 | 200 | TX | 1.25 | 200 | 250 | Risk surcharge |
+| Q10 | 26 | 120 | TX | 1 | 200 | 120 | Exactly at floor |
+| Q11 | 18 | 100.01 | TX | 1 | 200 | 160.01600000000002 | Fractional base and precision |
+| Q12 | 26 | 100 | TX | 1.25 | 200 | 125 | Floor after risk |
+| Q13 | 26 | 300 | CA | 0.5 | 200 | 150 | Regional discount and routing |
+| Q14 | 26 | 200 | TX | missing | 500 | — | Missing provider factor |
 
 ### Reproduce the baseline
 
@@ -65,23 +88,47 @@ if hashlib.sha256(raw).hexdigest() != "6234995ebc07b5eb35c664f3a0bf27424d18a890d
 source = yaml.safe_load(raw)["files"]["pricing/api.py"]
 scope = {"__name__": "pricing.api"}
 exec(compile(source, "pricing/api.py", "exec"), scope)
-cases = [(17,100,1), (18,100,1), (25,100,1), (26,100,1), (65,200,1),
-         (66,200,1), (80,200,1), (81,200,1), (26,200,1.25), (26,120,1)]
-for i, (age, base, risk) in enumerate(cases, 1):
-    with patch("requests.get") as stub, TestClient(scope["app"]) as client:
-        stub.return_value.json.return_value = {"factor": risk}
-        result = client.post("/quotes", params={"age": age, "base": base, "region": "TX"})
-        print(f"Q{i:02}", result.status_code, result.json(), stub.call_count)
-        if result.status_code == 200:
-            stub.assert_called_once_with("https://geo-risk.example.com/regions/TX")
-        else:
+# Age, base, region, provider factor, expected HTTP status and raw premium
+cases = [
+    (17, 100, "TX", 1, 422, None),
+    (18, 100, "TX", 1, 200, 160),
+    (25, 100, "TX", 1, 200, 160),
+    (26, 100, "TX", 1, 200, 120),
+    (65, 200, "TX", 1, 200, 200),
+    (66, 200, "TX", 1, 200, 280),
+    (80, 200, "TX", 1, 200, 280),
+    (81, 200, "TX", 1, 422, None),
+    (26, 200, "TX", 1.25, 200, 250),
+    (26, 120, "TX", 1, 200, 120),
+    (18, 100.01, "TX", 1, 200, 160.01600000000002),
+    (26, 100, "TX", 1.25, 200, 125),
+    (26, 300, "CA", 0.5, 200, 150),
+    (26, 200, "TX", None, 500, None),
+]
+for i, (age, base, region, risk, status, premium) in enumerate(cases, 1):
+    with patch("requests.get") as stub, TestClient(scope["app"], raise_server_exceptions=False) as client:
+        stub.return_value.json.return_value = {} if risk is None else {"factor": risk}
+        result = client.post("/quotes", params={"age": age, "base": base, "region": region})
+        print(f"Q{i:02}", result.status_code, result.text, stub.call_count)
+        assert result.status_code == status
+        if status == 422:
             stub.assert_not_called()
+            assert result.json() == {"detail": "age outside the insurable range"}
+            continue
+        stub.assert_called_once_with(f"https://geo-risk.example.com/regions/{region}")
+        if status == 500:
+            assert result.text == "Internal Server Error"
+            assert result.headers["content-type"].startswith("text/plain")
+        else:
+            assert result.json() == {"premium": premium}
 PY
 ```
 
 ## Step 12 acceptance
 
-- A control replacement with identical behavior matches all ten cases twice. A reordered JSON object produces no false positive.
+- A control replacement with identical behavior matches all 14 cases twice. A reordered JSON object produces no false positive.
 - Seed four independent changes. Reject age 18 (Q02), shift the upper band to 67 (Q06), remove the floor (Q04), and duplicate the provider call without changing the premium (Q09). Detect all four and identify the relevant field or trace.
+- Under exact comparison, seed seven more changes independently. Q11 must detect rounding to cents, rounding to whole units and truncating the base. Q12 must detect applying the floor before risk. Q13 must detect ignoring discounts and hard-coding TX, including a wrong destination even if the premium matches. Q14 must detect silently defaulting a missing factor to 1.
+- Verify that the Q11 decimal replacement matches only with the reviewed rounding exception. At scale 2, `1.005` rounds to `1.01` under HALF_UP and `1.00` under HALF_EVEN. Exercise both modes on different fields in one response, keep a third field exact and verify that a number encoded as a string still fails.
 - Show that missing Q08, a timeout, an unstable stub, an empty manifest and a stale candidate digest cannot pass. Confirm no external request escapes and no raw evidence crosses the domain boundary.
 - Publish the control results, seeded differences, inconclusive cases, elapsed time and artifact references. Review pilot results before proposing any automatic release enforcement.
