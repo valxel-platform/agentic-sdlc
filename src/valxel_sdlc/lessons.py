@@ -338,22 +338,18 @@ MAX_NEEDS = 10  # records one lesson may name when it's drafted
 MAX_OFFERED = 40  # records not given in full that the drafter may choose from, closest to the correction first
 
 
-def _named(ident: str, text: str) -> bool:
-    return bool(re.search(rf"(?<![\w-]){re.escape(ident)}(?![\w-])", text))
-
-
 def _lacked(services, state: dict, c: Candidate) -> tuple[list, list[str]]:
     """The records this phase's writer wasn't given in full, closest to the correction first, and the ids
     of those the person named."""
     from .agents import PHASE_SPECS
     from .duplicates import similarity
-    from .knowledge.selector import missed
+    from .knowledge.selector import missed, named
 
     spec = PHASE_SPECS.get(c.phase)
     records = missed(services, state, c.phase, spec.role) if spec else []
     said = " ".join(f"{x.get('feedback') or ''} {x.get('lesson') or ''}" for x in c.corrections)
     records.sort(key=lambda r: similarity(said, "", r.title, r.full), reverse=True)
-    return records, list(dict.fromkeys(r.id for r in records if _named(r.id, said)))[:MAX_NEEDS]
+    return records, list(dict.fromkeys(r.id for r in records if named(r.id, said)))[:MAX_NEEDS]
 
 
 def _reply_model():
@@ -408,9 +404,10 @@ def stub_lesson(c: Candidate) -> dict:
     return {"text": said or f"Follow people's correction to the {c.phase} document.", "check": bool(said), "skip": not said}
 
 
-def distill(services, state: dict, c: Candidate) -> dict:
-    """One lesson from the candidate's corrections: an LLM writes it (the knowledge role), the stub
-    rule stands in when it can't."""
+def distill(services, state: dict, c: Candidate) -> list[dict]:
+    """The lesson from the candidate's corrections: an LLM writes it (the knowledge role), the stub
+    rule stands in when it can't. A record the person named that the agent lacked is always proposed:
+    in a lesson of its own when the drafter found another cause, so neither is lost."""
     from .agent_calls import call_agent
     from .agents import structured
 
@@ -461,8 +458,11 @@ def distill(services, state: dict, c: Candidate) -> dict:
     problems = screen(d.get("text", ""))
     if problems and not d.get("skip"):  # never proposed: it couldn't be used once merged either
         log.warning("%s: lesson draft for %s not proposed: %s", state["feature_id"], c.phase, "; ".join(problems))
-        return {**d, "skip": True, "screened": problems}
-    return d
+        d = {**d, "skip": True, "screened": problems}
+    if not named or (d.get("needs") and not d.get("skip")):
+        return [d]
+    return [d, {"text": f"The {c.phase} work needed {', '.join(named)} and wasn't given it in full.", "check": False,
+                "skip": False, "cause": "context", "needs": named}]
 
 
 def _next_ids(existing: list[str], n: int) -> list[str]:
@@ -486,9 +486,7 @@ def propose(services, state: dict, cands: list[Candidate]) -> list[dict]:
     taken = [lesson.id for lesson in load_dir(src, gov.org, gov.repo, sha)] + [p["id"] for p in store.proposals(pid)]
     picked = []
     for c in cands:
-        d = distill(services, state, c)
-        if not d.get("skip") and d.get("text"):
-            picked.append((c, d))
+        picked += [(c, d) for d in distill(services, state, c) if not d.get("skip") and d.get("text")]
     if not picked:
         return []
     ids = _next_ids(taken, len(picked))

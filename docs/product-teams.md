@@ -2719,8 +2719,8 @@ needs: [ADR-CLN-0007]                   # what the agent wasn't given in full
 when: Give customers their money back   # the request it was missing from; empty covers every request
 ```
 
-Once it's merged, agents of that phase see those records before others when a request shares about half
-the words of `when`, so wording that misses a record once finds it the next time. Naming the record's id in your feedback is the
+Once it's merged, agents of that phase see those records before others when a request uses more than half
+of the words of `when`, so wording that misses a record once finds it the next time. Naming the record's id in your feedback is the
 surest way to get one. It changes the order only: a record is never made binding, and one that was
 superseded stays that way. If the record you needed doesn't exist, no lesson can show it: write the rule
 or decision.

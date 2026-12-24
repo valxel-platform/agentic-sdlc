@@ -19,7 +19,7 @@ from typing import Protocol
 
 from .. import context_budget
 from ..agents import untrusted
-from ..duplicates import similarity
+from ..duplicates import similarity, terms
 from ..gateway.prompt import cap_tokens
 from . import rules as business
 
@@ -45,7 +45,8 @@ FAVORS = {
     "release": ("contract", "incident", "rule"), "ops": ("incident", "capability", "decision"),
 }
 SHARE, FAVORED = 0.04, 0.12  # of the budget, kept for each kind before the rest is filled by rank
-LIKE = 0.5  # how much of a lesson's `when` a request shares before the lesson applies: about half its words
+LIKE = 0.6  # the share of a lesson's `when` words a request must use: more than half
+NAMED = 10.0  # above any other score: the request names the record by its id
 LEFT_OUT_CHARS = 1000  # how much of the prompt may name what was left out
 # Sources of what binds a design: approving a gate without one takes saying so (ADR 0019; engine.decide).
 BINDING = ("architecture", "contract")
@@ -277,11 +278,17 @@ def _head(pack: dict, missing: list[dict]) -> str:
     return head
 
 
+def named(ident: str, text: str) -> bool:
+    """The text says this id, not one it's only a part of."""
+    return bool(re.search(rf"(?<![\w-]){re.escape(ident)}(?![\w-])", text, re.IGNORECASE))
+
+
 def select(pack: dict, task: dict, role: str, budget: int) -> Selection:
     """task: {"title", "description", "repos": [...], "changing": [...]}, and maybe "learned"; `changing`
     names APIs by repo, or single operations by id. `learned` ([{"needs": [ids], "when": words}]) is what
     people's `context` lessons say requests like `when` were missing: it ranks those records higher, and
-    never makes one binding. `repos` is empty before the architecture names them, and
+    never makes one binding. One the request or a person's feedback names by id ranks first.
+    `repos` is empty before the architecture names them, and
     then everything is ranked. The text stays within `budget`, except that
     every binding record keeps its id and title even when they alone go over it: then it's `unresolved`,
     and a phase asks a person before it starts (graph/phase.py)."""
@@ -289,15 +296,20 @@ def select(pack: dict, task: dict, role: str, budget: int) -> Selection:
         return Selection()
     scope = set(task.get("repos") or ())
 
+    asked = f"{task.get('title') or ''} {task.get('description') or ''}"
+    words_asked = terms(asked)
     lift: dict[str, float] = {}
     for x in task.get("learned") or ():
-        # Without `when`, it's for every request of its phase.
-        like = similarity(task.get("title") or "", task.get("description") or "", x["when"], "") if x["when"] else 1.0
+        # The share of `when`, not of the shorter text: "Customer login" isn't like "Give customers their
+        # money back". Without `when`, it's for every request of its phase.
+        when = terms(x["when"])
+        like = len(when & words_asked) / max(1, len(when)) if x["when"] else 1.0
         if like >= LIKE:
             lift |= {i: max(like, lift.get(i, 0.0)) for i in x["needs"]}
 
     def score(r: Record) -> float:
         words = similarity(task.get("title") or "", task.get("description") or "", r.title, r.full)
+        words += NAMED if named(r.id, asked) else 0.0
         return words + lift.get(r.id, 0.0) + (1.0 if scope & set(r.repos) else 0.0)
 
     found, missing = records(pack, task), unread(pack)

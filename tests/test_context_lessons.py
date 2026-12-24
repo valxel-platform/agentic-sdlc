@@ -8,7 +8,7 @@ from test_knowledge import adr, gov_root, make, pack, until_gate  # noqa: F401 -
 from test_knowledge_selector import facts, ids, noise, spy, turn_on
 
 from valxel_sdlc import lessons
-from valxel_sdlc.knowledge.selector import select
+from valxel_sdlc.knowledge.selector import named, select, task_of
 
 GOV = "acme-clinic/cln-governance"
 REWORDED = {"title": "Customers get their money back", "description": ""}
@@ -21,9 +21,10 @@ def test_a_request_like_the_one_it_was_missing_from_gets_the_record():
     assert "ADR-CLN-9002" in ids(select(p, {**REWORDED, "learned": LEARNED}, "architect", 6000), full=True)
     # Another request is shown what it was before; without `when`, the lesson is for every one.
     other = {"title": "Dark mode for the kiosk", "description": ""}
-    one_word = {"title": "Export customers to a CSV", "description": ""}
-    assert select(p, {**one_word, "learned": LEARNED}, "architect", 6000) == select(p, one_word, "architect", 6000)
-    assert select(p, {**other, "learned": LEARNED}, "architect", 6000) == select(p, other, "architect", 6000)
+    for title in (other["title"], "Export customers to a CSV", "Customer profile", "Customer login",
+                  "Customer directory", "Back up customers"):
+        t = {"title": title, "description": ""}
+        assert select(p, {**t, "learned": LEARNED}, "spec", 4000) == select(p, t, "spec", 4000), title
     every = [{**LEARNED[0], "when": ""}]
     assert "ADR-CLN-9002" in ids(select(p, {**other, "learned": every}, "architect", 6000), full=True)
 
@@ -36,6 +37,25 @@ def test_a_lesson_never_costs_a_binding_record_its_place_or_revives_one():
     sel = select(p, {**REWORDED, "repos": ["acme/pay"], "learned": [{"needs": needs, "when": ""}]}, "coder", 3000)
     assert {a["id"] for a in bound} <= ids(sel) and not sel.unresolved and len(sel.text) <= 3000
     assert "ADR-OLD" not in ids(sel, full=True) and "ADR-NOT-THERE" not in sel.text
+
+
+def test_a_record_the_feedback_names_is_shown_within_the_budget():
+    near = [{**a, "id": f"ADR-CLN-FEAT-{n}-1"} for n, a in enumerate(noise(60), 1)]
+    bound = [{**a, "id": f"ADR-B-{n}", "title": f"Bound {n}"} for n, a in enumerate(noise(5, repos=("acme/pay",)))]
+    old = adr("ADR-CLN-FEAT-61-1", status="superseded", repos=(), superseded_by="ADR-CLN-FEAT-1-1")
+    p = pack([*near, *bound, old])
+    ctx = {"title": "Give customers their money back", "knowledge": p}
+    before = select(p, task_of(ctx), "spec", 4000)
+    after = select(p, task_of({**ctx, "feedback": "Please follow ADR-CLN-FEAT-59-1."}), "spec", 4000)
+    assert "ADR-CLN-FEAT-59-1" in {x["id"] for x in before.left_out}
+    assert "ADR-CLN-FEAT-59-1" in ids(after, full=True)
+    assert named("ADR-CLN-FEAT-59-1", "see adr-cln-feat-59-1.")
+    assert not named("ADR-CLN-FEAT-59-1", "ADR-CLN-FEAT-59-12") and not named("CLN-FEAT-59-1", "ADR-CLN-FEAT-59-1")
+    # Named or not, what binds stays, what was replaced stays withheld, and the budget holds.
+    task = {**task_of({**ctx, "feedback": "Follow ADR-CLN-FEAT-59-1 and ADR-CLN-FEAT-61-1"}), "repos": ["acme/pay"]}
+    sel = select(p, task, "spec", 4000)
+    assert {a["id"] for a in bound} <= ids(sel) and "ADR-CLN-FEAT-59-1" in ids(sel, full=True)
+    assert "ADR-CLN-FEAT-61-1" not in ids(sel, full=True) and len(sel.text) <= 4000 and not sel.unresolved
 
 
 def test_what_a_lesson_file_may_say():
@@ -132,6 +152,23 @@ def test_a_correction_about_the_agents_instructions_is_still_taught(crowded, mon
     drafter(svc, monkeypatch, cause="prompt", needs=["ADR-CLN-9002"])
     [(_, lesson)] = corrected(eng, svc, "Name the role in every criterion.")
     assert lesson.cause == "prompt" and lesson.needs == () and lesson.check
+
+
+def test_a_record_the_person_named_is_proposed_whatever_the_drafter_says(crowded, monkeypatch):
+    eng, svc, _ = crowded
+    drafter(svc, monkeypatch, text="Name the approver in every criterion.", cause="prompt", needs=[])
+    (pr, taught), (same, missing) = corrected(eng, svc, "This ignores ADR-CLN-9002: a second person approves.")
+    # One pull request for a person to merge or trim; the writing lesson isn't lost to the missing record.
+    assert pr["url"] == same["url"] and pr["state"] == "open" and lessons.overview(svc, "CLN")["approved"] == []
+    assert (taught.cause, taught.check, taught.needs) == ("prompt", True, ())
+    assert (missing.cause, missing.needs, missing.check) == ("context", ("ADR-CLN-9002",), False)
+
+
+def test_a_record_the_person_named_is_proposed_when_the_drafter_would_skip(crowded, monkeypatch):
+    eng, svc, _ = crowded
+    drafter(svc, monkeypatch, cause="context", needs=[], skip=True)
+    [(_, lesson)] = corrected(eng, svc, "This ignores ADR-CLN-9002.")
+    assert lesson.needs == ("ADR-CLN-9002",)
 
 
 def test_with_the_selector_off_a_correction_is_learned_from_as_before(crowded):
