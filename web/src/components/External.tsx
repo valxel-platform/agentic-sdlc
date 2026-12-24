@@ -321,7 +321,7 @@ export function ImpactPanel({ featureId }: { featureId: string }) {
       on = false;
     };
   }, [featureId]);
-  const n = data?.affected.length ?? 0;
+  const n = new Set(data?.affected.map((r) => r.id)).size;
   return (
     <div>
       <h3>What else this affects</h3>
@@ -341,10 +341,10 @@ export function ImpactPanel({ featureId }: { featureId: string }) {
           {n > 0 && (
             <ul className="plain-list">
               {data.affected.map((r) => (
-                <li key={r.id}>
+                <li key={`${r.id} ${r.uses}`}>
                   <b>{r.id}</b>{" "}
                   <span className="muted">
-                    ({r.how === "direct" ? "uses" : "reached through others from"} {r.uses.join(", ")})
+                    ({r.how === "direct" ? "uses" : "reached through others from"} {r.uses})
                   </span>
                 </li>
               ))}

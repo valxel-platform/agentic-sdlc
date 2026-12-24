@@ -438,15 +438,56 @@ def test_the_api_answers_within_the_persons_products(record):
         assert "acme-farm/farm-api" in str(c.get("/api/products/SHOP/impact", params={"of": API}).json()["direct"])
 
 
-def test_a_design_is_shown_who_else_uses_what_it_changes(record):
-    _, svc = record
-    text = f"# HLD\n## Affected repos\n- {API} (provider)\n- {WEB} (consumer)\n- acme-shop/brand-new (consumer)\n"
+def designed(svc, *repos):
+    """The state of a feature whose design changes these repos."""
+    text = "# HLD\n## Affected repos\n" + "".join(f"- {r} (provider)\n" for r in repos)
     hld = svc.artifacts.save(feature_id="SHOP-FEAT-9", kind="HLD", phase="architecture", content=text, parents=[],
                              constitution_version="1")
-    state = {"product_id": "SHOP", "artifacts": {"HLD": hld}}
+    return {"product_id": "SHOP", "artifacts": {"HLD": hld}}
+
+
+@pytest.mark.parametrize("order", [1, -1])
+def test_using_one_changed_repo_is_not_using_the_other(record, gov_root, order):  # noqa: F811
+    _, svc = record
+    file = gov_root / FARM / "catalog.yaml"
+    cat, farm_api, farm_web = yaml.safe_load(file.read_text()), "acme-farm/farm-api", "acme-farm/farm-web"
+    cat["components"].append({"id": f"{farm_web}/app", "commit": "c0de", "rules": [], "consumes": [
+        {"kind": "http", "name": "GET /loans", "provider": f"{farm_api}/app"}]})
+    file.write_text(yaml.safe_dump(cat))
+    links.rebuild(svc)
+    r = answers.design(svc, designed(svc, *[API, farm_api][::order]), visible=BOTH)
+    mine = [x for x in r["affected"] if x["id"] == farm_web]
+    rows = {(x["id"], x["uses"]): x for x in mine}
+    assert {k: x["how"] for k, x in rows.items()} == {(farm_web, farm_api): "direct", (farm_web, API): "indirect"}
+    assert len(rows) == len(mine)
+    assert all(x["because"] for x in rows.values())  # each says why, for itself
+    assert rows[farm_web, farm_api]["because"] != rows[farm_web, API]["because"]
+
+
+def test_a_design_reads_the_record_once_however_many_repos_it_changes(record, monkeypatch):
+    _, svc = record
+    reads = []
+    for owner, name in ((svc.knowledge_links, "items"), (svc.knowledge_links, "links"),
+                        (svc.governance.source, "resolve")):
+        def counted(*a, _real=getattr(owner, name), _name=name, **kw):
+            reads.append(_name)
+            return _real(*a, **kw)
+        monkeypatch.setattr(owner, name, counted)
+    one, two = designed(svc, API), designed(svc, API, WEB, "acme-shop/brand-new")
+    reads.clear()
+    answers.design(svc, one, visible=BOTH)
+    first = sorted(reads)
+    reads.clear()
+    answers.design(svc, two, visible=BOTH)
+    assert sorted(reads) == first and first.count("items") == first.count("links") == 1
+
+
+def test_a_design_is_shown_who_else_uses_what_it_changes(record):
+    _, svc = record
+    state = designed(svc, API, WEB, "acme-shop/brand-new")
     r = answers.design(svc, state, visible=BOTH)
     assert [(x["id"], x["how"], x["uses"]) for x in r["affected"]] == [
-        ("acme-farm/farm-api", "direct", [API]), ("acme-farm/farm-web", "indirect", [API])]
+        ("acme-farm/farm-api", "direct", API), ("acme-farm/farm-web", "indirect", API)]
     assert [d["id"] for d in r["domains"]] == ["farm"] and r["new"] == ["acme-shop/brand-new"]
     assert len(r["unknown"]) == len(set(r["unknown"])) > 0
     alone = answers.design(svc, state, visible=("SHOP",))  # a reader who sees only this product

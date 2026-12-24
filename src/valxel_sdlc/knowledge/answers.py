@@ -71,9 +71,8 @@ def _rows(found: dict[tuple[str, str], list[dict]], items: dict) -> list[dict]:
             for k, by in sorted(found.items())]
 
 
-def impact(services, target: str, *, visible: Iterable[str], workspace: str, mapped: bool = False) -> dict:
-    """What a change to `target` (an id, or a repo's short name) affects. KeyError when the record of the
-    products the asker sees has no such thing, or has one of a product they can't see: the two look alike."""
+def _view(services, visible: Iterable[str], workspace: str) -> dict:
+    """The record as one asker sees it now. Read once for a request, and never kept for another asker."""
     products, hidden = _reach(services, visible, workspace)
     rows = services.knowledge_links.items(products)
     about = {r["product_id"]: r["source"] for r in rows if r["kind"] == RECORD}
@@ -82,13 +81,26 @@ def impact(services, target: str, *, visible: Iterable[str], workspace: str, map
         key = (r["kind"], r["id"])
         if r["kind"] != RECORD and (key not in items or (r["title"] and not items[key]["title"])):
             items[key] = r
+    return {"products": products, "rows": rows, "about": about, "items": items,
+            "links": services.knowledge_links.links(products),
+            "unknown": _unknown(services, products, hidden, about, workspace)}
+
+
+def impact(services, target: str, *, visible: Iterable[str], workspace: str, mapped: bool = False) -> dict:
+    """What a change to `target` (an id, or a repo's short name) affects. KeyError when the record of the
+    products the asker sees has no such thing, or has one of a product they can't see: the two look alike."""
+    return _impact(services, _view(services, visible, workspace), target, workspace, mapped)
+
+
+def _impact(services, view: dict, target: str, workspace: str, mapped: bool = False) -> dict:
+    products, rows, about, items = (view[k] for k in ("products", "rows", "about", "items"))
+    links, unknown = view["links"], view["unknown"]
     found = _find(items, target)
     if not found:
         raise KeyError(f"Nothing in the record is called {target}")
     if len(found) > 1:
         raise ValueError(f"{target} could be {', '.join(sorted(f'{k} {i}' for k, i in found))}: use the full name")
     me = found[0]
-    links, unknown = services.knowledge_links.links(products), _unknown(services, products, hidden, about, workspace)
     if me[0] == "repo":  # the calls in the code join the recorded ones, so what is behind them is found too
         live, said = _live_calls(services, workspace, me[1], products, mapped)
         links, unknown = [*links, *live], [*unknown, *said]
@@ -113,33 +125,32 @@ def impact(services, target: str, *, visible: Iterable[str], workspace: str, map
 
 
 def design(services, state: dict, *, visible: Iterable[str]) -> dict:
-    """What the design at G4 affects beyond the repos it names. Looked up for the person reading it, never kept
-    with the decision: another reader may see fewer products."""
+    """What the design at G4 affects beyond the repos it names: a row for each repo and the changed repo it
+    uses, because it may use one directly and reach another through others. Looked up for the person reading it,
+    never kept with the decision: another reader may see fewer products."""
     from ..agents.parse import parse_affected_repos
 
     ref = (state.get("artifacts") or {}).get("HLD")
     named = [r["name"] for r in parse_affected_repos(services.artifacts.load(ref))] if ref else []
     workspace = services.settings.registry[state["product_id"]].workspace
-    found: dict[str, dict] = {}
+    if not named:
+        return {"repos": [], "affected": [], "domains": [], "new": [], "unknown": []}
+    view = _view(services, visible, workspace)
+    affected: list[dict] = []
     domains: dict[str, dict] = {}
-    unknown: dict[str, None] = {}
+    unknown = dict.fromkeys(view["unknown"])
     new = []
     for repo in named:
         try:
-            r = impact(services, repo, visible=visible, workspace=workspace)
+            r = _impact(services, view, repo, workspace)
         except KeyError:
             new.append(repo)
             continue
         unknown |= dict.fromkeys(r["unknown"])
         domains |= {d["id"]: d for d in r["domains"]}
-        for how in ("direct", "indirect"):
-            for x in r[how]:
-                if x["kind"] == "repo" and x["id"] not in named:
-                    row = found.setdefault(x["id"], {**x, "how": how, "uses": []})
-                    row["uses"].append(repo)
-                    if how == "direct":
-                        row["how"] = how
-    return {"repos": named, "affected": sorted(found.values(), key=lambda x: (x["how"], x["id"])),
+        affected += [{**x, "how": how, "uses": repo} for how in ("direct", "indirect") for x in r[how]
+                     if x["kind"] == "repo" and x["id"] not in named]
+    return {"repos": named, "affected": sorted(affected, key=lambda x: (x["id"], x["how"], x["uses"])),
             "domains": [domains[d] for d in sorted(domains)], "new": new, "unknown": list(unknown)}
 
 

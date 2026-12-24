@@ -396,8 +396,9 @@ describe("G6 traceability", () => {
     apiMock.designImpact.mockResolvedValue({
       repos: ["acme/api"],
       affected: [
-        { kind: "repo", id: "farm/api", title: "", because: [], how: "direct", uses: ["acme/api"] },
-        { kind: "repo", id: "farm/web", title: "", because: [], how: "indirect", uses: ["acme/api"] },
+        { kind: "repo", id: "farm/api", title: "", because: [], how: "direct", uses: "acme/api" },
+        { kind: "repo", id: "farm/web", title: "", because: [], how: "direct", uses: "acme/pay" },
+        { kind: "repo", id: "farm/web", title: "", because: [], how: "indirect", uses: "acme/api" },
       ],
       domains: [{ kind: "domain", id: "farm", title: "Farm", because: [] }],
       new: ["acme/new"],
@@ -406,6 +407,7 @@ describe("G6 traceability", () => {
     renderPanel(gateItem({ gate: "g4" }));
     expect(await screen.findByText("2 repos the design doesn't name use what it changes.")).toBeVisible();
     expect(screen.getByText("(uses acme/api)")).toBeVisible();
+    expect(screen.getByText("(uses acme/pay)")).toBeVisible();
     expect(screen.getByText("(reached through others from acme/api)")).toBeVisible();
     expect(screen.getByText(/domains depend on it: Farm/)).toBeVisible();
     expect(screen.getByText(/new or not visible to you: acme\/new/)).toBeVisible();

@@ -581,10 +581,10 @@ export interface Impact {
   as_of: { product: string; repo: string; commit: string; at: string }[];
 }
 
-/** Who uses what a design changes, beyond the repos it names. */
+/** Who uses what a design changes, beyond the repos it names: a row for each repo and the changed repo it uses. */
 export interface DesignImpact {
   repos: string[];
-  affected: (ImpactRow & { how: "direct" | "indirect"; uses: string[] })[];
+  affected: (ImpactRow & { how: "direct" | "indirect"; uses: string })[];
   domains: ImpactRow[];
   new: string[];
   unknown: string[];
