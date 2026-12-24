@@ -23,6 +23,13 @@ function LessonRow({ l, proposed }: { l: Lesson; proposed: boolean }) {
         )}
       </div>
       <p>{l.text}</p>
+      {!!l.needs?.length && (
+        <p className="small">
+          Agents weren't given {l.needs.join(", ")}. {proposed ? "Once merged, they" : "They"} see{" "}
+          {l.needs.length === 1 ? "it" : "them"} first{" "}
+          {l.when ? `for requests like "${l.when}"` : "for every request"}.
+        </p>
+      )}
       <div className="small muted">
         {proposed && l.why ? `${WHY[l.why] ?? l.why}. ` : ""}
         {l.feature_id ? (

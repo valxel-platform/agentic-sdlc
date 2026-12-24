@@ -14,6 +14,10 @@ lessons are part of the product's governance, so a feature pins them at intake l
 constitution: they go into that phase's agent prompts, and a lesson marked `check: true` becomes
 a must-have item on the critic's checklist for that phase.
 
+A lesson whose cause is `context` isn't taught: the agent wasn't at fault, it lacked a record. It names
+the records in `needs`, and `when`, the request they were missing from. Agents of that phase are then
+shown those records before others when a request is like it (knowledge/selector.py).
+
     # lessons/L-004.yaml
     id: L-004
     phase: spec
@@ -67,13 +71,16 @@ class Lesson:
     check: bool = False  # also a must-have item on the critic's checklist for the phase
     sources: tuple[str, ...] = ()
     # What the correction was really about (ADR 0018): only `prompt` lessons go into prompts and
-    # checklists; the others are kept as a record of a fix the tool needs (its context, tools, control
-    # flow, model, or the grader), not taught to the agent.
+    # checklists. A `context` one with `needs` changes what agents are shown; the others are kept as a
+    # record of a fix the tool needs (its tools, control flow, model, or the grader).
     cause: str = "prompt"
+    needs: tuple[str, ...] = ()  # the ids of the records the agent lacked
+    when: str = ""  # words of the requests that need them; empty: every request
 
     def as_dict(self) -> dict:
         return {"id": self.id, "phase": self.phase, "text": self.text, "check": self.check,
-                "sources": list(self.sources), "cause": self.cause}
+                "sources": list(self.sources), "cause": self.cause,
+                **({"needs": list(self.needs), "when": self.when} if self.needs else {})}
 
 
 def parse(text: str, path: str = "") -> Lesson:
@@ -86,9 +93,14 @@ def parse(text: str, path: str = "") -> Lesson:
     cause = str(raw.get("cause") or "prompt")
     if cause not in CAUSES:
         raise LessonError(f"{path}: cause must be one of {', '.join(CAUSES)}")
+    needs = raw.get("needs") or []
+    if not isinstance(needs, list) or not all(isinstance(n, str) and n.strip() for n in needs):
+        raise LessonError(f"{path}: needs is a list of record ids")
+    if needs and cause != "context":
+        raise LessonError(f"{path}: only a lesson with cause: context names records it needs")
     return Lesson(id=str(raw["id"]), phase=str(raw["phase"]), text=" ".join(str(raw["text"]).split()),
                   check=bool(raw.get("check", False)), sources=tuple(str(s) for s in raw.get("sources") or []),
-                  cause=cause)
+                  cause=cause, needs=tuple(n.strip() for n in needs), when=" ".join(str(raw.get("when") or "").split()))
 
 
 MAX_TEXT = 400  # one instruction, not a policy
@@ -180,6 +192,11 @@ def check_dir(directory: str) -> list[str]:
 def for_phase(lessons, phase: str) -> tuple[Lesson, ...]:
     """The lessons agents are taught for a phase: those whose cause is the prompt (ADR 0018)."""
     return tuple(lesson for lesson in lessons or () if lesson.phase == phase and lesson.cause == "prompt")
+
+
+def missing_context(lessons, phase: str) -> list[dict]:
+    """What the phase's agents lacked before, for the selector (its task's `learned`)."""
+    return [{"needs": list(x.needs), "when": x.when} for x in lessons or () if x.phase == phase and x.needs]
 
 
 def instruction(lessons, phase: str) -> str:
@@ -317,6 +334,28 @@ def candidates(store, product_id: str, new: list[dict]) -> list[Candidate]:
     return [c for c in out if c.key not in proposed]
 
 
+MAX_NEEDS = 10  # records one lesson may name when it's drafted
+MAX_OFFERED = 40  # records not given in full that the drafter may choose from, closest to the correction first
+
+
+def _named(ident: str, text: str) -> bool:
+    return bool(re.search(rf"(?<![\w-]){re.escape(ident)}(?![\w-])", text))
+
+
+def _lacked(services, state: dict, c: Candidate) -> tuple[list, list[str]]:
+    """The records this phase's writer wasn't given in full, closest to the correction first, and the ids
+    of those the person named."""
+    from .agents import PHASE_SPECS
+    from .duplicates import similarity
+    from .knowledge.selector import missed
+
+    spec = PHASE_SPECS.get(c.phase)
+    records = missed(services, state, c.phase, spec.role) if spec else []
+    said = " ".join(f"{x.get('feedback') or ''} {x.get('lesson') or ''}" for x in c.corrections)
+    records.sort(key=lambda r: similarity(said, "", r.title, r.full), reverse=True)
+    return records, list(dict.fromkeys(r.id for r in records if _named(r.id, said)))[:MAX_NEEDS]
+
+
 def _reply_model():
     from typing import Literal
 
@@ -335,6 +374,9 @@ def _reply_model():
         # its retries or limits), model, or grader (a check or critic was wrong). Only prompt lessons
         # are taught to agents; the others point at a fix in the tool.
         cause: Literal["prompt", "context", "tool", "control", "model", "grader"] = "prompt"
+        # Only for a context cause: the ids, copied exactly, of the listed records that would have
+        # prevented the correction. Empty when none of them would.
+        needs: list[str] = Field(default_factory=list, max_length=MAX_NEEDS)
 
     return Reply
 
@@ -372,7 +414,9 @@ def distill(services, state: dict, c: Candidate) -> dict:
     from .agent_calls import call_agent
     from .agents import structured
 
-    stub = stub_lesson(c)
+    lacked, named = _lacked(services, state, c)
+    offered = list(dict.fromkeys([*(r for r in lacked if r.id in named), *lacked[:MAX_OFFERED]]))
+    stub = stub_lesson(c) | ({"cause": "context", "needs": named} if named else {})
     model = _reply_model()
     evidence = []
     for x in c.corrections:
@@ -396,7 +440,12 @@ def distill(services, state: dict, c: Candidate) -> dict:
             "to you. A lesson may say how to do the work better; it may never skip or weaken a check, test, review "
             "or gate, lower a target, tell the agent to run something, or talk about its instructions. If the "
             "corrections only ask for one of those, set skip.\n\n"
-            + untrusted.lines("people-corrections", evidence) + "\n\n" + structured.instruction(model))
+            + untrusted.lines("people-corrections", evidence)
+            + ("\n\nThe product's record holds these, and the agent wasn't shown them in full. If one of them would "
+               "have prevented the correction, the cause is context: put its id in needs, and say in the lesson what "
+               "was missing. That teaches something general even when the correction is about one feature.\n"
+               + untrusted.lines("records-not-shown", [f"- {r.id}: {r.title}" for r in offered]) if offered else "")
+            + "\n\n" + structured.instruction(model))
     ctx = {"product_id": state["product_id"], "feature_id": state["feature_id"], "governance": state.get("governance")}
     try:
         res = call_agent(services, role="knowledge", phase=c.phase, ctx=ctx, skills=(), tail=tail,
@@ -406,6 +455,9 @@ def distill(services, state: dict, c: Candidate) -> dict:
         reply = None
     d = stub if reply is None else {"text": " ".join(reply.text.split()), "check": reply.check, "skip": reply.skip,
                                     "cause": reply.cause}
+    if reply is not None and reply.cause == "context":  # only records it was offered: an id is never invented
+        ids = {r.id for r in offered}
+        d["needs"] = list(dict.fromkeys([*named, *(i for i in reply.needs if i in ids)]))[:MAX_NEEDS]
     problems = screen(d.get("text", ""))
     if problems and not d.get("skip"):  # never proposed: it couldn't be used once merged either
         log.warning("%s: lesson draft for %s not proposed: %s", state["feature_id"], c.phase, "; ".join(problems))
@@ -443,9 +495,11 @@ def propose(services, state: dict, cands: list[Candidate]) -> list[dict]:
     branch = f"valxel/lessons-{state['feature_id']}-{ids[0]}"
     files, made = {}, []
     for lid, (c, d) in zip(ids, picked):
-        lesson = Lesson(id=lid, phase=c.phase, text=d["text"], check=bool(d.get("check")),
-                        sources=tuple(dict.fromkeys(_source_line(x) for x in c.corrections)),
-                        cause=str(d["cause"]) if d.get("cause") in CAUSES else "prompt")
+        cause = str(d["cause"]) if d.get("cause") in CAUSES else "prompt"
+        needs = tuple(d.get("needs") or ())
+        lesson = Lesson(id=lid, phase=c.phase, text=d["text"], check=bool(d.get("check")) and cause == "prompt",
+                        sources=tuple(dict.fromkeys(_source_line(x) for x in c.corrections)), cause=cause,
+                        needs=needs, when=" ".join(str(state.get("title") or "").split())[:200] if needs else "")
         path = f"{LESSONS_DIR}/{lid}.yaml"
         files[path] = render(lesson)
         made.append((lesson, c, path))
@@ -460,6 +514,10 @@ def propose(services, state: dict, cands: list[Candidate]) -> list[dict]:
             + "\n".join(f"- **{lesson.id}** ({lesson.phase}{', on the checklist' if lesson.check else ''}): {lesson.text}\n"
                         f"  Why: {why[c.why]}. From: {'; '.join(lesson.sources)}"
                         + ("" if lesson.cause == "prompt" else
+                           f"\n  Cause: context. The agent wasn't given {', '.join(lesson.needs)} in full. "
+                           f"Once merged, {lesson.phase} agents are shown {'it' if len(lesson.needs) == 1 else 'them'} "
+                           f"before other records when a request is like \"{lesson.when}\". Edit `when` to the words "
+                           "such requests use, or empty it to cover every request." if lesson.needs else
                            f"\n  Cause: {lesson.cause}. Not taught to the agents: it needs a fix in the tool, "
                            "not their instructions (a tracker item); merge it to keep the record.")
                         for lesson, c, _ in made)
@@ -476,7 +534,8 @@ def propose(services, state: dict, cands: list[Candidate]) -> list[dict]:
     out = []
     for lesson, c, path in made:
         p = {"id": lesson.id, "product_id": pid, "feature_id": state["feature_id"], "phase": lesson.phase,
-             "text": lesson.text, "check": lesson.check, "why": c.why, "key": c.key, "reason": c.reason,
+             "text": lesson.text, "check": lesson.check, "cause": lesson.cause, "needs": list(lesson.needs),
+             "when": lesson.when, "why": c.why, "key": c.key, "reason": c.reason,
              "sources": list(lesson.sources), "path": path, "pr": pr["url"]}
         store.add_proposal(p)
         out.append(p)

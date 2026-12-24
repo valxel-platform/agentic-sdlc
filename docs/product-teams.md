@@ -2708,3 +2708,19 @@ lessons with `check: true` join the critic's checklist (a document that ignores 
 automatically, before a person sees it). The **Lessons** page lists lessons in use and proposals
 waiting for review, with their pull requests (`GET /api/products/{id}/lessons`). Over the API, any
 decision takes `remember: true` and `lesson`, and a hand-back takes `artifact_content`.
+
+**When the agent lacked a record.** With the selector on (ADR 0019), a correction can be about a rule,
+decision or contract that was left out for space, or shown by title only. The lesson then has `cause: context`
+and isn't taught as an instruction. It names the records:
+
+```yaml
+cause: context
+needs: [ADR-CLN-0007]                   # what the agent wasn't given in full
+when: Give customers their money back   # the request it was missing from; empty covers every request
+```
+
+Once it's merged, agents of that phase see those records before others when a request shares about half
+the words of `when`, so wording that misses a record once finds it the next time. Naming the record's id in your feedback is the
+surest way to get one. It changes the order only: a record is never made binding, and one that was
+superseded stays that way. If the record you needed doesn't exist, no lesson can show it: write the rule
+or decision.

@@ -116,6 +116,7 @@ the rest for development. A nightly job groups failures by cause (`prompt`, `gra
 As built: the grader guesses a cause from its rules (the critic's misses are `grader`, an escalation
 `control`); the owner settles it when curating, and the grader's report groups failures by cause,
 product and phase on every run, the owners' inbox likewise. Lessons carry the distiller's cause.
+A `context` lesson that names the records the agent lacked changes what later agents are shown (ADR 0019).
 Whatever proposes fixes (the lesson distiller, later an optimizer) sees the development split only.
 Every fix is a change and goes through the offline evals.
 

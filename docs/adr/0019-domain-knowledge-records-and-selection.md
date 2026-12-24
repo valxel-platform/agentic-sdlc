@@ -158,7 +158,8 @@ select(pack: dict, task: dict, role: str, budget: int) -> Selection
    large API can't use up the budget. If even the ids and titles don't fit, the selection is unresolved: the
    agent isn't run on part of them, and a person is asked to split the work or raise the budget.
 2. **Ranked:** everything else, by words shared with the request (the matcher in `duplicates.py`) and repos
-   in common. No weighted score until the evals show a need.
+   in common. No weighted score until the evals show a need. A merged `context` lesson (ADR 0018) raises
+   the records it names, for requests like the one they were missing from; it never makes one always-in.
 3. **A minimum per section**, so no kind of record can crowd out another.
 4. **Left out and unread:** named in the prompt and at the gate. An always-in record that can't be read is a
    finding the approver has to accept.

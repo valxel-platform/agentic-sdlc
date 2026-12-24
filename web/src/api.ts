@@ -566,6 +566,9 @@ export interface Lesson {
   pr?: string;
   feature_id?: string;
   why?: "remember" | "takeover" | "repeat";
+  /** A lesson about missing context: the records agents are shown first, for requests like `when`. */
+  needs?: string[];
+  when?: string;
 }
 
 export interface LessonsOverview {

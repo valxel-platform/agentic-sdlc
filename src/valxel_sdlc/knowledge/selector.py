@@ -45,6 +45,7 @@ FAVORS = {
     "release": ("contract", "incident", "rule"), "ops": ("incident", "capability", "decision"),
 }
 SHARE, FAVORED = 0.04, 0.12  # of the budget, kept for each kind before the rest is filled by rank
+LIKE = 0.5  # how much of a lesson's `when` a request shares before the lesson applies: about half its words
 LEFT_OUT_CHARS = 1000  # how much of the prompt may name what was left out
 # Sources of what binds a design: approving a gate without one takes saying so (ADR 0019; engine.decide).
 BINDING = ("architecture", "contract")
@@ -277,8 +278,10 @@ def _head(pack: dict, missing: list[dict]) -> str:
 
 
 def select(pack: dict, task: dict, role: str, budget: int) -> Selection:
-    """task: {"title", "description", "repos": [...], "changing": [...]}; `changing`
-    names APIs by repo, or single operations by id. `repos` is empty before the architecture names them, and
+    """task: {"title", "description", "repos": [...], "changing": [...]}, and maybe "learned"; `changing`
+    names APIs by repo, or single operations by id. `learned` ([{"needs": [ids], "when": words}]) is what
+    people's `context` lessons say requests like `when` were missing: it ranks those records higher, and
+    never makes one binding. `repos` is empty before the architecture names them, and
     then everything is ranked. The text stays within `budget`, except that
     every binding record keeps its id and title even when they alone go over it: then it's `unresolved`,
     and a phase asks a person before it starts (graph/phase.py)."""
@@ -286,9 +289,16 @@ def select(pack: dict, task: dict, role: str, budget: int) -> Selection:
         return Selection()
     scope = set(task.get("repos") or ())
 
+    lift: dict[str, float] = {}
+    for x in task.get("learned") or ():
+        # Without `when`, it's for every request of its phase.
+        like = similarity(task.get("title") or "", task.get("description") or "", x["when"], "") if x["when"] else 1.0
+        if like >= LIKE:
+            lift |= {i: max(like, lift.get(i, 0.0)) for i in x["needs"]}
+
     def score(r: Record) -> float:
         words = similarity(task.get("title") or "", task.get("description") or "", r.title, r.full)
-        return words + (1.0 if scope & set(r.repos) else 0.0)
+        return words + lift.get(r.id, 0.0) + (1.0 if scope & set(r.repos) else 0.0)
 
     found, missing = records(pack, task), unread(pack)
     ranked, head = sorted(found, key=score, reverse=True), _head(pack, missing)
@@ -333,7 +343,9 @@ def task_of(ctx: dict) -> dict:
         title = f"{mine.get('title') or ''} {title}".strip()
         repos = [mine["repo"]] if mine.get("repo") else []
         changing = [r for r in changing if r in repos]
-    return {"title": title, "description": ctx.get("description") or "", "repos": repos, "changing": changing}
+    # Why the work was sent back, usually a person's words, counts as part of the request.
+    description = f"{ctx.get('description') or ''} {ctx.get('feedback') or ''}".strip()
+    return {"title": title, "description": description, "repos": repos, "changing": changing}
 
 
 def _budget(services, ctx: dict, role: str, skills: tuple[str, ...], max_chars: int) -> context_budget.Budget:
@@ -356,7 +368,8 @@ def _budget(services, ctx: dict, role: str, skills: tuple[str, ...], max_chars: 
 def for_agent(services, ctx: dict, role: str, skills: tuple[str, ...] = ()) -> Selection | None:
     """This agent's selection from the pack in its context; None while the selector is off. It has to fit
     the prompt layer it goes in (valxel_sdlc.context_budget) as well as `max_chars`, so nothing cuts it
-    later. The same role, skills and context give the same selection: the critic's is its writer's."""
+    later. The same role, skills and context give the same selection: the critic's is its writer's. The
+    `context` lessons the feature pinned for its phase count too (lessons.py)."""
     pack = ctx.get("knowledge") or {}
     if not pack or not enabled(services):
         return None
@@ -369,6 +382,11 @@ def for_agent(services, ctx: dict, role: str, skills: tuple[str, ...] = ()) -> S
 
         design = render_design(pack["design"], budget.chars // 3)
     task = task_of(ctx)
+    if ctx.get("phase"):  # a feature's phase; inception and ops have no lessons
+        from ..lessons import missing_context
+
+        task["learned"] = missing_context(services.snapshot(ctx["product_id"], ctx.get("governance")).lessons,
+                                          ctx["phase"])
     chars = budget.chars
     sel = select(pack, task, base, chars - len(design))
     if sel.unresolved and budget.most > chars:
@@ -439,6 +457,16 @@ def at_gate(services, state, phase: str, role: str) -> dict | None:
     return {"shown": len(shown) if latest else None, "left_out": [{"kind": k, "id": i} for k, i in sorted(left)],
             "titles_only": sorted({x["id"] for r in latest.values() for x in r["shown"] if not x["full"]}),
             "unread": read["unread"], "must_accept": [u for u in read["unread"] if u.startswith(BINDING)]}
+
+
+def missed(services, state, phase: str, role: str) -> list[Record]:
+    """The records in force that this phase's writer wasn't given in full: what a correction may be about."""
+    seen = at_gate(services, state, phase, role) if enabled(services) else None
+    if not seen or not (seen["left_out"] or seen["titles_only"]):
+        return []
+    left, titles = {(x["kind"], x["id"]) for x in seen["left_out"]}, set(seen["titles_only"])
+    pack = services.knowledge.collect(services.feature_snapshot(state))
+    return [r for r in records(pack, {}) if not r.withheld and ((r.kind, r.id) in left or r.id in titles)]
 
 
 class SelectionStore(Protocol):
