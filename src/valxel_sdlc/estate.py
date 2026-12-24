@@ -146,22 +146,210 @@ def component_map(est: dict) -> dict[str, str]:
     return owners
 
 
-def redraft_inputs(services, workspace: str, accepted: dict) -> tuple[dict, dict]:
-    """Read both the reviewed assignments and owner edits at a single Git revision."""
+def _catalog(text: str, domain: str) -> dict:
+    try:
+        value = yaml.safe_load(text)
+    except yaml.YAMLError as exc:
+        raise EstateError(f"Invalid catalog YAML for {domain}") from exc
+    if not isinstance(value, dict) or value.get("domain") != domain or not isinstance(value.get("components"), list):
+        raise EstateError(f"Expected a catalog for {domain}")
+    return value
+
+
+def _current_rules(component: dict):
+    """An edit may have been merged since the last remap. Its old citations no longer apply."""
+    from collections import Counter
+
+    remaining = Counter(component.get("rule_base") or [])
+    for rule in component.get("rules", []):
+        text = rule["text"]
+        known = "rule_base" in component and text not in component.get("unattributed_rules", [])
+        if rule.get("origin") == "owner" or (known and not remaining[text]):
+            stale = {"label", "commit", "sources", "evidence", "other_evidence"}
+            yield {**{k: v for k, v in rule.items() if k not in stale}, "origin": "owner"}
+        else:
+            remaining[text] -= 1
+            yield rule
+
+
+def catalog_report(services, product: str) -> dict:
+    """Read only one governance revision. Owner links never promote an observation."""
+    from .knowledge.rules import parse_rule
+
+    entry = services.settings.entry(product)
+    ptr = entry.governance
+    src = services.governance.source
+    sha = src.resolve(ptr.org, ptr.repo, ptr.ref)
+    domain = entry.domain or domain_id(product)
+    catalog = _catalog(src.read(ptr.org, ptr.repo, "catalog.yaml", sha) or "", domain)
+    links = {}
+    rows = []
+    for component in catalog["components"]:
+        if component.get("status") == "removed":
+            continue
+        revision = component.get("commit")
+        checks = {(c["rule"], c["path"]): c["status"] for c in component.get("rule_test_checks", [])
+                  if revision and c.get("commit") == revision}
+        for rule in _current_rules(component):
+            text = rule["text"]
+            rid = rule.get("business_rule")
+            if rid and rid not in links:
+                if not re.fullmatch(r"BR-[A-Z0-9]+(?:-[A-Z0-9]+)*", rid):
+                    raise EstateError(f"Invalid business rule id {rid}")
+                path = f"rules/{rid}.yaml"
+                raw = src.read(ptr.org, ptr.repo, path, sha, optional=True)
+                links[rid] = parse_rule(raw, path) if raw else {"id": rid, "status": "missing"}
+            tests = [{"path": p, "status": checks.get((text, p), "unknown")} for p in rule.get("tests", [])]
+            rows.append({"component": component["id"], "commit": revision, "rule": rule,
+                         "business_rule": links.get(rid), "test_files": tests})
+    return {"domain": domain, "repository": ptr.full_name, "revision": sha, "rules": rows}
+
+
+def _mapping_catalog(text, did):
+    """Reject malformed owner edits before they reach Mapper's workspace-wide merge."""
+    catalog = _catalog(text, did)
+    # The Mapper request is JSON. Reject unsupported YAML values locally.
+    json.dumps(catalog, allow_nan=False)
+    _validate_entries(catalog, "capabilities", ("id",))
+    seen = set()
+    for component in catalog["components"]:
+        cid = component.get("id") if isinstance(component, dict) else None
+        if not isinstance(cid, str) or not cid or cid in seen:
+            raise EstateError(f"Invalid or duplicate component in {did}")
+        seen.add(cid)
+        for field, keys in (
+            ("capabilities", ("id",)), ("provides", ("kind", "name")), ("consumes", ("kind", "name", "provider")),
+            ("tables", ("name",)), ("external_dependencies", ("id",)), ("exposed", ("via", "paths")),
+        ):
+            _validate_entries(component, field, keys)
+        for key in ("rule_base", "unattributed_rules"):
+            items = component.get(key) or []
+            if not isinstance(items, list) or any(not isinstance(t, str) for t in items):
+                raise EstateError(f"Invalid {key} for {cid}")
+        for key in ("rules", "previously_observed", "observed_rules"):
+            _validate_rows(component.get(key), cid)
+    return catalog
+
+
+def _validate_entries(record, field, keys):
+    items = record.get(field, [])
+    if not isinstance(items, list) or any(not isinstance(item, dict) or not item.keys() >= set(keys) for item in items):
+        raise EstateError(f"Invalid {field} in catalog")
+    for item in items:
+        if field == "exposed" and not isinstance(item["paths"], list):
+            raise EstateError("Invalid exposure paths in catalog")
+        if field == "capabilities" and not isinstance(item.get("uses", []), list):
+            raise EstateError("Invalid capability uses in catalog")
+
+
+def _validate_rows(rows, cid):
+    if rows is None:
+        return
+    if not isinstance(rows, list):
+        raise EstateError(f"Invalid rule list for {cid}")
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get("text"), str):
+            raise EstateError(f"Invalid rule for {cid}")
+        paths = row.get("tests")
+        if paths is not None and (
+            not isinstance(paths, list) or any(not isinstance(p, str) or not p.strip() for p in paths)
+        ):
+            raise EstateError(f"Invalid test links for {cid}")
+
+
+def _domain_input(services, workspace, ptr, est, d, catalogs, targets, staging):
+    src = services.governance.source
+    did, product = d["id"], d["product"]
+    text = None
+    entry = services.settings.registry.get(product)
+    if product and (not entry or not entry.domain):
+        staging[did] = product
+    elif product and entry:
+        if entry.workspace != workspace or entry.domain != did:
+            raise EstateError(f"Registry disagrees with {workspace}/{did} for {product}")
+        gov = entry.governance
+        sha = src.resolve(gov.org, gov.repo, gov.ref)
+        text = src.read(gov.org, gov.repo, "catalog.yaml", sha, optional=True)
+        targets[did] = {"repo": gov.full_name, "base": sha, "initial": text is None, "product": product}
+    if text is None:
+        path = f"{DOMAINS_DIR}/{did}/catalog.yaml"
+        text = src.read(ptr.org, ptr.repo, path, est["sha"], optional=True)
+    if text is not None:
+        catalogs[did] = _mapping_catalog(text, did)
+
+
+def redraft_inputs(services, workspace: str, accepted: dict):
+    """Keep the reviewed assignments even when one owner's catalog cannot be used."""
     ptr = estate_of(services.settings, workspace)
     if not ptr:
         domains = list(accepted.get("domains", {}).values())
-        return component_map({"domains": domains}), accepted.get("catalogs", {})
+        return component_map({"domains": domains}), accepted.get("catalogs", {}), {}, {}, {}, {}
     est = read_estate(services, workspace)
     if est["workspace"] != workspace:
         raise EstateError("The domain map belongs to another workspace")
-    catalogs = {}
+    catalogs: dict = {}
+    targets: dict = {}
+    staging: dict = {}
+    held = {}
     for d in est["domains"]:
-        path = f"{DOMAINS_DIR}/{d['id']}/catalog.yaml"
-        text = services.governance.source.read(ptr.org, ptr.repo, path, est["sha"], optional=True)
-        if text:
-            catalogs[d["id"]] = yaml.safe_load(text)
-    return component_map(est), catalogs
+        try:
+            _domain_input(services, workspace, ptr, est, d, catalogs, targets, staging)
+        except Exception as exc:  # noqa: BLE001 - isolate a single unreadable domain
+            did = d["id"]
+            held[did] = str(exc) or type(exc).__name__
+            targets.pop(did, None)
+            staging.pop(did, None)
+    return component_map(est), catalogs, targets, est, staging, held
+
+
+def mapping_base(services, ptr) -> str:
+    """Start the proposal on the current destination branch, even if governance pins another ref."""
+    if services.settings.governance_source == "github":
+        return services.github.head_sha(repo=ptr.full_name)
+    return services.governance.source.resolve(ptr.org, ptr.repo, ptr.ref)
+
+
+def pending_catalog(gh, repo: str, domain: str) -> dict | None:
+    pattern = rf"valxel/ESTATE-MAP-\d+-{re.escape(domain)}"
+    return next((pr for pr in gh.open_pull_requests(repo=repo)
+                 if not pr.get("fork") and re.fullmatch(pattern, pr["branch"])), None)
+
+
+def catalog_plan(services, state: dict, did: str, target: dict) -> tuple[dict, str]:
+    """Preflight a single catalog without publishing anything."""
+    entry = services.settings.registry.get(target["product"])
+    repo = target["repo"]
+    catalog = state["catalogs"][did]
+    if (not entry or entry.workspace != state["workspace"] or entry.domain != did
+            or entry.governance.full_name != repo or catalog.get("domain") != did):
+        return {}, "Catalog destination changed"
+    gov = entry.governance
+    base = mapping_base(services, gov)
+    src = services.governance.source
+    if base != target["base"]:
+        before = src.read(gov.org, gov.repo, "catalog.yaml", target["base"], optional=True)
+        current = src.read(gov.org, gov.repo, "catalog.yaml", base, optional=True)
+        if current != before:
+            return {}, f"{repo}/catalog.yaml changed during review"
+    branch = f"valxel/{state['mapping_id']}-{did}"
+    pending = pending_catalog(services.github, repo, did) if state.get("mode") == "refresh" else None
+    if pending and pending["branch"] != branch:
+        return {}, f"Catalog awaiting review at {pending['url']}"
+    return dict(repo=repo, base=base, branch=branch, title=f"{state['mapping_id']} — review {did} catalog",
+                files={"catalog.yaml": yaml.safe_dump(catalog, sort_keys=False, allow_unicode=True)},
+                body="Review corrections, source revisions and test links. Merging accepts the catalog only. "
+                     "Business rules still require their own approval."), ""
+
+
+def mapping_pr(gh, *, repo, branch, base, files, title, body) -> str:
+    """Create one commit from the checked revision. Leave an existing review untouched on retry."""
+    for pr in gh.open_pull_requests(repo=repo):
+        if not pr.get("fork") and pr["branch"] == branch:
+            return pr["url"]
+    if not gh.commit_files(repo=repo, branch=branch, base=base, files=files, message=title):
+        raise EstateError(f"{repo}/{branch} has independent edits")
+    return gh.open_pr(repo=repo, branch=branch, title=title, files=sorted(files), labels=["valxel", "mapping"],
+                      body=body)["url"]
 
 
 def mapping_id(est: dict, domain: str, package: dict) -> str:

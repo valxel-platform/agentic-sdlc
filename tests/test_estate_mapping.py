@@ -904,3 +904,294 @@ def test_single_domain_keeps_accepted_name_on_new_mapping(tmp_path, gov_root):
     approve(eng, second, "repos")
     assert list(eng._state(second)["domains"]) == ["payments"]
     assert eng._state(second)["accepted"]["revision"] == first
+
+
+def test_handoff_to_governance_then_remap_from_owner_without_republishing(tmp_path, gov_root):
+    eng, svc = make(tmp_path, gov_root)
+    repo = "acme-farm/farm-governance"
+    args = {"workspace": "wrkspc-shared", "prefix": "acme-"}
+    rid = eng.create_mapping(**args, repos=["acme-farm/crops"])
+    approve(eng, rid, "repos")
+    assert repo in gate(eng, rid, "domains")["preview"]
+    approve(eng, rid, "domains")
+    assert eng.mapping_view(rid)["record"]["catalog_prs"]["farm"]
+    catalog = yaml.safe_load(svc.github.files[repo, f"valxel/{rid}-farm", "catalog.yaml"])
+    component = catalog["components"][0]
+    component.update(commit="abc", rules=[{"text": "Warn only", "origin": "owner", "tests": ["test_limit.py"],
+                                          "business_rule": "BR-FARM-1"}])
+    component["rule_test_checks"] = [
+        {"rule": "Warn only", "path": "test_limit.py", "commit": "abc", "status": "present"}
+    ]
+    root = gov_root / repo
+    (root / "catalog.yaml").write_text(yaml.safe_dump(catalog))
+    (root / "rules").mkdir(exist_ok=True)
+    (root / "rules/BR-FARM-1.yaml").write_text(
+        "id: BR-FARM-1\nstatus: in_force\nstatement: Warn only\nverified_by: [FARM-FEAT-2/AC-1]\n"
+    )
+    # A stale staging copy must never win over the owner's merged record.
+    stage = gov_root / "acme-estate/estate-governance/domains/farm"
+    stage.mkdir(exist_ok=True)
+    (stage / "catalog.yaml").write_text("domain: farm\ncomponents: []")
+    rid = eng.create_mapping(**args, repos=["acme-farm/fields"])
+    approve(eng, rid, "repos")
+    approve(eng, rid, "domains")
+    proposal = yaml.safe_load(svc.github.files[repo, f"valxel/{rid}-farm", "catalog.yaml"])
+    assert component in proposal["components"]
+    assert all(path != "domains/farm/catalog.yaml" for _, _, path in svc.github.files)
+    assert all(not path.startswith("rules/") for _, _, path in svc.github.files)
+    svc.estate_mapper = None
+    row, = estate.catalog_report(svc, "FARM")["rules"]
+    assert row["rule"]["origin"] == "owner"
+    assert row["business_rule"]["verified_by"] == ["FARM-FEAT-2/AC-1"]
+    assert row["test_files"] == [{"path": "test_limit.py", "status": "present"}]
+    component["commit"] = "def"
+    (root / "catalog.yaml").write_text(yaml.safe_dump(catalog))
+    (root / "rules/BR-FARM-1.yaml").unlink()
+    row, = estate.catalog_report(svc, "FARM")["rules"]
+    assert row["test_files"][0]["status"] == "unknown"
+    assert row["business_rule"]["status"] == "missing"
+
+
+def test_handoff_refuses_owner_changes_during_review(tmp_path, gov_root):
+    eng, svc = make(tmp_path, gov_root)
+    rid = eng.create_mapping(workspace="wrkspc-shared", repos=["acme-farm/crops"], prefix="acme-")
+    approve(eng, rid, "repos")
+    (gov_root / "acme-farm/farm-governance/catalog.yaml").write_text("domain: farm\ncomponents: []")
+    approve(eng, rid, "domains")
+    assert "changed during review" in eng.mapping_view(rid)["record"]["held"]["farm"]
+    assert not svc.github.prs
+
+
+def test_catalog_cli_reads_one_domain_without_estate_or_mapper(gov_root, monkeypatch, capsys):
+    import json
+
+    from valxel_sdlc import cli
+
+    monkeypatch.setenv("VALXEL_GOVERNANCE_ROOT", str(gov_root))
+    monkeypatch.setenv("VALXEL_GOVERNANCE_SOURCE", "local")
+    root = gov_root / "acme-clinic/cln-governance"
+    (root / "catalog.yaml").write_text("""
+domain: cln
+components:
+- id: clinic/api/patient
+  commit: abc
+  rule_base: [Limit is 100]
+  rules:
+  - {text: Warn only, label: observed, evidence: 'old.java:1'}
+  previously_observed: [{text: Historical}]
+- id: clinic/api/old
+  status: removed
+  rules: [{text: Withdrawn}]
+""")
+    assert cli.main(["estate", "catalog", "--product", "CLN"]) == 0
+    row, = json.loads(capsys.readouterr().out)["rules"]
+    assert row["rule"] == {"text": "Warn only", "origin": "owner"}
+    assert row["business_rule"] is None
+
+
+def test_refresh_reviews_changed_catalog_even_when_repos_are_unchanged(tmp_path, gov_root):
+    from valxel_sdlc.roadmap import estate_mapping
+
+    _, svc = make(tmp_path, gov_root)
+    repo = "acme-farm/crops"
+    root = gov_root / "acme-estate/estate-governance/domains"
+    with (root / "farm.yaml").open("a") as f:
+        f.write(f"\nrepos: [{repo}]\n")
+    svc.estate_mapper.repos["wrkspc-shared"] = [repo]
+    state = {"workspace": "wrkspc-shared", "prefix": "acme-", "mode": "refresh"}
+    proposal = estate_mapping.draft(svc, state)
+    assert proposal.goto == "domains_gate"
+    catalog = proposal.update["catalogs"]["farm"]
+    catalog["built_from"] = "old"
+    path = gov_root / "acme-farm/farm-governance/catalog.yaml"
+    path.write_text(yaml.safe_dump(catalog))
+    assert estate_mapping.draft(svc, state).update["status"] == "unchanged"
+
+
+def test_handoff_commits_on_new_heads_after_unrelated_writes(tmp_path, gov_root, monkeypatch):
+    eng, svc = make(tmp_path, gov_root)
+    rid = eng.create_mapping(workspace="wrkspc-shared", repos=["acme-farm/crops"], prefix="acme-")
+    approve(eng, rid, "repos")
+    bases = {}
+    for repo, path in (("acme-farm/farm-governance", "features/new/prd.md"),
+                       ("acme-estate/estate-governance", "programs/next.md")):
+        file = gov_root / repo / path
+        file.parent.mkdir(exist_ok=True, parents=True)
+        file.write_text("Unrelated approval")
+        bases[repo] = svc.governance.source.resolve(*repo.split("/"), "main")
+    commit = svc.github.commit_files
+    used = {}
+
+    def capture(**kwargs):
+        used[kwargs["repo"]] = kwargs["base"]
+        return commit(**kwargs)
+
+    monkeypatch.setattr(svc.github, "commit_files", capture)
+    approve(eng, rid, "domains")
+    assert eng.mapping_view(rid)["status"] == "recorded"
+    assert used == bases
+
+
+@pytest.mark.parametrize("conflict", ["acme-shop/shop-governance/catalog.yaml",
+                                      "acme-estate/estate-governance/domains/shop.yaml"])
+def test_handoff_preflights_both_domains_and_holds_only_the_conflict(tmp_path, gov_root, monkeypatch, conflict):
+    eng, svc = make(tmp_path, gov_root)
+    rid = eng.create_mapping(
+        workspace="wrkspc-shared", repos=["acme-farm/crops", "acme-shop/items"], prefix="acme-"
+    )
+    approve(eng, rid, "repos")
+    with (gov_root / conflict).open("a") as f:
+        f.write("\n# owner edit\n")
+    read = svc.governance.source.read
+    seen = []
+
+    def observe(org, repo, path, *args, **kwargs):
+        if f"{org}/{repo}/{path}" == conflict:
+            seen.append(len(svc.github.prs))
+        return read(org, repo, path, *args, **kwargs)
+
+    monkeypatch.setattr(svc.governance.source, "read", observe)
+    approve(eng, rid, "domains")
+    record = eng.mapping_view(rid)["record"]
+    assert seen and not any(seen)
+    assert set(record["held"]) == {"shop"}
+    assert set(record["catalog_prs"]) == {"farm"}
+    assert record["estate_pr"]
+    assert {path for _, _, path in svc.github.files} == {"domains/farm.yaml", "catalog.yaml"}
+
+
+def test_registry_domain_pending_stages_only_that_product(tmp_path, gov_root):
+    from dataclasses import replace
+
+    eng, svc = make(tmp_path, gov_root)
+    registry = svc.settings.registry
+    registry["SHOP"] = replace(registry["SHOP"], domain="")
+    rid = eng.create_mapping(
+        workspace="wrkspc-shared", repos=["acme-farm/crops", "acme-shop/items"], prefix="acme-"
+    )
+    approve(eng, rid, "repos")
+    assert "shop (SHOP) has no registry domain" in gate(eng, rid, "domains")["preview"]
+    approve(eng, rid, "domains")
+    assert set(eng.mapping_view(rid)["record"]["catalog_prs"]) == {"farm"}
+    assert ("acme-estate/estate-governance", f"valxel/{rid}", "domains/shop/catalog.yaml") in svc.github.files
+
+
+def test_refresh_ignores_revision_and_line_noise_and_pending_catalog(tmp_path, gov_root, monkeypatch):
+    from copy import deepcopy
+
+    from valxel_sdlc.roadmap import estate_mapping as mapping
+
+    _, svc = make(tmp_path, gov_root)
+    with (gov_root / "acme-estate/estate-governance/domains/farm.yaml").open("a") as f:
+        f.write("\nrepos: [acme-farm/crops]\n")
+    repo = "acme-farm/farm-governance"
+    component = {"id": "acme-farm/crops", "status": "draft", "commit": "abc",
+                 "rules": [{"text": "Warn", "evidence": "a.py:1", "other_evidence": ["b.py:2"]}],
+                 "rule_test_checks": [{"rule": "Warn", "path": "test.py", "commit": "abc", "status": "present"}]}
+    old = {"domain": "farm", "components": [component]}
+    (gov_root / repo / "catalog.yaml").write_text(yaml.safe_dump(old))
+    new = deepcopy(old)
+    changed = new["components"][0]
+    changed["commit"] = changed["rule_test_checks"][0]["commit"] = "def"
+    changed["rules"][0].update(evidence="a.py:20", other_evidence=["b.py:30"])
+    draft = {"domains": {"farm": {"repos": ["acme-farm/crops"]}}, "catalogs": {"farm": new}}
+    monkeypatch.setattr(svc.estate_mapper, "draft", lambda *args, **kwargs: draft)
+    state = {"workspace": "wrkspc-shared", "mode": "refresh", "mapping_id": "ESTATE-MAP-12"}
+    assert mapping.draft(svc, state).update["status"] == "unchanged"
+    for key, value in (("changes", ["+ table crop"]), ("status", "changed"), ("rules", []),
+                       ("provides", [{"name": "GET /crops"}])):
+        assert mapping._catalog_changed(old, {"components": [{**changed, key: value}], "domain": "farm"})
+    changed["rules"].append({"text": "Require approval"})
+    proposal = mapping.draft(svc, state)
+    assert proposal.goto == "domains_gate"
+    result = mapping.record(svc, {**state, **proposal.update})
+    assert result["record"]["catalog_prs"]["farm"]
+    assert mapping.draft(svc, {**state, "mapping_id": "ESTATE-MAP-13"}).update["status"] == "unchanged"
+
+
+@pytest.mark.parametrize("pending", [True, False])
+def test_next_daily_refresh_retries_without_another_push(tmp_path, gov_root, monkeypatch, pending):
+    eng, svc = make(tmp_path, gov_root)
+    repo = "acme-farm/crops"
+    gov = "acme-farm/farm-governance"
+    heads = {repo: "first"}
+    svc.github.head_sha = lambda repo: heads[repo]
+    rid = eng.create_mapping(workspace="wrkspc-shared", repos=[repo], prefix="acme-")
+    approve(eng, rid, "repos")
+    approve(eng, rid, "domains")
+    catalog = gov_root / gov / "catalog.yaml"
+    initial = svc.github.files[gov, f"valxel/{rid}-farm", "catalog.yaml"]
+    pr = next(p for p in svc.github.prs.values() if p["repo"] == gov)
+    if not pending:
+        catalog.write_text(initial)
+        pr["state"] = "merged"
+    original = svc.estate_mapper.draft
+
+    def remap(*args, **kwargs):
+        from copy import deepcopy
+
+        result = deepcopy(original(*args, **kwargs))
+        result["catalogs"]["farm"]["components"][0]["rules"] = [{"text": "Limit is 200"}]
+        return result
+
+    monkeypatch.setattr(svc.estate_mapper, "draft", remap)
+    heads[repo] = "second"
+    first, = eng.refresh_mappings()
+    idle(eng)
+    if pending:
+        assert eng.mapping_view(first)["status"] == "unchanged"
+        catalog.write_text(initial)
+        pr["state"] = "merged"
+    else:
+        catalog.write_text(initial + "\n# owner correction\n")
+        approve(eng, first, "domains")
+    assert "farm" in eng.mapping_view(first)["record"]["held"]
+    assert repo not in eng._state(first)["heads"]
+    retry, = eng.refresh_mappings()
+    idle(eng)
+    assert gate(eng, retry, "domains")
+    approve(eng, retry, "domains")
+    assert "Limit is 200" in svc.github.files[gov, f"valxel/{retry}-farm", "catalog.yaml"]
+    assert eng.refresh_mappings() == []
+
+
+@pytest.mark.parametrize("problem", ["registry", "components", "rules"])
+def test_bad_domain_is_held_without_staging_or_blocking_healthy_domain(tmp_path, gov_root, problem):
+    from dataclasses import replace
+
+    eng, svc = make(tmp_path, gov_root)
+    if problem == "registry":
+        registry = svc.settings.registry
+        registry["SHOP"] = replace(registry["SHOP"], domain="different")
+    else:
+        suffix = "" if problem == "components" else "\n- id: acme-shop/items\n  rules: [oops]"
+        (gov_root / "acme-shop/shop-governance/catalog.yaml").write_text("domain: shop\ncomponents:" + suffix)
+    rid = eng.create_mapping(
+        workspace="wrkspc-shared", repos=["acme-shop/items", "acme-farm/crops"], prefix="acme-"
+    )
+    approve(eng, rid, "repos")
+    assert "shop held" in gate(eng, rid, "domains")["preview"]
+    approve(eng, rid, "domains")
+    record = eng.mapping_view(rid)["record"]
+    assert set(record["held"]) == {"shop"}
+    assert set(record["catalog_prs"]) == {"farm"}
+    assert set(eng._state(rid)["heads"]) == {"acme-farm/crops"}
+    assert all("shop" not in repo and "shop" not in path for repo, _, path in svc.github.files)
+    retry, = eng.refresh_mappings()
+    idle(eng)
+    assert eng._state(retry)["repos"] == ["acme-shop/items"]
+
+
+def test_workspace_input_failure_releases_repos(tmp_path, gov_root, monkeypatch):
+    eng, _ = make(tmp_path, gov_root)
+    args = dict(workspace="wrkspc-shared", repos=["acme-farm/crops"], prefix="acme-")
+    rid = eng.create_mapping(**args)
+
+    def broken(*args):
+        raise OSError("map unavailable")
+
+    monkeypatch.setattr(estate, "redraft_inputs", broken)
+    approve(eng, rid, "repos")
+    assert eng.mapping_view(rid)["status"] == "failed"
+    assert "map unavailable" in eng.mapping_view(rid)["record"]["error"]
+    assert gate(eng, eng.create_mapping(**args), "repos")
