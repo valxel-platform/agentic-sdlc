@@ -8,6 +8,7 @@ recorded, is kept beside them as a gap, because an impact lookup has to say what
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import threading
@@ -21,30 +22,44 @@ TYPES = ("governs", "verified_by", "motivated_by", "decides", "supersedes", "cal
 SOURCES = ("architecture", "contracts", "capabilities", "features", "incidents")
 
 
+UNKNOWN = "?"  # the owner of a repo that is some product's, but we can't tell whose: shown to nobody
+
+
 class _Build:
     """One product's items, links and gaps as they are read."""
 
-    def __init__(self, product: str, repo: str, sha: str) -> None:
-        self.product, self.at = product, {"repo": repo, "commit": sha}
+    def __init__(self, product: str, repo: str, sha: str, repos: _Repos) -> None:
+        self.product, self.at, self.repos = product, {"repo": repo, "commit": sha}, repos
+        self.owners: dict[tuple[str, str], str] = {}  # what neither a repo's name nor an id tells
         self.items: dict[tuple[str, str], dict] = {}
         self.links: dict[tuple, dict] = {}
         self.gaps: list[str] = []
 
+    def owner(self, kind: str, ident: str) -> str:
+        """The other product this belongs to, which has to be in view for anyone to be shown it. '' when it is
+        this product's, or nobody's we know."""
+        whose = self.owners.get((kind, ident))
+        if whose is None:
+            whose = self.repos.product(ident) if kind == "repo" else self.repos.named_for(ident)
+        return "" if whose == self.product else whose
+
     def item(self, kind: str, ident: str, title: str = "", label: str = "approved", **source) -> None:
         old = self.items.get((kind, ident))
         if old is None or (title and not old["title"]):
+            if kind == "repo" and not self.repos.product(ident):
+                source["outside"] = True  # no product's: its record covers nothing here
             self.items[kind, ident] = {"product_id": self.product, "kind": kind, "id": ident, "title": title,
-                                       "label": label, "source": {**self.at, **source}}
+                                       "owner": self.owner(kind, ident), "label": label,
+                                       "source": {**self.at, **source}}
 
     def link(self, kind: str, a: tuple[str, str], b: tuple[str, str], *, label: str = "approved", note: str = "",
-             to_product: str = "", **source) -> None:
-        """`to_product`: the other product `b` belongs to; '' when it's this one's, or nobody's we know."""
+             **source) -> None:
         for x in (a, b):
             self.item(*x, label=label, **source)
         self.links.setdefault((kind, *a, *b, label), {
             "product_id": self.product, "type": kind, "from_kind": a[0], "from_id": a[1], "to_kind": b[0],
-            "to_id": b[1], "to_product": "" if to_product == self.product else to_product, "label": label,
-            "note": note, "source": {**self.at, **source}})
+            "to_id": b[1], "from_product": self.owner(*a), "to_product": self.owner(*b), "label": label, "note": note,
+            "source": {**self.at, **source}})
 
 
 class _Repos:
@@ -56,10 +71,11 @@ class _Repos:
         self.owner |= {r: snap.product.product_id for r in self.own}
         # A repo no lane lists is still its org's product's, when the org has only one.
         orgs: dict[str, list[str]] = {}
-        for pid, e in services.settings.registry.items():
-            orgs.setdefault(e.governance.org, []).append(pid)
-        self.org = {o: pids[0] for o, pids in orgs.items() if len(pids) == 1}
         reg = services.settings.registry
+        for pid, e in reg.items():
+            orgs.setdefault(e.governance.org, []).append(pid)
+        self.org = {o: pids[0] if len(pids) == 1 else UNKNOWN for o, pids in orgs.items()}
+        self.ids = sorted(reg, key=len, reverse=True)
         self.near = {p for p, e in reg.items() if e.workspace == reg[snap.product.product_id].workspace}
 
     def full(self, name: str) -> str:
@@ -72,7 +88,13 @@ class _Repos:
         return ""
 
     def product(self, repo: str) -> str:
+        """Its product; UNKNOWN when its org has several and none we read lists it; '' outside the tool."""
         return self.owner.get(repo) or self.org.get(repo.split("/", 1)[0], "")
+
+    def named_for(self, ident: str) -> str:
+        """The product a record's id names: BR-SHOP-..., ADR-SHOP-..., CAP-SHOP-..., SHOP-FEAT-1/AC-1."""
+        bare = ident.removeprefix("BR-").removeprefix("ADR-").removeprefix("CAP-")
+        return next((p for p in self.ids if bare.startswith(f"{p}-")), "")
 
 
 def _rules(b: _Build, arch: dict) -> None:
@@ -123,7 +145,7 @@ def _designs(b: _Build, pack: dict, repos: _Repos, read) -> None:
         if cap := by_feature.get(fid):
             b.item("capability", cap["id"], cap["name"], path=path)
             for r in affected:
-                b.link("implements", ("repo", r["name"]), ("capability", cap["id"]), to_product="", **kw)
+                b.link("implements", ("repo", r["name"]), ("capability", cap["id"]), **kw)
         described |= _calls(b, fid, parse_endpoints(hld), repos, kw)
         tables = [t["table"] for t in parse_data(hld)["tables"] if t["change"] != "none"]
         _tables(b, fid, tables, [r["name"] for r in affected if r["role"] == "provider"], kw)
@@ -136,7 +158,7 @@ def _calls(b: _Build, fid: str, endpoints: list[dict], repos: _Repos, kw: dict) 
     for e in endpoints:
         for name in e["calls"]:
             if full := repos.full(name):
-                b.link("calls", ("repo", e["repo"]), ("repo", full), to_product=repos.product(full), **kw)
+                b.link("calls", ("repo", e["repo"]), ("repo", full), **kw)
             else:
                 b.gaps.append(f"{fid}'s design says {e['repo']} calls {name}, which matches no one repo")
     return {e["repo"] for e in endpoints if e["calls"]}  # a line without calls may only have left them out
@@ -145,6 +167,7 @@ def _calls(b: _Build, fid: str, endpoints: list[dict], repos: _Repos, kw: dict) 
 def _tables(b: _Build, fid: str, tables: list[str], holders: list[str], kw: dict) -> None:
     if len(holders) == 1:
         for t in tables:
+            b.owners["table", f"{holders[0]}.{t}"] = b.repos.product(holders[0])
             b.link("writes", ("repo", holders[0]), ("table", f"{holders[0]}.{t}"), **kw)
     elif tables:
         b.gaps.append(f"{fid}'s design doesn't say which repo writes {', '.join(sorted(tables))}")
@@ -163,14 +186,15 @@ def _tests(b: _Build, fid: str, read) -> None:
     for c in parse_cases(plan):
         if c["req"] in wanted and c["via"] in ("test", "acceptance"):
             home = where.get(c.get("task") or "", "") or "acceptance"
-            b.link("verified_by", ("criterion", f"{fid}/{c['req']}"), ("test", f"{home}/{c['file']}::{c['test']}"),
-                   path=path)
+            test = ("test", f"{home}/{c['file']}::{c['test']}")
+            b.owners[test] = b.repos.product(home) if "/" in home else ""
+            b.link("verified_by", ("criterion", f"{fid}/{c['req']}"), test, path=path)
 
 
 def _contracts(b: _Build, pack: dict) -> None:
     apis = [a for a in ((pack.get("contracts") or {}).get("apis") or {}).values() if a.get("lane") == b.product]
     for a in apis:
-        b.item("repo", a["repo"], f"{a.get('title') or 'API'} {a['version']}" if a.get("version") else "", own=True)
+        b.item("repo", a["repo"], f"{a.get('title') or 'API'} {a['version']}" if a.get("version") else "")
     if none := sorted(a["repo"] for a in apis if a.get("missing")):
         b.gaps.append(f"no API contract: {', '.join(none)}")
     b.gaps += [f"the API contract of {a['repo']} couldn't be read" for a in apis if a.get("error")]
@@ -197,7 +221,7 @@ def _datasets(b: _Build, repos: _Repos, src, gov, sha: str) -> None:
         for r in readers:
             # The reader's product is the other end here, so the link needs both in view.
             reader = repos.product(r)
-            b.link("reads", ("repo", r), me, path=path, to_product=reader)
+            b.link("reads", ("repo", r), me, path=path)
             if reader and reader not in repos.near:  # nobody in this workspace sees that link
                 b.gaps.append(f"{c['id']} is also read from another workspace")
 
@@ -206,8 +230,7 @@ def _incidents(b: _Build, pack: dict, repos: _Repos) -> None:
     for i in (pack.get("incidents") or {}).get("incidents") or []:
         b.item("incident", i["id"], i["title"], "observed", repo="", commit="")
         if i.get("component") and (full := repos.full(i["component"])):
-            b.link("affects", ("incident", i["id"]), ("repo", full), label="observed", to_product=repos.product(full),
-                   repo="", commit="")
+            b.link("affects", ("incident", i["id"]), ("repo", full), label="observed", repo="", commit="")
 
 
 def _mapped(b: _Build, repos: _Repos, read) -> None:
@@ -224,7 +247,7 @@ def _mapped(b: _Build, repos: _Repos, read) -> None:
             for x in c.get("consumes") or [] if c.get("status") != "removed" else []:
                 to = "/".join(str(x.get("provider") or "").split("/")[:2])
                 if "/" in to and not to.startswith("external:") and to != me:
-                    b.link("calls", ("repo", me), ("repo", to), label="implemented", to_product=repos.product(to),
+                    b.link("calls", ("repo", me), ("repo", to), label="implemented",
                            note=f"{x['kind']} {x['name']}".strip(), path="catalog.yaml", read_at=c.get("commit") or "")
                 elif not to:
                     b.gaps.append(f"{c['id']} calls {x['kind']} {x['name']}, which Estate Mapper couldn't place")
@@ -232,24 +255,32 @@ def _mapped(b: _Build, repos: _Repos, read) -> None:
         b.gaps.append("catalog.yaml couldn't be read in full")
 
 
-def _domain_map(b: _Build, services, workspace: str) -> None:
+def map_digest(est: dict) -> str:
+    """What the links take from the domain map: other commits to the estate's repo don't change it."""
+    said = sorted([d["id"], d["product"], sorted(map(str, d.get("depends_on") or ()))] for d in est["domains"])
+    return hashlib.sha256(json.dumps(said).encode()).hexdigest()
+
+
+def _domain_map(b: _Build, services, workspace: str) -> dict | None:
+    """The domain map's links. Returns the revision they were read from (None: the workspace has no estate)."""
     from .. import estate
 
     if not workspace or estate.estate_of(services.settings, workspace) is None:
-        return
+        return None
     try:
         est = estate.read_estate(services, workspace)
+        read = {"commit": est["sha"], "digest": map_digest(est)}
     except Exception:  # noqa: BLE001 - the rest of the record still stands
         b.gaps.append("the workspace's domain map couldn't be read")
-        return
-    products = {d["id"]: d["product"] for d in est["domains"]}
+        return {"commit": "", "digest": ""}
+    b.owners |= {("domain", d["id"]): d["product"] or UNKNOWN for d in est["domains"]}
     for d in est["domains"]:
         if d["product"] == b.product:
             at = {"repo": est["repo"], "commit": est["sha"], "path": d["path"]}
             b.item("domain", d["id"], d["name"], **at)
             for other in d.get("depends_on") or ():
-                b.link("depends_on", ("domain", d["id"]), ("domain", str(other)),
-                       to_product=products.get(other, ""), **at)
+                b.link("depends_on", ("domain", d["id"]), ("domain", str(other)), **at)
+    return read
 
 
 def build(services, product_id: str) -> dict:
@@ -261,14 +292,15 @@ def build(services, product_id: str) -> dict:
     entry, src = services.settings.entry(product_id), services.governance.source
     gov, arch = entry.governance, pack.get("architecture") or {}
     sha = arch["sha"]
-    b, repos = _Build(product_id, gov.full_name, sha), _Repos(services, snap)
+    repos = _Repos(services, snap)
+    b = _Build(product_id, gov.full_name, sha, repos)
 
     def read(path: str) -> str | None:
         return src.read(gov.org, gov.repo, path, sha, optional=True)
 
     b.item("product", product_id, snap.product.name)
     for r in repos.own:
-        b.item("repo", r, own=True)
+        b.item("repo", r)
     _contracts(b, pack)
     _rules(b, arch)
     _decisions(b, arch)
@@ -276,12 +308,14 @@ def build(services, product_id: str) -> dict:
     _datasets(b, repos, src, gov, sha)
     _incidents(b, pack, repos)
     _mapped(b, repos, read)
-    _domain_map(b, services, entry.workspace)
+    estate_read = _domain_map(b, services, entry.workspace)
+    if lost := sorted({i["id"] for i in b.items.values() if i["owner"] == UNKNOWN and i["kind"] == "repo"}):
+        b.gaps.append(f"{len(lost)} of the repos it names can't be tied to a product, so they aren't shown")
     b.gaps += [f"{u['path']} couldn't be read" for u in arch.get("unreadable") or []]
     b.gaps += [f"the {k} couldn't be read" for k in pack["errors"]]
     return {"product_id": product_id, "items": list(b.items.values()), "links": list(b.links.values()),
             "gaps": list(dict.fromkeys(b.gaps)), "commit": sha, "repo": gov.full_name,
-            "at": datetime.now(UTC).isoformat(timespec="seconds")}
+            "estate": estate_read, "at": datetime.now(UTC).isoformat(timespec="seconds")}
 
 
 def rebuild(services, products=None) -> dict[str, str]:
@@ -303,7 +337,7 @@ def rebuild(services, products=None) -> dict[str, str]:
 
 class RecordLinks(Protocol):
     def replace(self, built: dict) -> None: ...
-    def items(self, products) -> list[dict]: ...
+    def items(self, products) -> list[dict]: ...  # and links: only what those products, and no other, own
     def links(self, products) -> list[dict]: ...
 
 
@@ -311,9 +345,9 @@ RECORD = "record"  # the item that says what a product's rows were read from, an
 
 
 def _with_record(built: dict) -> list[dict]:
-    about = {k: built[k] for k in ("repo", "commit", "at", "gaps")}
+    about = {k: built[k] for k in ("repo", "commit", "at", "gaps", "estate")}
     return [*built["items"], {"product_id": built["product_id"], "kind": RECORD, "id": built["product_id"],
-                              "title": "", "label": "", "source": about}]
+                              "title": "", "owner": "", "label": "", "source": about}]
 
 
 class InMemoryRecordLinks:
@@ -327,31 +361,34 @@ class InMemoryRecordLinks:
 
     def items(self, products) -> list[dict]:
         with self._lock:
-            return [dict(r) for p in products for r in self._rows.get(p, ([], []))[0]]
+            return [dict(r) for p in products for r in self._rows.get(p, ([], []))[0]
+                    if r["owner"] in {"", *products}]
 
     def links(self, products) -> list[dict]:
-        mine = set(products)
+        mine = {"", *products}
         with self._lock:
             return [dict(r) for p in products for r in self._rows.get(p, ([], []))[1]
-                    if not r["to_product"] or r["to_product"] in mine]
+                    if r["from_product"] in mine and r["to_product"] in mine]
 
 
 class PostgresRecordLinks:
-    """Row-level security shows a link only when both its products are in the workspaces in scope
-    (tenancy.py)."""
+    """Row-level security shows a link only when every product it touches is in the workspaces in
+    scope, and an item only when its owner is (tenancy.py)."""
 
-    ITEM = ("INSERT INTO valxel_knowledge_items (product_id, kind, id, title, label, source) VALUES (%(product_id)s, "
-            "%(kind)s, %(id)s, %(title)s, %(label)s, %(source)s::jsonb)")
-    LINK = ("INSERT INTO valxel_knowledge_links (product_id, type, from_kind, from_id, to_kind, to_id, to_product, "
-            "label, note, source) VALUES (%(product_id)s, %(type)s, %(from_kind)s, %(from_id)s, %(to_kind)s, "
-            "%(to_id)s, %(to_product)s, %(label)s, %(note)s, %(source)s::jsonb)")
+    ITEM = ("INSERT INTO valxel_knowledge_items (product_id, kind, id, title, owner, label, source) VALUES "
+            "(%(product_id)s, %(kind)s, %(id)s, %(title)s, %(owner)s, %(label)s, %(source)s::jsonb)")
+    LINK = ("INSERT INTO valxel_knowledge_links (product_id, type, from_kind, from_id, to_kind, to_id, from_product, "
+            "to_product, label, note, source) VALUES (%(product_id)s, %(type)s, %(from_kind)s, %(from_id)s, "
+            "%(to_kind)s, %(to_id)s, %(from_product)s, %(to_product)s, %(label)s, %(note)s, %(source)s::jsonb)")
     DDL = (
         """CREATE TABLE IF NOT EXISTS valxel_knowledge_items (
              product_id TEXT NOT NULL, kind TEXT NOT NULL, id TEXT NOT NULL, title TEXT NOT NULL,
-             label TEXT NOT NULL, source JSONB NOT NULL, PRIMARY KEY (product_id, kind, id))""",
+             owner TEXT NOT NULL DEFAULT '', label TEXT NOT NULL, source JSONB NOT NULL,
+             PRIMARY KEY (product_id, kind, id))""",
         """CREATE TABLE IF NOT EXISTS valxel_knowledge_links (
              product_id TEXT NOT NULL, type TEXT NOT NULL, from_kind TEXT NOT NULL, from_id TEXT NOT NULL,
-             to_kind TEXT NOT NULL, to_id TEXT NOT NULL, to_product TEXT NOT NULL DEFAULT '', label TEXT NOT NULL,
+             to_kind TEXT NOT NULL, to_id TEXT NOT NULL, from_product TEXT NOT NULL DEFAULT '',
+             to_product TEXT NOT NULL DEFAULT '', label TEXT NOT NULL,
              note TEXT NOT NULL DEFAULT '', source JSONB NOT NULL,
              PRIMARY KEY (product_id, type, from_kind, from_id, to_kind, to_id, label))""",
     )
@@ -375,12 +412,13 @@ class PostgresRecordLinks:
     def items(self, products) -> list[dict]:
         with self.pool.connection() as conn:
             return [dict(r) for r in conn.execute(
-                "SELECT * FROM valxel_knowledge_items WHERE product_id = ANY(%s) ORDER BY product_id, kind, id",
-                (list(products),)).fetchall()]
+                "SELECT * FROM valxel_knowledge_items WHERE product_id = ANY(%s) AND owner = ANY(%s) "
+                "ORDER BY product_id, kind, id",
+                (list(products), ["", *products])).fetchall()]
 
     def links(self, products) -> list[dict]:
         with self.pool.connection() as conn:
             return [dict(r) for r in conn.execute(
-                "SELECT * FROM valxel_knowledge_links WHERE product_id = ANY(%s) AND (to_product = '' OR "
-                "to_product = ANY(%s)) ORDER BY product_id, type, from_id, to_id",
-                (list(products), list(products))).fetchall()]
+                "SELECT * FROM valxel_knowledge_links WHERE product_id = ANY(%s) AND from_product = ANY(%s) "
+                "AND to_product = ANY(%s) ORDER BY product_id, type, from_id, to_id",
+                (list(products), ["", *products], ["", *products])).fetchall()]

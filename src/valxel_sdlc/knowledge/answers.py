@@ -12,7 +12,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 
 from ..duplicates import RELATED, similarity
-from .links import RECORD
+from .links import RECORD, map_digest
 
 # A change to one end of a link reaches the other: from its `from` end, or (REVERSED) from its `to` end.
 FORWARD = ("governs", "decides", "verified_by", "publishes", "writes", "implements")
@@ -36,27 +36,43 @@ def _find(items: dict[tuple[str, str], dict], target: str) -> list[tuple[str, st
     return exact or [k for k in items if k[0] == "repo" and k[1].split("/", 1)[-1].casefold() == said]
 
 
-def _step(links: list[dict], start: set[tuple[str, str]], first: bool) -> dict[tuple[str, str], list[dict]]:
-    """What the links reach from here: each thing, and the links that reach it."""
+def _step(links: list[dict], start: set[tuple[str, str]], built: bool) -> dict[tuple[str, str], list[dict]]:
+    """What the links reach from here: each thing, and the links that reach it. `built`: a capability here
+    reaches the repos that build it. Off when a repo's change got us to the capability, because that doesn't
+    change the capability's other repos."""
     out: dict[tuple[str, str], list[dict]] = {}
     for x in links:
         a, b = (x["from_kind"], x["from_id"]), (x["to_kind"], x["to_id"])
-        # A capability is built by its repos, but a repo's change doesn't change the capability's other repos.
-        back = x["type"] in REVERSED or (first and x["type"] == "implements" and b[0] == "capability" and b in start)
+        back = x["type"] in REVERSED or (built and x["type"] == "implements")
         for here, there, goes in ((a, b, x["type"] in FORWARD), (b, a, back)):
-            if goes and here in start and there not in start and there[0] != "product":
+            if goes and here in start and there not in start:
                 out.setdefault(there, []).append(x)
     return out
 
 
-def _row(node: tuple[str, str], by: list[dict], items: dict) -> dict:
-    return {"kind": node[0], "id": node[1], "title": (items.get(node) or {}).get("title", ""),
-            "because": [{k: x[k] for k in ("type", "label", "note", "source")} for x in by]}
+def _holds(links: list[dict], me: tuple[str, str], owners: set[str]) -> dict[tuple[str, str], list[dict]]:
+    """What a change to a repo or a capability has to respect: what covers it, the capabilities a repo
+    implements, or its whole product."""
+    if me[0] not in ("repo", "capability"):
+        return {}
+    over = {me, *(("product", p) for p in owners)}
+    over |= {(x["to_kind"], x["to_id"]) for x in links if x["type"] == "implements" and x["from_id"] == me[1]}
+    out: dict[tuple[str, str], list[dict]] = {}
+    for x in links:
+        if x["type"] in HOLDS and (x["to_kind"], x["to_id"]) in over:
+            out.setdefault((x["from_kind"], x["from_id"]), []).append(x)
+    return out
+
+
+def _rows(found: dict[tuple[str, str], list[dict]], items: dict) -> list[dict]:
+    return [{"kind": k[0], "id": k[1], "title": (items.get(k) or {}).get("title", ""),
+             "because": [{f: x[f] for f in ("type", "label", "note", "source")} for x in by]}
+            for k, by in sorted(found.items())]
 
 
 def impact(services, target: str, *, visible: Iterable[str], workspace: str, mapped: bool = False) -> dict:
     """What a change to `target` (an id, or a repo's short name) affects. KeyError when the record of the
-    products the asker sees has no such thing."""
+    products the asker sees has no such thing, or has one of a product they can't see: the two look alike."""
     products, hidden = _reach(services, visible, workspace)
     rows = services.knowledge_links.items(products)
     about = {r["product_id"]: r["source"] for r in rows if r["kind"] == RECORD}
@@ -71,31 +87,31 @@ def impact(services, target: str, *, visible: Iterable[str], workspace: str, map
     if len(found) > 1:
         raise ValueError(f"{target} could be {', '.join(sorted(f'{k} {i}' for k, i in found))}: use the full name")
     me = found[0]
-    links = services.knowledge_links.links(products)
-    owners = {r["product_id"] for r in rows if (r["kind"], r["id"]) == me and r["source"].get("own")}
-    holds = [x for x in links if x["type"] in HOLDS and me[0] == "repo"
-             and (x["to_kind"], x["to_id"]) in (me, *(("product", p) for p in owners))]
-    direct = _step(links, {me}, first=True)
-    domains = {("domain", d) for p in owners if (d := services.settings.registry[p].domain)}
-    by_domain = _step([x for x in links if x["type"] == "depends_on"], domains, first=False)
-    seen = {me, *direct}
-    indirect = {k: v for k, v in _step(links, set(direct), first=False).items() if k not in seen}
+    links, unknown = services.knowledge_links.links(products), _unknown(services, products, hidden, about, workspace)
+    if me[0] == "repo":  # the calls in the code join the recorded ones, so what is behind them is found too
+        live, said = _live_calls(services, workspace, me[1], products, mapped)
+        links, unknown = [*links, *live], [*unknown, *said]
+    owners = {r["owner"] or r["product_id"] for r in rows
+              if (r["kind"], r["id"]) == me and not r["source"].get("outside")}
+    direct = _step(links, {me}, built=True)
+    # A rule on a capability reaches the repos that build it; a repo's capability doesn't reach its siblings.
+    onward = {k for k in direct if k[0] != "product"}
+    indirect = _step(links, onward, built=me[0] in ("rule", "decision"))
+    domains = {("domain", d) for p in owners if me[0] == "repo" and (d := services.settings.registry[p].domain)}
     out = {
         "target": {"kind": me[0], "id": me[1], "title": items[me]["title"]},
-        "direct": [_row(k, v, items) for k, v in sorted(direct.items())],
-        "indirect": [_row(k, v, items) for k, v in sorted(indirect.items())],
-        "domains": [_row(k, v, items) for k, v in sorted(by_domain.items())],
-        "holds": [_row((x["from_kind"], x["from_id"]), [x], items) for x in holds],
-        "unknown": _unknown(services, products, hidden, about),
-        "as_of": [{"product": p, **{k: v for k, v in about[p].items() if k != "gaps"}} for p in products if p in about],
+        "direct": _rows(direct, items),
+        "indirect": _rows({k: v for k, v in indirect.items() if k != me and k not in direct}, items),
+        "domains": _rows(_step([x for x in links if x["type"] == "depends_on"], domains, built=False), items),
+        "holds": _rows(_holds(links, me, owners), items),
+        "unknown": unknown,
+        "as_of": [{"product": p, **{k: about[p][k] for k in ("repo", "commit", "at")}} for p in products if p in about],
     }
-    if me[0] == "repo":
-        _ask_mapper(services, workspace, me[1], products, out, mapped)
     out["summary"] = _summary(out)
     return out
 
 
-def _unknown(services, products: list[str], hidden: int, about: dict) -> list[str]:
+def _unknown(services, products: list[str], hidden: int, about: dict, workspace: str) -> list[str]:
     out = []
     if hidden:
         out.append(f"{hidden} more product{'s' if hidden > 1 else ''} in this workspace you can't see: "
@@ -113,19 +129,39 @@ def _unknown(services, products: list[str], hidden: int, about: dict) -> list[st
                 out.append(f"{p}: its record has changed since it was read on {about[p]['at'][:10]}")
         except Exception:  # noqa: BLE001 - say so; the answer itself is still useful
             out.append(f"{p}: can't tell whether its record has changed since it was read")
-    return out
+    return [*out, *_map_changed(services, workspace, about)]
 
 
-def _ask_mapper(services, workspace: str, repo: str, products: list[str], out: dict, mapped: bool) -> None:
-    """The callers Estate Mapper sees in the code now. It may take minutes to start, so only when asked."""
+def _map_changed(services, workspace: str, about: dict) -> list[str]:
+    """Whether the domain map still says what it said when the records were read."""
+    from .. import estate
+
+    ptr = estate.estate_of(services.settings, workspace)
+    was = [a["estate"] for a in about.values()]
+    if ptr is None:
+        same = not any(was)
+    else:
+        try:
+            now = services.governance.source.resolve(ptr.org, ptr.repo, ptr.ref)
+            same = all(x and x["commit"] == now for x in was)
+            if not same:  # its repo moves for other reasons too
+                digest = map_digest(estate.read_estate(services, workspace))
+                same = all(x and x["digest"] == digest for x in was)
+        except Exception:  # noqa: BLE001 - say so; the answer itself is still useful
+            return ["can't tell whether the workspace's domain map has changed since it was read"]
+    return [] if same else ["the workspace's domain map has changed since it was read"]
+
+
+def _live_calls(services, workspace: str, repo: str, products: list[str], mapped: bool) -> tuple[list[dict], list[str]]:
+    """The callers Estate Mapper sees in the code now, as links, and what it couldn't say. It may take minutes
+    to start, so only when asked."""
     from .. import estate
 
     mapper = getattr(services, "estate_mapper", None)
     if mapper is None or estate.estate_of(services.settings, workspace) is None:
-        return
+        return [], []
     if not mapped:
-        out["unknown"].append("Estate Mapper wasn't asked what the code calls today")
-        return
+        return [], ["Estate Mapper wasn't asked what the code calls today"]
     try:
         est = estate.read_estate(services, workspace)
         product = {d["id"]: d["product"] for d in est["domains"]}
@@ -133,28 +169,27 @@ def _ask_mapper(services, workspace: str, repo: str, products: list[str], out: d
         parts = [c for c in owner if c.startswith(repo + "/")]
         edges = [e for c in parts for e in mapper.consumers(workspace, c)["consumers"]]
     except Exception:  # noqa: BLE001 - never expose what a remote service answered
-        out["unknown"].append("Estate Mapper couldn't be asked what the code calls today")
-        return
-    if not parts:
-        out["unknown"].append(f"Estate Mapper has no component of {repo} in the domain map")
-    rows = {r["id"]: r for r in out["direct"] if r["kind"] == "repo"}
-    left = 0
+        return [], ["Estate Mapper couldn't be asked what the code calls today"]
+    said = [] if parts else [f"Estate Mapper has no component of {repo} in the domain map"]
+    out, left, loose = [], 0, 0
     for e in edges:
+        caller, seen = "/".join(e["consumer"].split("/")[:2]), (e.get("evidence") or [{}])[0]
         if owner.get(e["consumer"]) not in products:
             left += 1
-            continue
-        caller, seen = "/".join(e["consumer"].split("/")[:2]), (e.get("evidence") or [{}])[0]
-        if caller == repo:
-            continue
-        if caller not in rows:
-            rows[caller] = {"kind": "repo", "id": caller, "title": "", "because": []}
-            out["direct"].append(rows[caller])
-        rows[caller]["because"].append({
-            "type": "calls", "label": "implemented" if seen else "observed", "note": e.get("detail") or "",
-            "source": {"repo": caller, "path": f"{seen['path']}:{seen['line']}" if seen else "", "commit": ""}})
+        elif caller != repo:
+            # Only a call tied to the commit it was read at is a fact about the code (ADR 0019).
+            commit = seen.get("commit") or e.get("commit") or ""
+            loose += not (seen and commit)
+            out.append({"type": "calls", "from_kind": "repo", "from_id": caller, "to_kind": "repo", "to_id": repo,
+                        "label": "implemented" if seen and commit else "observed", "note": e.get("detail") or "",
+                        "source": {"repo": caller, "path": f"{seen['path']}:{seen['line']}" if seen else "",
+                                   "commit": commit}})
     if left:
-        out["unknown"].append(f"{left} caller{'s' if left > 1 else ''} Estate Mapper found belong to products you "
-                              "can't see, or to no domain")
+        said.append(f"{left} caller{'s' if left > 1 else ''} Estate Mapper found belong to products you can't see, "
+                    "or to no domain")
+    if loose:
+        said.append(f"Estate Mapper didn't say which commit it read {loose} of its calls from")
+    return out, said
 
 
 def _summary(out: dict) -> str:
@@ -180,7 +215,9 @@ def ask(services, product_id: str, question: str, *, visible: Iterable[str]) -> 
     arch["dependencies"] = {}
     apis = (pack.get("contracts") or {}).get("apis") or {}
     pack["contracts"] = {"apis": {k: a for k, a in apis.items() if a.get("lane") == product_id}}
-    live = {c["id"] for c in (pack.get("capabilities") or {}).get("live") or []}
+    # What is in design is a plan: neither its capability nor the rules and terms it brings are answers yet.
+    pack["capabilities"] = {"live": (pack.get("capabilities") or {}).get("live") or [], "in_design": []}
+    live = {c["id"] for c in pack["capabilities"]["live"]}
 
     def score(title: str, text: str) -> float:
         return similarity(question, "", title, text)

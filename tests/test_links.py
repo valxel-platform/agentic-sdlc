@@ -165,6 +165,47 @@ def test_a_product_the_person_cannot_see_is_counted_and_not_shown(record):
         x["to_product"] == "FARM" for x in svc.knowledge_links.links(["SHOP"]))
 
 
+@pytest.mark.parametrize("sees,name", [
+    ("FARM", "shop-checkout-api"), ("FARM", API), ("FARM", "shop"), ("FARM", "BR-SHOP-1"), ("FARM", f"{API}.refunds"),
+    ("SHOP", "farm-web"), ("SHOP", "acme-farm/farm-web"), ("SHOP", "farm-api"), ("SHOP", "farm"),
+    ("SHOP", "cln-web"), ("SHOP", "acme-clinic/cln-web"), ("FARM", "cln-web")])
+def test_a_hidden_thing_looks_like_one_that_does_not_exist(record, sees, name):
+    _, svc = record
+    with pytest.raises(KeyError) as hidden:
+        look(svc, name, visible=(sees,))
+    assert str(hidden.value) == str(KeyError(f"Nothing in the record is called {name}"))
+    assert "acme-clinic" not in str(svc.knowledge_links.items(BOTH)) + str(svc.knowledge_links.links(BOTH))
+
+
+def test_a_record_of_another_product_is_known_by_its_id(record, gov_root):  # noqa: F811
+    _, svc = record
+    (gov_root / SHOP / "rules/BR-SHOP-1.yaml").write_text(yaml.safe_dump({**RULE, "motivated_by": ["FARM-INC-9"]}))
+    links.rebuild(svc)
+    assert look(svc, "FARM-INC-9")["target"]["kind"] == "incident"
+    with pytest.raises(KeyError):
+        look(svc, "FARM-INC-9", visible=("SHOP",))
+
+
+def test_a_repo_no_product_can_be_told_for_is_shown_to_nobody(record, monkeypatch):
+    _, svc = record
+    import dataclasses
+
+    reg = svc.settings.registry  # FARM's org now has a second product, and neither lists farm-web or farm-api
+    monkeypatch.setitem(reg, "FARM2", dataclasses.replace(reg["FARM"], domain="farm2"))
+    built = links.build(svc, "SHOP")
+    assert "1 of the repos it names can't be tied to a product, so they aren't shown" in built["gaps"]
+    svc.knowledge_links.replace(built)
+    assert "farm-web" not in str(look(svc, API, visible=("SHOP", "FARM", "FARM2"))["indirect"])
+
+
+def test_a_repo_outside_the_tool_is_shown_but_no_product_covers_it(record, gov_root):  # noqa: F811
+    _, svc = record
+    (gov_root / SHOP / "features/SHOP-FEAT-1/hld.md").write_text(HLD.replace("nobody-knows", "stripe/api"))
+    links.rebuild(svc)
+    r = look(svc, "stripe/api", visible=("SHOP",))
+    assert ends(r["direct"]) == {("repo", API)} and not r["holds"] and not r["domains"]
+
+
 def test_a_name_two_things_share_is_not_guessed(record):
     _, svc = record
     built = links.build(svc, "FARM")
@@ -186,7 +227,7 @@ def test_estate_mapper_adds_the_callers_it_sees_only_when_asked(record, gov_root
     class Mapper:
         def consumers(self, workspace, component):
             calls.append((workspace, component))
-            seen = [{"path": "a.py", "line": 3, "quote": "x"}]
+            seen = [{"path": "a.py", "line": 3, "quote": "x", "commit": "f00d"}]
             return {"consumers": [{"consumer": c, "detail": "POST /refunds", "evidence": e} for c, e in (
                 ("acme-farm/farm-jobs/app", seen), ("acme-other/unowned/app", []))]}
 
@@ -194,7 +235,8 @@ def test_estate_mapper_adds_the_callers_it_sees_only_when_asked(record, gov_root
     assert not calls and "farm-jobs" not in str(look(svc, API)["direct"]) and not calls
     r = look(svc, API, mapped=True)
     row = next(x for x in r["direct"] if x["id"] == "acme-farm/farm-jobs")["because"][0]
-    assert calls == [(WS, f"{API}/app")] and row["label"] == "implemented" and row["source"]["path"] == "a.py:3"
+    assert calls == [(WS, f"{API}/app")] and row["label"] == "implemented"
+    assert row["source"] == {"repo": "acme-farm/farm-jobs", "path": "a.py:3", "commit": "f00d"}
     assert "acme-other" not in str(r) and any("1 caller Estate Mapper found" in u for u in r["unknown"])
     assert "farm-jobs" not in str(look(svc, API, visible=("SHOP",), mapped=True))
 
@@ -204,6 +246,102 @@ def test_estate_mapper_adds_the_callers_it_sees_only_when_asked(record, gov_root
     svc.estate_mapper.consumers = down
     r = look(svc, API, mapped=True)
     assert "Estate Mapper couldn't be asked what the code calls today" in r["unknown"] and "secret-host" not in str(r)
+
+
+def _farm_calls(svc, gov_root, *calls):  # noqa: F811
+    """FARM's catalog says these (caller, provider) repos call each other; Mapper sees farm-jobs call the API."""
+    (gov_root / FARM / "catalog.yaml").write_text(yaml.safe_dump({"domain": "farm", "components": [
+        {"id": f"{a}/app", "commit": "c", "consumes": [{"kind": "http", "name": "GET /", "provider": f"{b}/app"}]}
+        for a, b in calls]}))
+    for domain, product, part in (("shop", "SHOP", API), ("farm", "FARM", "acme-farm/farm-jobs")):
+        (gov_root / ESTATE / f"domains/{domain}.yaml").write_text(yaml.safe_dump(
+            {"id": domain, "name": domain, "product": product, "components": [f"{part}/app"]}))
+    links.rebuild(svc)
+
+    class Mapper:
+        def __init__(self):
+            self.commit = {"commit": "f00d"}
+
+        def consumers(self, workspace, component):
+            return {"consumers": [{"consumer": "acme-farm/farm-jobs/app", "detail": "POST /refunds",
+                                   "evidence": [{"path": "j.py", "line": 9, "quote": "x", **self.commit}]}]}
+
+    svc.estate_mapper = Mapper()
+    return svc.estate_mapper
+
+
+def test_what_is_behind_a_live_caller_is_found_too(record, gov_root):  # noqa: F811
+    _, svc = record
+    _farm_calls(svc, gov_root, ("acme-farm/farm-web", "acme-farm/farm-jobs"), ("acme-farm/farm-jobs", API))
+    r = look(svc, API, mapped=True)
+    jobs = [x for x in r["direct"] if x["id"] == "acme-farm/farm-jobs"]
+    assert len(jobs) == 1 and len(jobs[0]["because"]) == 2  # recorded and live, one row
+    _farm_calls(svc, gov_root, ("acme-farm/farm-web", "acme-farm/farm-jobs"))
+    r = look(svc, API, mapped=True)
+    assert [x["id"] for x in r["direct"]].count("acme-farm/farm-jobs") == 1
+    assert ("repo", "acme-farm/farm-web") in ends(r["indirect"]) - ends(r["direct"])
+    # Someone who can't see the caller isn't shown what is behind it either.
+    assert "acme-farm" not in str(look(svc, API, visible=("SHOP",), mapped=True))
+
+
+def test_a_live_call_is_a_fact_only_with_the_commit_it_was_read_at(record, gov_root):  # noqa: F811
+    _, svc = record
+    mapper = _farm_calls(svc, gov_root)
+
+    def seen():
+        r = look(svc, API, mapped=True)
+        return next(x for x in r["direct"] if x["id"] == "acme-farm/farm-jobs")["because"][0], "\n".join(r["unknown"])
+
+    row, said = seen()
+    assert (row["label"], row["source"]["commit"]) == ("implemented", "f00d") and "which commit" not in said
+    mapper.commit = {}
+    row, said = seen()
+    assert (row["label"], row["source"]["commit"]) == ("observed", "")
+    assert "Estate Mapper didn't say which commit it read 1 of its calls from" in said
+
+
+def test_a_rule_on_a_capability_holds_for_the_repos_that_build_it(record, gov_root):  # noqa: F811
+    _, svc = record
+    (gov_root / SHOP / "rules/BR-SHOP-1.yaml").write_text(
+        yaml.safe_dump({**RULE, "applies_to": {"capabilities": ["CAP-SHOP-REFUNDS"]}}))
+    links.rebuild(svc)
+    for target in (API, "CAP-SHOP-REFUNDS"):
+        held = [(h["kind"], h["id"]) for h in look(svc, target)["holds"]]
+        assert held.count(("rule", "BR-SHOP-1")) == 1 and ("decision", "ADR-SHOP-1") in held
+    r = look(svc, "BR-SHOP-1")
+    assert ("capability", "CAP-SHOP-REFUNDS") in ends(r["direct"])
+    assert {("repo", API), ("repo", WEB)} <= ends(r["indirect"])
+
+
+def test_a_repos_change_does_not_reach_its_capabilitys_other_repos(record):
+    _, svc = record
+    r = look(svc, WEB)
+    assert ("capability", "CAP-SHOP-REFUNDS") in ends(r["direct"]) and ("repo", API) not in ends(r["indirect"])
+
+
+def test_a_whole_product_decision_affects_the_product_and_names_no_repo_as_a_caller(record):
+    _, svc = record
+    r = look(svc, "ADR-SHOP-1")
+    assert ends(r["direct"]) == {("product", "SHOP")} and r["indirect"] == []
+
+
+@pytest.mark.parametrize("before,after", [({"shop": []}, {}), ({}, {"shop": []})])
+def test_a_changed_domain_map_is_named_until_the_links_are_read_again(record, gov_root, before, after):  # noqa: F811
+    _, svc = record
+    path, stale = gov_root / ESTATE / "domains/farm.yaml", "the workspace's domain map has changed since it was read"
+    farm = {"id": "farm", "name": "Farm", "product": "FARM"}
+    path.write_text(yaml.safe_dump({**farm, "depends_on": before}))
+    links.rebuild(svc)
+    assert stale not in look(svc, API)["unknown"]
+    (gov_root / ESTATE / "programs").mkdir(exist_ok=True)
+    (gov_root / ESTATE / "programs/P-1.md").write_text("another file in the estate's repo")
+    assert stale not in look(svc, API)["unknown"]
+    path.write_text(yaml.safe_dump({**farm, "depends_on": after}))
+    assert stale in look(svc, API)["unknown"]
+    links.rebuild(svc)
+    assert stale not in look(svc, API)["unknown"] and bool(look(svc, API)["domains"]) == bool(after)
+    path.write_text("id: [")
+    assert any("domain map" in u for u in look(svc, API)["unknown"])
 
 
 def test_one_bad_file_is_a_gap_and_one_bad_product_keeps_its_rows(record, gov_root):  # noqa: F811
@@ -260,6 +398,18 @@ def test_a_domain_never_passes_on_what_it_knows_of_another(record, gov_root):  #
     assert "PAY" not in str(r["answers"]) and "settle" not in str(r["answers"])
 
 
+def test_a_domain_does_not_answer_with_its_plans(record):
+    _, svc = record
+    svc.catalog.register({"id": "CAP-SHOP-NEXT", "product_id": "SHOP", "name": "Refunds by phone",
+                          "status": "in_design", "feature": "SHOP-FEAT-95",
+                          "contracts": [{"repo": API, "next": "9.0.0"}]})
+    assert "SHOP-FEAT-95" in str(svc.knowledge.collect(svc.snapshot("SHOP"))["capabilities"])
+    said = str(answers.ask(svc, "SHOP", "refunds by phone CAP-SHOP-NEXT", visible=BOTH)["answers"])
+    assert "CAP-SHOP-REFUNDS" in said
+    for hidden in ("CAP-SHOP-NEXT", "SHOP-FEAT-95", "9.0.0", "by phone"):
+        assert hidden not in said
+
+
 def test_only_someone_who_sees_the_domain_may_ask(record):
     _, svc = record
     with pytest.raises(PermissionError):
@@ -307,10 +457,14 @@ def test_a_link_shows_only_to_a_scope_that_holds_both_products(tenant_dsn, setti
 
     def built(pid, to):
         row = {"product_id": pid, "label": "approved", "source": {"repo": "g", "commit": "c"}}
-        return {"product_id": pid, "repo": "g", "commit": "c", "at": "now", "gaps": [],
-                "items": [{**row, "kind": "repo", "id": "a/b", "title": ""}],
+        return {"product_id": pid, "repo": "g", "commit": "c", "at": "now", "gaps": [], "estate": None,
+                "items": [{**row, "kind": "repo", "id": i, "title": "", "owner": o}
+                          for i, o in (("a/b", ""), ("x/y", to))],
                 "links": [{**row, "type": "calls", "from_kind": "repo", "from_id": "a/b", "to_kind": "repo",
-                           "to_id": f"x/{t or 'own'}", "to_product": t, "note": ""} for t in ("", to)]}
+                           "to_id": f"x/{t or 'own'}", "from_product": "", "to_product": t, "note": ""}
+                          for t in ("", to)]
+                + [{**row, "type": "reads", "from_kind": "repo", "from_id": "far/away", "to_kind": "dataset",
+                    "to_id": "d", "from_product": to, "to_product": "", "note": ""}]}
 
     with _pool(tenant_dsn) as pool:
         with tenancy.bound(tenancy.PLATFORM):
@@ -321,13 +475,14 @@ def test_a_link_shows_only_to_a_scope_that_holds_both_products(tenant_dsn, setti
             store.replace(built("CLN", "DNT"))
             store.replace(built("CLN", "DNT"))  # again: replaced, not doubled
             store.replace(built("SHOP", "FARM"))
-            assert len(store.links(["CLN", "DNT"])) == 2 and len(store.items(["CLN"])) == 2
+            assert len(store.links(["CLN", "DNT"])) == 3 and len(store.items(["CLN", "DNT"])) == 3
         with tenancy.bound(CLINIC):  # whatever the query asks for
             assert [x["to_id"] for x in store.links(["CLN", "DNT", "SHOP"])] == ["x/own"]
-            assert {i["product_id"] for i in store.items(["CLN", "DNT", "SHOP"])} == {"CLN"}
+            assert {i["id"] for i in store.items(["CLN", "DNT", "SHOP"])} == {"CLN", "a/b"}
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
                 store.replace(built("SHOP", "FARM"))
         with tenancy.bound(WS):  # both ends are in this workspace
-            assert len(store.links(["SHOP", "FARM"])) == 2 and len(store.links(["SHOP"])) == 1
+            assert len(store.links(["SHOP", "FARM"])) == 3 and len(store.links(["SHOP"])) == 1
+            assert "x/y" not in {i["id"] for i in store.items(["SHOP"])}
 
 
