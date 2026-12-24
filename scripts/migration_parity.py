@@ -14,8 +14,29 @@ MODES = {"HALF_UP": "ROUND_HALF_UP", "HALF_EVEN": "ROUND_HALF_EVEN"}
 INVALID = (ValueError, KeyError, TypeError, DecimalException, RecursionError, OverflowError)
 
 
+class _Number(Decimal):
+    """Keep the original JSON token for evidence digests and repeatability."""
+
+    def __new__(cls, token):
+        value = super().__new__(cls, token)
+        value.token = token
+        return value
+
+
+def dumps(value):
+    """Sorted compact JSON without routing decimal tokens through binary floats."""
+    if isinstance(value, dict):
+        return "{" + ",".join(json.dumps(k) + ":" + dumps(value[k]) for k in sorted(value)) + "}"
+    if isinstance(value, (list, tuple)):
+        return "[" + ",".join(dumps(item) for item in value) + "]"
+    if isinstance(value, Decimal):
+        require(value.is_finite(), "non-finite number")
+        return value.token if isinstance(value, _Number) else str(value)
+    return json.dumps(value, allow_nan=False)
+
+
 def digest(data):
-    return hashlib.sha256(json.dumps(data, sort_keys=True, allow_nan=False, separators=(",", ":")).encode()).hexdigest()
+    return hashlib.sha256(dumps(data).encode()).hexdigest()
 
 
 def require(condition, message):
@@ -36,7 +57,13 @@ def invalid_number(token):
 
 
 def loads(text, **options):
-    return json.loads(text, object_pairs_hook=unique, parse_constant=invalid_number, **options)
+    options.setdefault("parse_float", _Number)
+    # JSON integers are exact in Python. Only negative zero loses its spelling.
+    options.setdefault("parse_int", lambda raw: _Number(raw) if raw == "-0" else int(raw))
+    try:
+        return json.loads(text, object_pairs_hook=unique, parse_constant=invalid_number, **options)
+    except DecimalException as exc:
+        raise ValueError("invalid decimal") from exc
 
 
 def policy(case):
@@ -84,14 +111,18 @@ def leaves(value, path=""):
         for key, child in value.items() if isinstance(value, dict) else enumerate(value):
             token = str(key).replace("~", "~0").replace("/", "~1")
             yield from leaves(child, f"{path}/{token}")
+    elif isinstance(value, (Decimal, int, float)) and not isinstance(value, bool):
+        yield path, ("Decimal", Decimal(str(value)))
     else:
         yield path, (type(value).__name__, value)
 
 
 def compare_rows(left, right, parts, rounding):
-    changes, numbers = [], []
+    a_trace, b_trace = (dict(leaves(row["trace"])) for row in (left, right))
+    changes = ["trace" + k for k in sorted(a_trace.keys() | b_trace.keys()) if a_trace.get(k) != b_trace.get(k)]
+    numbers = []
     for part in parts:
-        if part != "body" and digest(left[part]) != digest(right[part]):
+        if part not in ("body", "trace") and digest(left[part]) != digest(right[part]):
             changes.append(part)
     if "body" not in parts:
         return changes, numbers
@@ -133,6 +164,7 @@ def grade(case, attempts):
 def validate(manifest, bundle):
     pins = manifest["pins"]
     require(all(isinstance(pins[k], str) and pins[k].strip() for k in PINS), "missing pin")
+    require(pins["legacy"].strip() != pins["candidate"].strip(), "identical application pins")
     require(bundle["pins"] == pins and bundle["manifest"] == digest(manifest), "stale inputs")
     require(isinstance(bundle["run"], str) and bundle["run"], "missing run")
     require(isinstance(bundle["cases"], dict), "missing captures")
@@ -205,7 +237,7 @@ def main():
         result = report(loads(args.manifest.read_text()), loads(args.bundle.read_text()), choices)
     except (ValueError, OSError, RecursionError) as exc:
         result = {"passed": False, "result": "inconclusive", "error": str(exc)}
-    print(json.dumps(result, indent=2, allow_nan=False))
+    print(dumps(result))
     return 0 if result["passed"] else 1
 
 

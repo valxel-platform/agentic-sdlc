@@ -11,6 +11,7 @@ function quote() {
     return [422, { detail: "age outside the insurable range" }];
   }
   const loading = age <= 25 ? 1.6 : age < (defect === "band" ? 67 : 66) ? 1 : 1.4;
+  if (defect === "skip-provider" && provider.factor === undefined) return [500, "Pricing provider unavailable"];
   let factor = risk();
   if (defect === "duplicate") risk();
   if (factor === undefined) {

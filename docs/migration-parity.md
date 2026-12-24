@@ -158,3 +158,10 @@ Run `python scripts/migration_parity.py manifest.json captures.json --decisions 
 - Captures have matching `pins`, a unique `run`, the manifest digest in `manifest` and a `cases` object. Each case contains `legacy` and `candidate` arrays of two fresh observations each. Each observation has integer `status`, ordered `trace`, lower-case `headers` including content-type, and raw UTF-8 `body` as a string. Remove transport-generated headers only. Preserve JSON number spelling inside the body. Use an error object for a failed capture. Missing or unstable observations are inconclusive. This version supports text and JSON responses only.
 - Compute the manifest digest with `scripts.migration_parity.digest` over the parsed manifest. Capture producers must enforce deadlines, isolation and dependency allowlists and attest the real pins. The comparator checks consistency and cannot authenticate externally supplied captures or decisions. Only use trusted, redacted domain artifacts. Keep the full report local.
 - Optional decisions are keyed by case ID. Each contains the report's `evidence` digest plus `owner`, `at` and `link` from a separately approved decision. An annotation applies to that case in that run only. Supply a new review when any input or comparator changes.
+
+Use distinct legacy and candidate artifact pins. Comparing a build with itself is inconclusive.
+Read both files with `scripts.migration_parity.loads` and write them with `dumps` to preserve
+numeric tokens in the evidence. Repeated captures of one side must keep the same numeric
+spelling. Across sides, outbound numbers compare as exact decimals, so `120` equals `120.0`.
+Response rounding never applies to outbound arguments. A change such as `trace/0/amount`
+identifies the field on the first call.
