@@ -904,3 +904,105 @@ def test_single_domain_keeps_accepted_name_on_new_mapping(tmp_path, gov_root):
     approve(eng, second, "repos")
     assert list(eng._state(second)["domains"]) == ["payments"]
     assert eng._state(second)["accepted"]["revision"] == first
+
+
+def test_handoff_to_governance_then_remap_from_owner_without_republishing(tmp_path, gov_root):
+    eng, svc = make(tmp_path, gov_root)
+    repo = "acme-farm/farm-governance"
+    args = {"workspace": "wrkspc-shared", "prefix": "acme-"}
+    rid = eng.create_mapping(**args, repos=["acme-farm/crops"])
+    approve(eng, rid, "repos")
+    assert repo in gate(eng, rid, "domains")["preview"]
+    approve(eng, rid, "domains")
+    assert eng.mapping_view(rid)["record"]["catalog_prs"]["farm"]
+    catalog = yaml.safe_load(svc.github.files[repo, f"valxel/{rid}-farm", "catalog.yaml"])
+    component = catalog["components"][0]
+    component.update(commit="abc", rules=[{"text": "Warn only", "origin": "owner", "tests": ["test_limit.py"],
+                                          "business_rule": "BR-FARM-1"}])
+    component["rule_test_checks"] = [
+        {"rule": "Warn only", "path": "test_limit.py", "commit": "abc", "status": "present"}
+    ]
+    root = gov_root / repo
+    (root / "catalog.yaml").write_text(yaml.safe_dump(catalog))
+    (root / "rules").mkdir(exist_ok=True)
+    (root / "rules/BR-FARM-1.yaml").write_text(
+        "id: BR-FARM-1\nstatus: in_force\nstatement: Warn only\nverified_by: [FARM-FEAT-2/AC-1]\n"
+    )
+    # A stale staging copy must never win over the owner's merged record.
+    stage = gov_root / "acme-estate/estate-governance/domains/farm"
+    stage.mkdir(exist_ok=True)
+    (stage / "catalog.yaml").write_text("domain: farm\ncomponents: []")
+    rid = eng.create_mapping(**args, repos=["acme-farm/fields"])
+    approve(eng, rid, "repos")
+    approve(eng, rid, "domains")
+    proposal = yaml.safe_load(svc.github.files[repo, f"valxel/{rid}-farm", "catalog.yaml"])
+    assert component in proposal["components"]
+    assert all(path != "domains/farm/catalog.yaml" for _, _, path in svc.github.files)
+    assert all(not path.startswith("rules/") for _, _, path in svc.github.files)
+    svc.estate_mapper = None
+    row, = estate.catalog_report(svc, "FARM")["rules"]
+    assert row["rule"]["origin"] == "owner"
+    assert row["business_rule"]["verified_by"] == ["FARM-FEAT-2/AC-1"]
+    assert row["test_files"] == [{"path": "test_limit.py", "status": "present"}]
+    component["commit"] = "def"
+    (root / "catalog.yaml").write_text(yaml.safe_dump(catalog))
+    (root / "rules/BR-FARM-1.yaml").unlink()
+    row, = estate.catalog_report(svc, "FARM")["rules"]
+    assert row["test_files"][0]["status"] == "unknown"
+    assert row["business_rule"]["status"] == "missing"
+
+
+def test_handoff_refuses_owner_changes_during_review(tmp_path, gov_root):
+    eng, svc = make(tmp_path, gov_root)
+    rid = eng.create_mapping(workspace="wrkspc-shared", repos=["acme-farm/crops"], prefix="acme-")
+    approve(eng, rid, "repos")
+    (gov_root / "acme-farm/farm-governance/catalog.yaml").write_text("domain: farm\ncomponents: []")
+    approve(eng, rid, "domains")
+    assert "changed during review" in eng.mapping_view(rid)["record"]["error"]
+    assert not svc.github.prs
+
+
+def test_catalog_cli_reads_one_domain_without_estate_or_mapper(gov_root, monkeypatch, capsys):
+    import json
+
+    from valxel_sdlc import cli
+
+    monkeypatch.setenv("VALXEL_GOVERNANCE_ROOT", str(gov_root))
+    monkeypatch.setenv("VALXEL_GOVERNANCE_SOURCE", "local")
+    root = gov_root / "acme-clinic/cln-governance"
+    (root / "catalog.yaml").write_text("""
+domain: cln
+components:
+- id: clinic/api/patient
+  commit: abc
+  rule_base: [Limit is 100]
+  rules:
+  - {text: Warn only, label: observed, evidence: 'old.java:1'}
+  previously_observed: [{text: Historical}]
+- id: clinic/api/old
+  status: removed
+  rules: [{text: Withdrawn}]
+""")
+    assert cli.main(["estate", "catalog", "--product", "CLN"]) == 0
+    row, = json.loads(capsys.readouterr().out)["rules"]
+    assert row["rule"] == {"text": "Warn only", "origin": "owner"}
+    assert row["business_rule"] is None
+
+
+def test_refresh_reviews_changed_catalog_even_when_repos_are_unchanged(tmp_path, gov_root):
+    from valxel_sdlc.roadmap import estate_mapping
+
+    _, svc = make(tmp_path, gov_root)
+    repo = "acme-farm/crops"
+    root = gov_root / "acme-estate/estate-governance/domains"
+    with (root / "farm.yaml").open("a") as f:
+        f.write(f"\nrepos: [{repo}]\n")
+    svc.estate_mapper.repos["wrkspc-shared"] = [repo]
+    state = {"workspace": "wrkspc-shared", "prefix": "acme-", "mode": "refresh"}
+    proposal = estate_mapping.draft(svc, state)
+    assert proposal.goto == "domains_gate"
+    catalog = proposal.update["catalogs"]["farm"]
+    catalog["built_from"] = "old"
+    path = gov_root / "acme-farm/farm-governance/catalog.yaml"
+    path.write_text(yaml.safe_dump(catalog))
+    assert estate_mapping.draft(svc, state).update["status"] == "unchanged"

@@ -84,6 +84,19 @@ def _repos(args: argparse.Namespace, github=None) -> int:
     return 0 if all(r.ok for r in reports) else 1
 
 
+def _catalog_report(services, product: str) -> int:
+    from . import estate
+    from .governance.errors import GovernanceError
+
+    if not product:
+        raise SystemExit("valxel estate catalog needs --product")
+    try:
+        print(json.dumps(estate.catalog_report(services, product), indent=2, default=str))
+    except (GovernanceError, KeyError, ValueError) as exc:
+        raise SystemExit(str(exc)) from exc
+    return 0
+
+
 def _estate(args: argparse.Namespace, github=None) -> int:
     """A workspace's estate (valxel_sdlc.estate, ADR 0016): check the domain maps against the registry,
     or create a workspace's estate before its second domain."""
@@ -91,6 +104,8 @@ def _estate(args: argparse.Namespace, github=None) -> int:
 
     settings = load_settings(mode="stub", database_url="")
     services = build_services(settings)
+    if args.action == "catalog":
+        return _catalog_report(services, args.product)
     if args.action == "check":
         findings = estate.check(services)
         if args.json:
@@ -699,7 +714,8 @@ def _main(argv: list[str] | None = None, *, github=None) -> int:
     r.add_argument("--json", action="store_true", help="Print the reports as JSON")
     es = sub.add_parser("estate", help="A workspace's estate: check domain maps against the registry, or create "
                                        "one before a workspace's second domain (ADR 0016)")
-    es.add_argument("action", choices=["check", "create"])
+    es.add_argument("action", choices=["check", "create", "catalog"])
+    es.add_argument("--product", help="catalog: show a product's mapped rules and test links as JSON")
     es.add_argument("--workspace", help="create: the workspace")
     es.add_argument("--org", help="create: the GitHub org the estate repo goes in")
     es.add_argument("--repo", default="estate-governance", help="create: the estate repo's name")

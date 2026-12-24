@@ -78,6 +78,8 @@ class MappingState(TypedDict, total=False):
     delta: Annotated[dict, last]  # against the estate's map: new domains, repos added to existing ones
     domains: Annotated[dict, last]  # Estate Mapper's map entries, by domain id
     catalogs: Annotated[dict, last]
+    map_revision: Annotated[str, last]
+    catalog_targets: Annotated[dict, last]
     status: Annotated[str, last]  # awaiting_scope | mapping | awaiting_approval | recorded | dropped | failed
     gate_decisions: Annotated[list[dict], operator.add]
     events: Annotated[list[dict], operator.add]
@@ -261,10 +263,13 @@ def _registered(services, ws: str) -> dict:
 
 def draft(services, state: MappingState) -> Command:
     ws, mode = state["workspace"], state.get("mode", "")
+    revision = ""
+    targets: dict = {}
+    catalogs: dict = {}
     if mode == "estate":
         d: dict = {"domains": _registered(services, ws)}
     else:
-        owners, catalogs = estate.redraft_inputs(services, ws, state.get("accepted") or {})
+        owners, catalogs, targets, revision = estate.redraft_inputs(services, ws, state.get("accepted") or {})
         d = services.estate_mapper.draft(ws, prefix=state.get("prefix", ""), overrides=owners, existing=catalogs)
     domains = dict(d.get("domains") or {})
     has_estate = estate.estate_of(services.settings, ws) is not None
@@ -278,13 +283,25 @@ def draft(services, state: MappingState) -> Command:
         if state.get("previous")
         else {}
     )
+    proposed = dict(d.get("catalogs") or {})
+
+    # A regenerated timestamp alone does not need a review.
+    def content(cat):
+        return {k: v for k, v in cat.items() if k != "built_from"}
+
+    changed = {
+        did: target for did, target in targets.items()
+        if did in proposed and (target["initial"] or content(proposed[did]) != content(catalogs[did]))
+    }
     update = {
+        "map_revision": revision,
+        "catalog_targets": changed,
         "domains": domains,
-        "catalogs": dict(d.get("catalogs") or {}),
+        "catalogs": proposed,
         "delta": dl,
         "estate_repo": estate_repo,
     }
-    if mode == "refresh" and dl and not (dl["new"] or dl["changed"] or dl["removed"]):
+    if mode == "refresh" and dl and not changed and not (dl["new"] or dl["changed"] or dl["removed"]):
         # nothing in the map moved: nobody is asked; the new heads count as read
         return Command(
             goto=END, update={**update, "status": "unchanged", "events": [event("draft", "unchanged")]}
@@ -324,7 +341,10 @@ def delta(services, ws: str, domains: dict, have: dict | None = None) -> dict:
 
 
 def summary(state: Any) -> str:
-    lines = []
+    lines = [
+        f"- {did} catalog goes to {target['repo']} for separate owner review."
+        for did, target in sorted((state.get("catalog_targets") or {}).items())
+    ]
     dl = state.get("delta") or {}
     if dl:
         lines.append(
@@ -428,30 +448,50 @@ def _record(services, state: MappingState) -> dict:
     if estate.estate_of(services.settings, ws) is not None:
         import yaml
 
-        files = {
-            f"{estate.DOMAINS_DIR}/{e['id']}.yaml": estate.render_domain(_merge(services, ws, e))
-            for e in _entries(state)
-        }
-        files |= {
-            f"{estate.DOMAINS_DIR}/{did}/catalog.yaml": yaml.safe_dump(c, sort_keys=False, allow_unicode=True)
-            for did, c in (state.get("catalogs") or {}).items()
-        }
         try:
-            pr = estate.estate_pr(
-                services,
-                ws,
-                branch=f"valxel/{state['mapping_id']}",
-                files=files,
-                title=f"{state['mapping_id']}: mapped domain map",
-                body=f"Domains Estate Mapper drafted, approved by {approver}; each starts at L0.",
-                labels=["valxel", "mapping"],
-            )
+            ptr = estate.estate_of(services.settings, ws)
+            current = estate.read_estate(services, ws)
+            if state.get("map_revision") and current["sha"] != state["map_revision"]:
+                raise estate.EstateError("The estate changed during review. Remap before recording.")
+            have = {d["id"]: d for d in current["domains"]}
+            registered = {did for did, d in have.items() if d.get("product")}
+            targets = state.get("catalog_targets") or {}
+            if not targets.keys() <= registered or any(
+                have[did]["product"] != t["product"] for did, t in targets.items()
+            ):
+                raise estate.EstateError("Domain ownership changed during review. Remap before recording.")
+            files = {
+                f"{estate.DOMAINS_DIR}/{e['id']}.yaml": estate.render_domain(_merge(have, e))
+                for e in _entries(state)
+            }
+            files |= {
+                f"{estate.DOMAINS_DIR}/{did}/catalog.yaml": yaml.safe_dump(c, sort_keys=False, allow_unicode=True)
+                for did, c in (state.get("catalogs") or {}).items() if did not in registered
+            }
+            src = services.governance.source
+            files = {path: text for path, text in files.items()
+                     if src.read(ptr.org, ptr.repo, path, current["sha"], optional=True) != text}
+            recorded: dict = {}
+            if targets:
+                recorded["catalog_prs"] = estate.propose_catalogs(services, dict(state))
+            if files:
+                pr = estate.estate_pr(
+                    services,
+                    ws,
+                    branch=f"valxel/{state['mapping_id']}",
+                    files=files,
+                    title=f"{state['mapping_id']}: mapped domain map",
+                    body=f"Domains Estate Mapper drafted, approved by {approver}; each starts at L0.",
+                    labels=["valxel", "mapping"],
+                )
+                recorded["estate_pr"] = pr["url"]
         except Exception as exc:  # noqa: BLE001 - the approval stands; record again
             return _failed(exc)
         return {
             "status": "recorded",
-            "record": {"estate_pr": pr["url"]},
-            "events": [event("record", "estate_pr", pr["url"])],
+            "record": recorded,
+            "events": [event("record", "catalog_pr", url) for url in recorded.get("catalog_prs", {}).values()]
+            + ([event("record", "estate_pr", recorded["estate_pr"])] if "estate_pr" in recorded else []),
         }
     if len(domains) <= 1 and state.get("mode") != "estate":
         return {
@@ -490,12 +530,8 @@ def _record(services, state: MappingState) -> dict:
     }
 
 
-def _merge(services, ws: str, entry: dict) -> dict:
+def _merge(have: dict, entry: dict) -> dict:
     """A mapped entry over the one already in the map: the owners' fields stay theirs."""
-    try:
-        have = {d["id"]: d for d in estate.read_estate(services, ws)["domains"]}
-    except Exception:  # noqa: BLE001 - nothing readable: the mapped entry as it is
-        return entry
     old = have.get(entry["id"]) or {}
     keep = {k: old[k] for k in ("name", "owners", "product", "level", "purpose") if old.get(k)}
     return {**entry, **keep}

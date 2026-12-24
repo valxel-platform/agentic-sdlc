@@ -31,3 +31,35 @@ then retry for fresh release approvals. Abort and replan if the change was inten
 Migration execution defaults off. Keep VALXEL_MIGRATION_EXECUTION unset until the relevant evaluation
 passes. With the setting at 1 all included packages must be released before program approval. Approval
 is checked again before dispatch and cutover. Ordinary programs need no Mapper or migration setting.
+
+## Review a domain catalog (D5, D7, D11)
+
+Deploy Estate Mapper with the rule preservation changes in #24 and the annotation fix in #25.
+When an estate entry and the registry agree on a product, the domains gate lists the
+governance repositories that will receive catalog proposals. Review each linked pull request
+in the mapping record. The estate holds the map and stages catalogs for unregistered domains.
+An existing staged copy remains in Git. Once the owner merges catalog.yaml into product
+governance, remaps use that copy. If the map or target revision moves during review, remap
+from the new revision. Decline any proposal that would discard a correction.
+
+For a standalone product, use Mapper's single-domain handoff and review catalog.yaml in
+the product governance repo. Use the lowercase product id as the domain when the registry
+has no domain field. Pass the merged file as --current on subsequent standalone handoffs.
+
+Edit an active component's rules list and leave rule_base intact. Owners can link a rule
+to a separately approved business rule and to repository-relative test files.
+
+```yaml
+rules:
+  - text: Warn the grower when the field limit is exceeded
+    origin: owner
+    business_rule: BR-FARM-1
+    tests: [tests/test_field_limit.py]
+```
+
+Run `valxel estate catalog --product FARM` with the configured governance source.
+It reads the catalog and linked rules at one governance commit without contacting Mapper.
+Check the rule status and verified_by criteria. A missing link needs review. A present
+test file means Mapper found the path at the component commit. Only a test run can
+show whether the assertions passed. Merging the catalog leaves business rule approval
+with the existing gates.
