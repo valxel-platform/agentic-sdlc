@@ -102,6 +102,21 @@ describe("LessonsPage", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("lessons down");
   });
 
+  it("says which records a context lesson puts first, and for which requests", async () => {
+    const needs = ["ADR-CLN-0007"];
+    vi.mocked(api.lessons).mockResolvedValue(
+      overviewFixture({
+        proposed: [lesson({ needs, when: "Money back" })],
+        approved: [lesson({ id: "L-9", needs, when: "" })],
+      }),
+    );
+    renderLessons();
+    expect(
+      await screen.findByText(/Once merged, they see it first for requests like "Money back"/),
+    ).toBeVisible();
+    expect(screen.getByText(/They see it first for every request/)).toBeVisible();
+  });
+
   it("renders proposed and approved lessons with counts, phases and links", async () => {
     vi.mocked(api.lessons).mockResolvedValue(overviewFixture());
     renderLessons();

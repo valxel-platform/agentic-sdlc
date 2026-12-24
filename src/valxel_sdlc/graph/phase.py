@@ -122,6 +122,7 @@ def feature_ctx(services, state: FeatureState, phase: str) -> dict:
         "offerings": _offerings(services, state["product_id"]) if phase in KNOWLEDGE_PHASES else {},
         "access_record": access_record(services, state["product_id"]) if phase in KNOWLEDGE_PHASES else {},
         "feature_id": state["feature_id"],
+        "phase": phase,
         "product_id": state["product_id"],
         "product_name": product.name,
         "governance": state.get("governance"),
