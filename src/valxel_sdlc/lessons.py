@@ -461,7 +461,7 @@ def distill(services, state: dict, c: Candidate) -> list[dict]:
         d = {**d, "skip": True, "screened": problems}
     if not named or (d.get("needs") and not d.get("skip")):
         return [d]
-    return [d, {"text": f"The {c.phase} work needed {', '.join(named)} and wasn't given it in full.", "check": False,
+    return [d, {"text": f"The {c.phase} work needed records it wasn't given in full.", "check": False,
                 "skip": False, "cause": "context", "needs": named}]
 
 

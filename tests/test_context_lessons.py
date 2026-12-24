@@ -164,6 +164,19 @@ def test_a_record_the_person_named_is_proposed_whatever_the_drafter_says(crowded
     assert (missing.cause, missing.needs, missing.check) == ("context", ("ADR-CLN-9002",), False)
 
 
+def test_naming_many_long_ids_still_gives_a_lesson_that_loads(crowded, monkeypatch):
+    eng, svc, gov = crowded
+    needs = [f"acme/customer-payments-api GET /v1/customers/{{id}}/transactions/{n}" for n in range(6)]
+    monkeypatch.setattr(lessons, "_lacked", lambda *a: ([], needs))
+    drafter(svc, monkeypatch, cause="prompt", needs=[])
+    [_, (_, lesson)] = corrected(eng, svc, f"This ignores {', '.join(needs)}.")
+    (gov / "lessons").mkdir(exist_ok=True)
+    (gov / "lessons" / "L-002.yaml").write_text(lessons.render(lesson))
+    org, repo = GOV.split("/")
+    loaded = lessons.load_dir(svc.governance.source, org, repo, svc.governance.source.resolve(org, repo, "main"))
+    assert [x["needs"] for x in lessons.missing_context(loaded, "spec")] == [needs]
+
+
 def test_a_record_the_person_named_is_proposed_when_the_drafter_would_skip(crowded, monkeypatch):
     eng, svc, _ = crowded
     drafter(svc, monkeypatch, cause="context", needs=[], skip=True)
