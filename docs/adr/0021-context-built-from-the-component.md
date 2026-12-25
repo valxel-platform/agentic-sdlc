@@ -169,7 +169,9 @@ decision, made on those results.
 - **Give more roles an adaptive budget** (domain assessment, program orchestration, strategist, test and incident
   work). Each needs a reach first; then a budget only if its own records don't fit. Several of these aren't model
   roles today.
-- **Vector search.** Not until aliases have been measured on requests from real features.
+- **Embeddings for an agent's context.** Not until aliases have been measured on requests from real features. Rules
+  that bind always come from links. Finding what a product already has when a request arrives is a different
+  problem, with nothing to link from yet, and does use embeddings: step 9 in #446.
 - **Let the coder search the record itself.** Useful beside this, not instead: an agent doesn't look for a rule it
   doesn't know exists (ADR 0019).
 - **A model picks the context.** The choice couldn't be reproduced or explained at a gate, and it would add a call to every
