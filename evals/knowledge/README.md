@@ -60,3 +60,12 @@ suite only requires the control (the record's own words) to pass and every miss 
 fits: it adds room, not understanding. Once records are left out, a request that shares no words with its
 record misses at either budget. That is the baseline for the domains' own terms (step 6 of #408), to be
 measured before semantic search is considered.
+
+## Domain commitments (Step 10)
+
+Run `PYTHONPATH=src python -m evals.knowledge.commitments` before enabling
+`VALXEL_PROGRAM_ASSESSMENTS`. The process sets the switch for this evaluation only.
+All four outcomes must pass. The original D10 scenarios are joined by a missing ledger
+consumer visible only in domain links and a same-version schema change after planning.
+The latter must pause dispatch at G1-P for the four refunds commitments while the
+independent books change remains closed. An unchanged planner should fail both new checks.
