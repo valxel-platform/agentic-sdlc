@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   api,
+  type DesignImpact,
   type DesignReview,
   type KnowledgeShown,
   type RuleRef,
@@ -300,6 +301,78 @@ export function KnowledgePanel({ knowledge: k }: { knowledge: KnowledgeShown }) 
           </ul>
         )}
       </details>
+    </div>
+  );
+}
+
+/** Who uses what this design changes, that the design doesn't name. Read for the person looking, when they look. */
+export function ImpactPanel({ featureId }: { featureId: string }) {
+  const [data, setData] = useState<DesignImpact | null>(null);
+  const [err, setErr] = useState("");
+  useEffect(() => {
+    let on = true;
+    setData(null);
+    setErr("");
+    api
+      .designImpact(featureId)
+      .then((d) => on && setData(d))
+      .catch((e: Error) => on && setErr(e.message));
+    return () => {
+      on = false;
+    };
+  }, [featureId]);
+  const n = new Set(data?.affected.map((r) => r.id)).size;
+  return (
+    <div>
+      <h3>What else this affects</h3>
+      {err && (
+        <p>
+          <span className="chip stop">Not checked</span> Couldn't look up who uses these repos: {err}
+        </p>
+      )}
+      {!data && !err && <p className="small muted">Looking up who uses these repos…</p>}
+      {data && (
+        <>
+          <p>
+            {n > 0
+              ? `${n} repo${n > 1 ? "s" : ""} the design doesn't name ${n > 1 ? "use" : "uses"} what it changes.`
+              : "Nothing recorded outside this design uses what it changes. That doesn't mean nothing does."}
+          </p>
+          {n > 0 && (
+            <ul className="plain-list">
+              {data.affected.map((r) => (
+                <li key={`${r.id} ${r.uses}`}>
+                  <b>{r.id}</b>{" "}
+                  <span className="muted">
+                    ({r.how === "direct" ? "uses" : "reached through others from"} {r.uses})
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {data.domains.length > 0 && (
+            <p className="small">
+              The domain map says these domains depend on it:{" "}
+              {data.domains.map((d) => d.title || d.id).join(", ")}
+            </p>
+          )}
+          {data.new.length > 0 && (
+            <p className="small">Not in the record yet, new or not visible to you: {data.new.join(", ")}</p>
+          )}
+          {data.unknown.length > 0 && (
+            <details>
+              <summary>
+                {data.unknown.length} thing{data.unknown.length > 1 ? "s" : ""} not known
+              </summary>
+              <ul className="plain-list small">
+                {data.unknown.map((u) => (
+                  <li key={u}>{u}</li>
+                ))}
+              </ul>
+            </details>
+          )}
+        </>
+      )}
     </div>
   );
 }

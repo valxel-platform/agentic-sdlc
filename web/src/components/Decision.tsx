@@ -46,7 +46,14 @@ import { ArtifactBody } from "./Artifact";
 import { QualityTable } from "./Quality";
 import { AgentSessions } from "./AgentSessions";
 import { AlarmsFiring, AwsResourcesTable, SelfProvisionedList } from "./AwsResources";
-import { DesignReviewPanel, KnowledgePanel, RepoPlans, RulesPanel, SimilarList } from "./External";
+import {
+  DesignReviewPanel,
+  ImpactPanel,
+  KnowledgePanel,
+  RepoPlans,
+  RulesPanel,
+  SimilarList,
+} from "./External";
 
 const DELIVERY_FAILED: Record<string, string> = {
   build: "The OpenChoreo build failed",
@@ -1150,6 +1157,7 @@ export function DecisionPanel({
       )}
 
       {item.design_review && <DesignReviewPanel review={item.design_review} />}
+      {item.gate === "g4" && item.feature_id && <ImpactPanel featureId={item.feature_id} />}
       {item.rules && <RulesPanel rules={item.rules} />}
       {item.knowledge && <KnowledgePanel knowledge={item.knowledge} />}
 

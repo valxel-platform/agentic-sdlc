@@ -62,6 +62,7 @@ function applyDefaults() {
     aws: "",
     problems: [],
   });
+  apiMock.designImpact.mockResolvedValue({ repos: [], affected: [], domains: [], new: [], unknown: [] });
   apiMock.featureCost.mockResolvedValue(undefined);
   apiMock.productCost.mockResolvedValue(undefined);
   apiMock.authConfig.mockResolvedValue({ mode: "dev" });
@@ -228,6 +229,7 @@ export const apiMock = {
   gcpCheck: vi.fn(),
   disconnect: vi.fn(),
   workspaceAudit: vi.fn(),
+  designImpact: vi.fn(),
   lessons: vi.fn(),
   observabilityStatus: vi.fn(),
   evalCases: vi.fn(),
