@@ -168,6 +168,18 @@ def build(ctx: SimpleNamespace) -> APIRouter:
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
 
+    @api.get("/features/{feature_id}/impact")
+    def design_impact(feature_id: str, user: User = Depends(current_user)) -> dict:
+        """Who uses what this feature's design changes, that the design doesn't name (G4), among the products
+        the person may see (knowledge/answers.py)."""
+        from ...knowledge.answers import design
+
+        state = eng()._state(feature_id)
+        if not state:
+            raise HTTPException(404, f"Unknown feature {feature_id}")
+        member_of(user, state["product_id"])
+        return design(eng().services, state, visible=lanes_for(user))
+
     @api.get("/products/{product_id}/answers")
     def product_answers(product_id: str, q: str, user: User = Depends(current_user)) -> dict:
         """What this product's own record says about a question (knowledge/answers.py)."""

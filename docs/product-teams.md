@@ -2736,6 +2736,10 @@ say, such as an API without a contract, a design that doesn't say what a repo ca
 you can't see. An empty list never means a change is safe. Tick the box to ask Estate Mapper as well for the calls
 in today's code; it can take a few minutes to start.
 
+**At G4** the same lookup runs for every repo the design changes. "What else this affects" lists the repos that
+use them and aren't in the design, so you can ask for them to be added, or their owners told, before you approve.
+It doesn't block the approval. It shows only products you can see, so two approvers may see different lists.
+
 **Ask a domain.** Pick a product and type a few words. The answers are the closest of its rules, terms, accepted
 decisions, API contracts and capabilities, and rules its owner accepted from Estate Mapper, which are marked as
 observed. It matches words, so "money back" won't find "refund". Its incidents and features aren't shared.
