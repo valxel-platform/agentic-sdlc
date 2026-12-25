@@ -98,6 +98,35 @@ Narrow context has one new risk: a rule given to the wrong component is missing 
 - **The reviewer** sees the titles of rules owned by the components that depend on the one being changed.
 - **A `context` lesson** (ADR 0019, step 9 of #408) that says a record was missing also flags its owner for review.
 
+### 6. A term knows its other names
+
+Links only help once the component is known. Before that, the selector matches words, so "give shoppers their
+money back" misses "Reverse a settled card payment" when the record is large. Proposed by Astra: the owner of a
+term also keeps the names people use for it, and the records it is about.
+
+```yaml
+- term: Refund
+  meaning: Money returned to the card that paid
+  aliases: [money back, reverse a payment, return funds]
+  records: [CAP-PAY-4, BR-PAY-14]   # optional; each must exist
+```
+
+A request that uses any of the names counts as using all of them, and ranks `records` first. It never makes a
+record binding. On the existing reworded requests (4 requests, 5 sizes, `evals/knowledge/paraphrase.py`):
+
+| | 12,000 characters | 70,000 characters |
+| --- | --- | --- |
+| Today | 12 of 20 | 16 of 20 |
+| Aliases that share the record's words, or `records` naming it | 20 of 20 | 20 of 20 |
+| Aliases that share none of the record's words, and no `records` | 12 of 20 | 16 of 20 |
+
+So aliases do more than a budget six times larger, but only if someone connects the term to the record. A
+`context` lesson that says a request missed a record proposes the alias, and a person approves it. The names were
+written for these requests, so this shows the mechanism works, not how often it will.
+
+Which other domains depend on a term isn't written here. Links already say who depends on what, and a second
+copy would go stale.
+
 ## Order of work
 
 Tracked in #446. Evals come first, in a pull request of their own (ADR 0018):
@@ -107,14 +136,20 @@ Tracked in #446. Evals come first, in a pull request of their own (ADR 0018):
 2. Owners: format, G4, write-back.
 3. The selector follows links and stops filling. The existing D19 cases still pass, 23 of 23.
 4. Who depends on a component, given to the roles in section 3.
+5. Terms carry aliases and records. This doesn't wait for 2 to 4.
 
-It all stays behind `selector`, which is off. Turning it on is a separate decision, after one real feature has
-been run with it off and on.
+It all stays behind `selector`, which is off. Trying the selector as it is today doesn't wait for this ADR: one
+real feature with it off and then on, repeated once the selector follows links. Turning it on for good is a separate
+decision, made on those results.
 
 ## Alternatives
 
 - **Raise every role's budget.** It works in the synthetic test and hides the cause. The unrelated records
   are still there, and are paid for on every turn of a session.
+- **Give more roles an adaptive budget** (domain assessment, program orchestration, strategist, test and incident
+  work). Each needs a reach first; then a budget only if its own records don't fit. Several of these aren't model
+  roles today.
+- **Vector search.** Not until aliases have been measured on requests from real features.
 - **Let the coder search the record itself.** Useful beside this, not instead: an agent doesn't look for a rule it
   doesn't know exists (ADR 0019).
 - **A model picks the context.** The choice couldn't be reproduced or explained at a gate, and it would add a call to every
@@ -144,3 +179,4 @@ Settled in #446, one answer each. The proposal stands if nobody objects.
 | Q5 | How are records out of reach shown? | A count for the agent; the ids in the kept selection, for people |
 | Q6 | Which evals decide it's better? | Nothing in reach is missed; records outside the component drop to zero for coder and reviewer |
 | Q7 | Must several components keep one rule? | One owner, and the others named in `repos`. `product` only when every component must |
+| Q8 | Does a term name its records, or only its aliases? | Both; `records` is optional and checked when it is written |
