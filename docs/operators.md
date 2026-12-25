@@ -317,6 +317,27 @@ products:
   and other domains' `depends_on` entries. With Estate Mapper connected, the preview includes
   repository commits, mapping times, caller details, indirect impact and shared tables. Review
   indirect dependencies and shared tables separately. A snapshot cannot show later changes.
+- **Domain assessments (opt-in).** Leave `VALXEL_PROGRAM_ASSESSMENTS` unset until the program
+  evaluation passes. Set it to `1` for new plans. The program remembers the setting across retries.
+  Rebuild links first with `valxel links rebuild`. Direct calls in consumer-owned domain records
+  supplement the estate map for breaking changes, including when Mapper is offline. A recorded
+  call covers a provider domain and may concern a different API. Explain exceptions at G1-P.
+  G1-P flags an empty link index. Missing links do not establish that a change is safe.
+  Check product assignments for contract participants and recorded callers. Unrelated assignment
+  errors do not block the program.
+- **Contract reassessment.** G1-P shows a fingerprint for each unshipped contract step using
+  the provider's merged OpenAPI files. A full repo name, short name or API title selects matching
+  specs. Other business names track the provider's entire API inventory. Check incomplete evidence
+  manually, especially for new products. Edits to the file, including formatting, change the fingerprint.
+  Event contracts, ODCS files and external references outside the file are not tracked.
+  Rechecks run before dispatch, at release readiness and after release votes.
+  A changed contract reopens its outstanding steps at G1-P.
+  G1-P counts operation additions, removals and edits and changes to named schemas. Only
+  fingerprints are stored for these counts. A current-wave provider step identifies planned
+  work on the contract but cannot prove which edits came from that step. Even planned expansions
+  and removals require review. Inspect the provider diff before approving.
+  Restore missing evidence and retry, or abort and replan.
+  Children and shipped history are retained. Dark releases need fresh portfolio votes.
 - **Unaffected consumers.** If CRM only reads prices, keep its dependency on Shop in the domain
   map. Submit the following entry in the program's `contracts` list. The architects review the
   reason at G1-P and the program record retains it.
