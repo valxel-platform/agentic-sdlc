@@ -1,0 +1,191 @@
+# 0022. A company holds workspaces, a workspace holds products, a product holds domains
+
+Date: 2026-12-25
+Status: Proposed
+Deciders: Sunil Vallabhaneni
+
+Replaces the parts of [ADR 0016](0016-one-install-serves-every-domain.md) that say a domain is a product and that
+an estate belongs to a workspace. The rest of 0016 stays: one install, programs as roadmap initiatives, waves,
+G1-P, and Estate Mapper as its own service.
+
+## Context
+
+ADR 0016 has two levels: a workspace is a customer, and a domain is a product in it. Two needs don't fit.
+
+**A large product needs parts.** An EMR has scheduling, clinical notes and revenue cycle (RCM). A no-show fee touches
+two of them. If each is a product, that one feature becomes a program, and each part needs its own governance repo
+and approvers. If they aren't separated at all, the architect reads the whole EMR for every feature. Measured
+with synthetic records (32 per service), today's selector on and no repos known yet:
+
+| Services in one product | Architect (70,000 characters) can't see | Discovery and spec (12,000) can't see |
+| --- | --- | --- |
+| 5 | 0 of 160 | 71 of 160 |
+| 20 | 0 of 640 | 549 of 640 |
+| 40 | 384 of 1,280 | 1,189 of 1,280 |
+| 80 | 1,632 of 2,560 | 2,469 of 2,560 |
+
+With 40 services and only one domain of eight loaded, plus the APIs of six other services, the architect used
+25,440 characters and nothing was left out. With two such domains, 49,682 and nothing left out.
+
+**One company needs more than one security boundary.** The cloud identity (ADR 0014), the external ID, GitHub and
+other connections, members and groups, the audit log and the kill switch all belong to a workspace. Put a
+payments product and a health product in one workspace, and one identity reaches both. Put them in two, and today no
+program can span them, because programs and the estate belong to one workspace.
+
+One gap shows up here too. `depends_on` in `product.yaml` is checked only for naming a registered product, not for
+whose it is. The dependency's constitution and list of repos are then read, whichever workspace it is in.
+
+The tool isn't in production, so the levels can change without migrating anyone.
+
+## Decision
+
+### 1. Five levels, each answering one question
+
+| Level | Answers | Holds | Example |
+| --- | --- | --- | --- |
+| Company | Who is the customer? | Programs, the product map, the architects who approve programs | Acme Health |
+| Workspace | What is kept apart? | Cloud identity, connections, members and groups, audit, kill switch | EMR, APX |
+| Product | Who approves and releases? | Governance repo, gate approvers, budget, data class, releases | EMR |
+| Domain | What must the architect know? | Rules, terms, capabilities, components | Scheduling, RCM |
+| Component | What must the coder know? | Code, APIs, events (ADR 0021) | claims-service |
+
+Most workspaces hold one product. A workspace may hold several when the same people and the same cloud access
+suit them all. A product that needs a different boundary gets its own workspace.
+
+Not every level has to be filled in. A product with no domains works as one domain, as today. A company with one
+product needs no programs or product map.
+
+### 2. The company is the wall between customers
+
+- Each workspace names exactly one company in the registry. One that names none is a company of its own, so
+  forgetting the line opens nothing.
+- Nothing crosses from one company to another, except what the platform adopts for everyone and its shared
+  services (`kind: shared`).
+- Inside a company, workspaces stay as separate as they are now. Row-level security, cloud identities, connections,
+  sandboxes and audit logs remain per workspace. Only three things cross, and each is a record, never access:
+
+| What crosses | Who sees it |
+| --- | --- |
+| A program's request to a product, and the answer | The company's architects, and the products it touches |
+| The contract of a product named in `depends_on` | The product that depends on it |
+| Who depends on a contract, for an impact check | People who can see both products; for others it is counted, not named |
+
+- `depends_on` may name a product in the same company, or a shared service. Anything else is refused when the
+  manifest is read.
+
+### 3. Programs belong to the company
+
+- The estate moves from the workspace to the company: `companies:` in the registry names its repo and architects.
+  The domain map (`domains/<id>.yaml`) becomes the **product map** (`products/<id>.yaml`), since what it lists are
+  products.
+- A program names products in one company. It is refused before anything is written if one is in another.
+- A program reaches each product the way it does now: an initiative in that product's own roadmap, accepted or
+  declined at its own G0 by its own people. Its release still needs every touched product's G6 approvers.
+- The program holds no workspace's credentials. It works in one workspace at a time, never in a scope that holds
+  several, and each step is written to that workspace's audit log as well as the program's record.
+- A company architect approves programs. The role gives no access to a workspace's code, sessions or cloud accounts.
+- If a workspace is paused, its share waits and the wave waits with it.
+
+### 4. Domains are parts of a product
+
+A product's governance repo gains `architecture/domains.yaml`, changed by reviewed pull request like the rest:
+
+```yaml
+domains:
+  - id: rcm
+    name: Revenue cycle
+    purpose: Turns a visit into a paid claim. Claims, eligibility, patient billing.
+    components: [acme-health/emr-claims, acme-health/emr-billing]
+  - id: scheduling
+    name: Scheduling
+    purpose: Appointments, calendars and reminders.
+    components: [acme-health/emr-scheduling]
+```
+
+- **A component is in one domain.** A new component's domain is approved with it, at G4.
+- **A domain can own a rule.** `owner` in ADR 0021 takes a component, `domain:<id>` or `product`. A domain's rule binds
+  every component in it. A term or capability names its domain.
+- **A domain has no approvers, budget, repo or release of its own.** When it needs them, it should be a product.
+
+### 5. A feature is scoped to domains before it is designed
+
+1. Discovery and spec read the list of domains (id, name, purpose), and the records closest to the request.
+2. The spec says which domains the feature changes, and why.
+3. **A person confirms them at G2**, with the PRD. In the express profile, which has no G2, G4 confirms them.
+4. The architect gets the product's own records, everything in those domains, and the contracts of the other
+   domains. Of the rest it gets names and purposes.
+5. The architect can add a domain, with a reason. It is loaded, and G4 shows that it was added.
+6. Planner, coder and reviewer follow ADR 0021.
+
+The same request, scope and governance commit always select the same records. The model's answer can still
+differ, so the critics and gates stay.
+
+A wrong scope hides records, so three things catch it: a person confirms it, the architect can widen it, and G4 lists
+any contract the design uses from a domain that wasn't in scope.
+
+### 6. Valxel suggests the split, a person decides
+
+- **At inception**, the brief proposes the domains, and says if part of the scope should be a product or a workspace
+  of its own. The product gate approves it.
+- **As a product grows**, the architect's selection already records what didn't fit. When a domain's own records keep
+  not fitting, the product's owners are told, with a suggested split.
+
+| Make it | When |
+| --- | --- |
+| A domain | It has its own words and rules, and most features stay inside it |
+| A product | Other people approve it, or it releases on its own |
+| A workspace | It needs other cloud access, other people or other data controls |
+
+Size alone is a reason for a domain, never for a product.
+
+## Order of work
+
+Tracked in #446. Each step has its tests first and changes ADR 0008's table in the same pull request.
+
+1. Domains inside a product: format, scope at G2, rule owners, and the selector (with ADR 0021's steps).
+2. Company in the registry and the database policies, with `depends_on` held to one company.
+3. Programs and the product map move to the company.
+4. Inception suggests domains, and growth warnings.
+
+Step 1 needs nothing from 2 and 3. The tests that must fail if a control breaks: a program naming another company's
+product; `depends_on` another company's product; a workspace with no company; a company architect opening a
+workspace's session, code or cloud account; a program step run in a scope holding two workspaces; and a member of
+one workspace reading another's features through a program.
+
+When step 3 merges, rule 6 in `CLAUDE.md` needs new words. Proposed: *"Companies never see each other. Workspaces of
+one company meet only through records: programs, contracts and impact checks. Every query is scoped by workspace;
+every cloud call into a customer's account carries that workspace's external ID or account check."*
+
+## Alternatives
+
+- **A domain is a product (ADR 0016).** Mostly built. Every feature that spans two parts of an EMR becomes a program,
+  with approvals and a release per part.
+- **The workspace is the company, and products share it.** The least work: programs already run across a
+  workspace's products. But one cloud identity and one set of connections would reach every product, health and
+  payments alike.
+- **The workspace is the product, as one level.** Simpler to draw, and it is how most will look. Kept apart in
+  the model so
+  that small products can share a boundary without paying for two.
+- **Programs keep a scope over all their workspaces.** Easier to write, but one mistake in a query would then show every
+  workspace involved.
+
+## Consequences
+
+- One more level to explain. The screens can hide those that hold only one thing.
+- A feature inside one product never needs a program, however many domains it touches.
+- "Domain" changes meaning in code, records and docs. What ADR 0016 and the code call a domain is a product here.
+  Until the rename lands, both meanings exist, so new code says `product_domain` for the new one.
+- Programs cross a boundary they didn't before. This is the most sensitive part, and why it comes after the company
+  exists and is tested.
+- The numbers above come from synthetic records. The feature trial in #446 shows whether they hold.
+
+## Open questions
+
+Discussed in #446:
+
+| | Question | Proposed |
+| --- | --- | --- |
+| Q10 | Where is a feature's domain scope confirmed? | G2, with the PRD; G4 in express |
+| Q11 | Can a feature in one workspace change a repo in another? Today it can, through `depends_on`, if the other's owners approve at G4 to G6 | No: it reads the contract, and a change becomes a program. Shared services are the exception to settle |
+| Q12 | Estate Mapper finds "domains" in an existing system. Are those products or domains now? | It drafts domains; a person groups them into products and workspaces |
+| Q13 | Where does the program's own state live, when rows are held to a workspace? | In a policy of its own by company, readable by its architects and members of the products it touches |

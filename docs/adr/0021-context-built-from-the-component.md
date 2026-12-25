@@ -6,6 +6,8 @@ Deciders: Sunil Vallabhaneni
 
 Extends [ADR 0019](0019-domain-knowledge-records-and-selection.md), section 4. Records, labels, links and
 gates stay as they are. This changes who owns a record and how the selector decides what to show.
+[ADR 0022](0022-company-workspace-product-domain.md) adds domains between a product and its components. A product
+without domains works as one domain.
 
 ## Context
 
@@ -39,15 +41,16 @@ hold all of that service's rules in full at 200 rules in the product (25 of 25),
 
 ### 1. Every rule and decision has one owner
 
-`applies_to` gains `owner`: the component responsible for keeping the rule, or `product` for a rule every
-component must keep, such as patient privacy or audit. A component is a repo, `<org>/<repo>`, or one part of it,
+`applies_to` gains `owner`: the component responsible for keeping the rule, `domain:<id>` for a rule every component
+of a domain must keep (ADR 0022), or `product` for one that every component must keep, such as patient privacy or
+audit. A component is a repo, `<org>/<repo>`, or one part of it,
 `<org>/<repo>/<part>`, as the estate's `components` already name them. The id is kept whole everywhere: links to
 a part are no longer cut down to its repo. If a repo's parts have different owners and a task names only the
 repo, the task is asked which part it means before anything is narrowed.
 
 ```yaml
 applies_to:
-  owner: acme-clinic/cln-membership-api   # or: product
+  owner: acme-clinic/cln-membership-api   # or: domain:<id>, or: product
   repos: [acme-clinic/cln-billing-api]    # optional: others that must keep it too, each named on purpose
 ```
 
@@ -66,7 +69,7 @@ applies_to:
 ### 2. Context follows links from the task
 
 ```
-task -> component -> the rules and decisions it owns, and the product's
+task -> component -> the rules and decisions it owns, its domain's, and the product's
                   -> its API operations, events and tables
                   -> the contracts it calls or reads        (one step, contract only)
                   -> its incidents
@@ -81,10 +84,10 @@ exception for the reviewer in section 3. All of it stays within what the product
 
 | Role | In full | As id and title | Not given |
 | --- | --- | --- | --- |
-| Discovery, spec | Rules, terms and capabilities closest to the request | The other rules | Contracts |
-| Architect | Product-wide records; those of the components the request is closest to | Every component: what it is for, its contracts, who depends on it | - |
-| Planner | Product-wide records; contracts; rules owned by the affected components or naming them | Decisions of those components | Other components |
-| Coder | Product-wide records; everything its component owns or is named in; contracts it calls or reads | - | Other components |
+| Discovery, spec | The list of domains; rules, terms and capabilities closest to the request | The other rules | Contracts |
+| Architect | Product-wide records; everything in the domains confirmed for the feature; the contracts of the other domains | Every other domain and component: what it is for, who depends on it | Other domains' rules and decisions, unless it adds the domain |
+| Planner | Product-wide records and those of the confirmed domains; contracts; rules owned by the affected components or naming them | Decisions of those components | Other components |
+| Coder | Product-wide records and its domain's; everything its component owns or is named in; contracts it calls or reads | - | Other components |
 | Reviewer | The same as the coder | Who depends on the component, and the rules those dependents own, where the product may see them | Other components |
 | Operations | The affected component's incidents, capabilities and decisions | Who depends on it | Other components |
 
@@ -102,7 +105,8 @@ isn't shown is kept apart by reason, because each needs a different fix:
 
 None of them names a product the reader can't see.
 
-`adaptive_context` stays for the architect, whose reach is the whole product. The coder and reviewer keep the
+`adaptive_context` stays for the architect, whose reach is whole domains, or the whole product when it has
+none. The coder and reviewer keep the
 fixed budget unless the evals show a component whose own records don't fit.
 
 ### 5. How a wrong owner is caught
@@ -174,14 +178,16 @@ decision, made on those results.
   problem, with nothing to link from yet, and does use embeddings: step 9 in #446.
 - **Let the coder search the record itself.** Useful beside this, not instead: an agent doesn't look for a rule it
   doesn't know exists (ADR 0019).
-- **A model picks the context.** The choice couldn't be reproduced or explained at a gate, and it would add a call to every
+- **A model picks the context.** The choice couldn't be reproduced or explained at a gate, and it would add a
+  call to every
   task. Links are already recorded.
 - **Split each product's record into one repo per service.** It moves approval and history for no gain. An owner
   field does the same job.
 
 ## Consequences
 
-- Context size follows the component, not the product. A product can grow without its coders' prompts growing.
+- Context size follows the component for coders and the domain for architects, not the product. A product can grow
+  without their prompts growing.
 - Architects take on one more decision per rule, at G4.
 - Results depend on good boundaries. If two services share a rule, it says something about the split, and the
   owner makes it visible.

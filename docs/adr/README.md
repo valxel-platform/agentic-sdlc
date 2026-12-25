@@ -27,6 +27,7 @@ dates are when the decision took effect.
 | [0018](0018-tool-evals-grader-beside-the-tool.md) | The tool's evals run as a grader beside the tool, the way product agents' do; everything that steers the models lives in sdlc-config | Accepted |
 | [0019](0019-domain-knowledge-records-and-selection.md) | Domain knowledge is typed records in Git, selected for each task | Accepted |
 | [0021](0021-context-built-from-the-component.md) | An agent's context is built from the component it works on | Proposed |
+| [0022](0022-company-workspace-product-domain.md) | A company holds workspaces, a workspace holds products, a product holds domains; programs belong to the company | Proposed |
 
 Write a new one from [the template](template.md): the context (what forces the choice), the
 decision, what else was considered, and what follows from it, good and bad. Link it from here.
