@@ -8,7 +8,7 @@ import re
 from dataclasses import dataclass, field
 
 from ..estate import component_map
-from . import sequence
+from . import assessments, sequence
 
 
 def _approved(domains, provider):
@@ -241,6 +241,13 @@ def check(services, state, est, *, wave=()):
             p: _evidence(services, state["workspace"], inventory.domains, inventory.owners, p, report.findings)
             for p in sorted(providers)
         }
+        if state.get("assess_domains"):
+            recorded = assessments.callers(services, state["workspace"], est)
+            for provider, facts in evidence.items():
+                for caller in sorted(recorded.get(provider, ())):
+                    facts.direct.add(caller)
+                    facts.indirect.discard(caller)
+                    facts.calls.setdefault(caller, set()).add(f"{caller} -> {provider} (domain record)")
         for removal in removals:
             _review(state, inventory, evidence[removal["domain"]], removal, steps, wave, report)
         report.notes.extend(inventory.snapshots)
