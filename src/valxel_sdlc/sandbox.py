@@ -42,6 +42,8 @@ from pathlib import Path
 
 import yaml
 
+from .integrations.github import CODER
+
 log = logging.getLogger(__name__)
 
 # What a session may see from the tool's environment. Model credentials per runtime are added
@@ -300,6 +302,6 @@ def clone(repo: str, branch: str, token: str, root: Path, via: str = "") -> str:
         subprocess.run(["git", "-C", str(dest), "checkout", "--quiet", "-b", branch], check=True, env=env,
                        capture_output=True, timeout=60)
     for k, v in (("credential.helper", ""), ("core.askPass", str(askpass)),
-                 ("user.name", "valxel-coder"), ("user.email", "valxel-coder@users.noreply.github.com")):
+                 ("user.name", CODER[0]), ("user.email", CODER[1])):
         subprocess.run(["git", "-C", str(dest), "config", k, v], check=True, capture_output=True, timeout=30)
     return str(dest)

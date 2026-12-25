@@ -749,8 +749,7 @@ def test_the_standards_require_signed_commits_with_squash_only_merges():
 
     d = yaml.safe_load((Path(__file__).parent.parent / "config" / "repos.yaml").read_text())["defaults"]
     assert d["ruleset"]["signed_commits"] is True
-    # Signed commits pass only because GitHub signs the squash commit; a merge commit or rebase
-    # would bring the pull request's own unsigned commits onto the branch.
+    # GitHub signs the squash commit; it can't sign the ones a merge commit or a rebase brings along.
     merge = d.get("merge") or {}
     assert merge.get("squash", True) and not merge.get("merge_commit") and not merge.get("rebase")
 
