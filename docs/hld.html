@@ -196,7 +196,7 @@
   <li><strong>Full mode:</strong> two Kubernetes clusters per product, registered with your OpenChoreo as data planes: non-production (dev, staging, change-set environments) and production. Managed databases come from the platform's cloud-neutral resource catalog. Each product picks a capacity tier from 1 to 3; every product's pilot stage is held to tier 3 (99.5%, 4-hour recovery, at most a day of lost data).</li>
   <li><strong>Lite mode:</strong> for small products. Environments run as Docker Compose projects on one or two VMs, deployed over SSH through <code>ComposeRuntime</code>, which implements the same interface as OpenChoreo, so gates, agents, the change log and incidents work the same. Production can have a VM of its own.</li>
 </ul>
-<p><strong>License:</strong> source-available under the Business Source License 1.1, free in production for individuals and for organizations under 250 people and $10M revenue; each release becomes Apache 2.0 three years after it is published.</p>
+<p><strong>License:</strong> open source under the Apache License 2.0.</p>
 <p><strong>Modes of the tool itself:</strong> <code>live</code>, where every integration reaches its real system, and offline (<code>stub</code>), deterministic for evaluation and tests. <code>VALXEL_STRICT=1</code> refuses to start in production while anything would quietly fall back to a stand-in or an unsafe setting, checking what the tier requires.</p>
 </section>
 

@@ -39,7 +39,6 @@ function Steps({ at, withPlan = true }: { at: number; withPlan?: boolean }) {
 function ChoosePlan({ onChanged }: { onChanged: () => void }) {
   const [plans, setPlans] = useState<Plans | null>(null);
   const [plan, setPlan] = useState<Plan["id"] | "">("");
-  const [qualifies, setQualifies] = useState(false);
   const [form, setForm] = useState({ id: "", name: "" });
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
@@ -130,23 +129,13 @@ function ChoosePlan({ onChanged }: { onChanged: () => void }) {
           <div className="pad stack">
             <p>
               You run Valxel on your own infrastructure, so there's no hosted workspace to set up here. It's
-              free under the license's grant, with no key to enter.
+              open source under the Apache License 2.0: free at any size, with no key to enter.
             </p>
-            <label className="check">
-              <input type="checkbox" checked={qualifies} onChange={(e) => setQualifies(e.target.checked)} />{" "}
-              Our organization has under 250 people and under $10M in yearly revenue.
-            </label>
-            {qualifies ? (
-              <p>
-                <a className="btn" href={plans.install_guide} target="_blank" rel="noreferrer">
-                  Open the install guide
-                </a>
-              </p>
-            ) : (
-              <p className="small muted">
-                Larger organizations: choose Lite or Full, or talk to us about a license.
-              </p>
-            )}
+            <p>
+              <a className="btn" href={plans.install_guide} target="_blank" rel="noreferrer">
+                Open the install guide
+              </a>
+            </p>
           </div>
         </section>
       )}

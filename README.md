@@ -2,7 +2,7 @@
 
 # Valxel Agentic SDLC
 
-[![License: BSL 1.1](https://img.shields.io/badge/license-BSL%201.1-blue.svg)](LICENSE)
+[![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue.svg)](pyproject.toml)
 
 **Own your SDLC platform. Don't rent it from your vendor.**
@@ -13,9 +13,8 @@ review bottleneck, the approval queue, the audit trail a regulator asks for — 
 platform's job, not a senior engineer's evenings.
 
 Built for founders and engineering teams who want the governed loop without enterprise
-procurement: **free to self-host in production for individuals and for organizations under
-250 people and US$10M revenue** (see [License](#license)). Larger organizations run the same
-features under a commercial license; there is no separate enterprise edition.
+procurement: **open source under the Apache License 2.0, free to self-host in production at any
+size** (see [License](#license)). There is no separate enterprise edition.
 
 Valxel Agentic SDLC is an agentic software development lifecycle built on LangGraph. Agents built from
 the Product, Design and Engineering plugin skills take a feature from idea to production. Humans
@@ -140,22 +139,13 @@ Issues and pull requests are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.
 
 ## License
 
-Valxel SDLC is source-available under the [Business Source License 1.1](LICENSE). Each release
-becomes open source under the Apache License 2.0 three years after it is published. See
-[NOTICE](NOTICE).
+Valxel SDLC is open source under the [Apache License 2.0](LICENSE): anyone may use, change and
+distribute it, in production, at any size. See [NOTICE](NOTICE) and
+[ADR 0020](docs/adr/0020-apache-license.md).
 
-**Free to use in production** for individuals; for organizations with fewer than 250 people
-(employees and contractors, affiliates included) and under US$10M annual revenue; and for
-schools and nonprofits. Anyone may read, change and test the code, at any size. The one use the
-license never grants for free is offering Valxel to others as a hosted or managed service.
-Building your own software with it, including software for clients, is not that.
-
-**Larger organizations** need a commercial license for production use. It gives the same
-features at a published yearly price; there is no separate enterprise edition. Pricing and how to
-buy are coming soon; until then, open an issue to ask.
-
-Versions up to and including 0.1.0 (commit `dd8b60f` and earlier) were published under the
-Apache License 2.0 and remain under it.
+Versions up to and including 0.1.0 (commit `dd8b60f` and earlier) were also published under the
+Apache License 2.0. Commits between that one and the return to Apache 2.0 on 2026-12-25 were
+published under the Business Source License 1.1.
 
 The method, templates and platform files in the other `valxel-platform` repositories are MIT
 licensed. Contributions are accepted under each repository's license. No license gives rights to

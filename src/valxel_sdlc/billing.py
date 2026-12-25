@@ -1,13 +1,13 @@
 """Plans and billing (the sign-in design, A9).
 
-Only the free self-hosted plan is offered: a team installs Valxel and uses it under the license's
-free-use grant. The other plans below stay in the code but are hidden until there's a decision on
+Only the free self-hosted plan is offered: a team installs Valxel and uses it under its open source
+license (Apache 2.0). The other plans below stay in the code but are hidden until there's a decision on
 them; VALXEL_PLANS lists the plans to offer (default `self-hosted`). With one plan, sign-up has no
 plan step and the workspace is made on it. With more, the founder picks one, and a card is asked
 for only when the plan first costs something:
 
-    Self-hosted  $0, for organizations under 250 people and $10M revenue (the license's free-use
-                 grant). No hosted workspace: Valxel shows the install guide instead. GitHub sign-in.
+    Self-hosted  $0, for anyone, at any size (the tool is open source under Apache 2.0).
+                 No hosted workspace: Valxel shows the install guide instead. GitHub sign-in.
     Lite         founders at the pilot stage. Hosted dev and staging are free for 90 days; then the
                  plan's monthly price, or about $79 a month to extend hosting. Card at go-live, or
                  when extending. Valxel's shared plane, then one VM in their AWS account.
@@ -63,7 +63,7 @@ def _all_plans() -> list[Plan]:
     VALXEL_PRICE_FULL_USD once they're set; until then the page says the price is still to be announced."""
     lite, full = _price("VALXEL_PRICE_LITE_USD", None), _price("VALXEL_PRICE_FULL_USD", None)
     return [
-        Plan("self-hosted", "Self-hosted", "Organizations under 250 people and $10M revenue (the license's free-use grant)",
+        Plan("self-hosted", "Self-hosted", "Anyone, at any size: open source under the Apache License 2.0",
              "$0", "Never", "GitHub", "Your own infrastructure: you install Valxel yourself", 0.0, hosted=False),
         Plan("lite", "Lite", "Founders at the pilot stage",
              f"Hosted dev and staging free for {TRIAL_DAYS} days; then "
