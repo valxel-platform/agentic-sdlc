@@ -32,6 +32,10 @@ other connections, members and groups, the audit log and the kill switch all bel
 payments product and a health product in one workspace, and one identity reaches both. Put them in two, and today no
 program can span them, because programs and the estate belong to one workspace.
 
+**A product owner may not know what else a change reaches.** The owner of an EMR asks for a no-show fee, unaware that
+the ledger has to change too. Today a program starts only when a person lists its changes. A feature can't become one,
+and the impact check at G4 looks only at products in the same workspace that the reader may see.
+
 One gap shows up here too. `depends_on` in `product.yaml` is checked only for naming a registered product, not for
 whose it is. The dependency's constitution and list of repos are then read, whichever workspace it is in.
 
@@ -62,13 +66,14 @@ product needs no programs or product map.
 - Nothing crosses from one company to another, except what the platform adopts for everyone and its shared
   services (`kind: shared`).
 - Inside a company, workspaces stay as separate as they are now. Row-level security, cloud identities, connections,
-  sandboxes and audit logs remain per workspace. Only three things cross, and each is a record, never access:
+  sandboxes and audit logs remain per workspace. Only four things cross, and each is a record, never access:
 
 | What crosses | Who sees it |
 | --- | --- |
 | A program's request to a product, and the answer | The company's architects, and the products it touches |
 | The contract of a product named in `depends_on` | The product that depends on it |
-| Who depends on a contract, for an impact check | People who can see both products; for others it is counted, not named |
+| The product map: each product's name, purpose, owners and published contracts (Q14) | People and agents of every product in the company |
+| Who depends on a contract, for an impact check | The company's architects; others see the product's name from the map, and nothing more about it |
 
 - `depends_on` may name a product in the same company, or a shared service. Anything else is refused when the
   manifest is read.
@@ -138,6 +143,43 @@ any contract the design uses from a domain that wasn't in scope.
 
 Size alone is a reason for a domain, never for a product.
 
+### 7. A feature that needs another product to change becomes a program
+
+One rule, at the product boundary: **a feature changes only its own product.** What it does to other products decides
+what it is:
+
+| The feature | It is |
+| --- | --- |
+| Uses another product's contract as it is | A feature. The dependency is recorded |
+| Changes its own contract without breaking anyone who uses it | A feature. The products that use it are told |
+| Needs another product to change, or breaks a contract another product uses | A program |
+
+So a dependency alone never makes a program, and neither does touching several domains of one product.
+
+There are three ways in, for what is known at each point:
+
+1. **At the start, by the owner.** Someone who knows the change is wide starts a program with a goal in plain words.
+   Valxel reads the product map and proposes the products and what each has to change.
+2. **At discovery, as a suggestion.** Discovery and spec compare every request with the product map. A likely match is
+   shown with its evidence: "This may also change APX (Ledger)". The person starts a program or carries on, because
+   at this point it is only a likeness.
+3. **At architecture, as a rule.** The design says which contracts it needs, new or changed. If one belongs to another
+   product, or a changed contract has users it would break, G4 can't approve the design as a feature. The person
+   makes it a program, or sends the design back to avoid the change. If the need only shows during build, the
+   feature returns to architecture and meets the same rule.
+
+**Nothing is redone.** The feature becomes its own product's share of the program, with its discovery, PRD, design and
+approvals. The program's steps start from the contract changes the design found. An approval is reopened only if the
+program changes what was approved. The feature waits until the program is approved at G1-P.
+
+**A small program stays small.** The product that raised it has already accepted its share, so it isn't asked again at
+G0. Two products and one contract change means one approval at G1-P, one acceptance by the other product, and one
+shared release.
+
+**Not knowing is shown.** If a product's links or contracts are missing or can't be read, G4 names it as unknown and a
+person accepts that with a reason. It is never shown as "no impact". The affected product's owners are told whenever a
+program names them, so they can say what the record missed.
+
 ## Order of work
 
 Tracked in #446. Each step has its tests first and changes ADR 0008's table in the same pull request.
@@ -145,12 +187,14 @@ Tracked in #446. Each step has its tests first and changes ADR 0008's table in t
 1. Domains inside a product: format, scope at G2, rule owners, and the selector (with ADR 0021's steps).
 2. Company in the registry and the database policies, with `depends_on` held to one company.
 3. Programs and the product map move to the company.
-4. Inception suggests domains, and growth warnings.
+4. A feature that needs another product becomes a program (section 7).
+5. Inception suggests domains, and growth warnings.
 
 Step 1 needs nothing from 2 and 3. The tests that must fail if a control breaks: a program naming another company's
 product; `depends_on` another company's product; a workspace with no company; a company architect opening a
-workspace's session, code or cloud account; a program step run in a scope holding two workspaces; and a member of
-one workspace reading another's features through a program.
+workspace's session, code or cloud account; a program step run in a scope holding two workspaces; a member of
+one workspace reading another's features through a program; and G4 approving, as a feature, a design that needs
+another product to change.
 
 When step 3 merges, rule 6 in `CLAUDE.md` needs new words. Proposed: *"Companies never see each other. Workspaces of
 one company meet only through records: programs, contracts and impact checks. Every query is scoped by workspace;
@@ -166,6 +210,10 @@ every cloud call into a customer's account carries that workspace's external ID 
 - **The workspace is the product, as one level.** Simpler to draw, and it is how most will look. Kept apart in
   the model so
   that small products can share a boundary without paying for two.
+- **Every feature is a program.** No impact could be missed at the start, but most features touch one product, and each
+  would pay for approvals it doesn't need.
+- **Decide at discovery only.** Cheaper to change course, but a request in plain words is weak evidence. Forcing a
+  program on it would often be wrong, in both directions.
 - **Programs keep a scope over all their workspaces.** Easier to write, but one mistake in a query would then show every
   workspace involved.
 
@@ -175,6 +223,10 @@ every cloud call into a customer's account carries that workspace's external ID 
 - A feature inside one product never needs a program, however many domains it touches.
 - "Domain" changes meaning in code, records and docs. What ADR 0016 and the code call a domain is a product here.
   Until the rename lands, both meanings exist, so new code says `product_domain` for the new one.
+- There will be more programs, and most will be small. A needed change in another product can no longer be made
+  inside a feature with only co-approval.
+- Finding the impact is only as good as the recorded links and contracts. A call nobody recorded is missed until
+  contract tests or the other product's owners catch it.
 - Programs cross a boundary they didn't before. This is the most sensitive part, and why it comes after the company
   exists and is tested.
 - The numbers above come from synthetic records. The feature trial in #446 shows whether they hold.
@@ -186,6 +238,8 @@ Discussed in #446:
 | | Question | Proposed |
 | --- | --- | --- |
 | Q10 | Where is a feature's domain scope confirmed? | G2, with the PRD; G4 in express |
-| Q11 | Can a feature in one workspace change a repo in another? Today it can, through `depends_on`, if the other's owners approve at G4 to G6 | No: it reads the contract, and a change becomes a program. Shared services are the exception to settle |
+| Q11 | Can a feature change another product's repo? Today it can, through `depends_on`, if the other's owners approve at G4 to G6 | No, in the same workspace or not: it becomes a program (section 7). Shared services are the exception to settle |
 | Q12 | Estate Mapper finds "domains" in an existing system. Are those products or domains now? | It drafts domains; a person groups them into products and workspaces |
 | Q13 | Where does the program's own state live, when rows are held to a workspace? | In a policy of its own by company, readable by its architects and members of the products it touches |
+| Q14 | May everyone in a company see that a product exists? An owner can't be warned about a product they may not know of | Yes: name, purpose, owners and published contracts. Never its rules, features, incidents or code. A product may be marked private; then only the company's architects are told |
+| Q15 | Does a small program need every program gate? | Yes, but the product that raised it isn't asked again at its G0 |
