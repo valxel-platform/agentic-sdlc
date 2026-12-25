@@ -242,7 +242,7 @@ def check(services, state, est, *, wave=()):
             for p in sorted(providers)
         }
         if state.get("assess_domains"):
-            recorded = assessments.callers(services, state["workspace"], est)
+            recorded = assessments.callers(services, state["workspace"], est, providers, report.notes)
             for provider, facts in evidence.items():
                 for caller in sorted(recorded.get(provider, ())):
                     facts.direct.add(caller)

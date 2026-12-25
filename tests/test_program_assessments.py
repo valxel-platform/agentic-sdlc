@@ -86,6 +86,7 @@ def test_drift_during_release_reopens_only_unshipped_steps_and_invalidates_votes
     assert changed["gate"] == "g1p"
     assert set(changed["reopened"]) == {s["id"] for s in initial["steps"][1:]}
     assert "PrivateType" not in str(changed)
+    assert "No provider step" in changed["preview"] and "Schemas touched 1" in changed["preview"]
     assert graph.get_state(cfg).values["status"] == "releasing"
     svc.github.files[SPEC] = spec("boolean")
     assert run(APPROVE)["preview"] != changed["preview"]
@@ -169,3 +170,105 @@ def test_guard_before_voting_and_abort_leave_releases_dark(setup):
     assert held["releases"] == READY["releases"] and not held["approved_by"]
     stopped = graph.invoke(Command(resume=dict(APPROVE, decision="abort")), cfg)
     assert stopped["status"] == "dropped" and not stopped["approved_by"]
+
+
+def test_planned_expand_and_removal_show_ownership_and_private_diffs(setup):
+    svc, initial = setup
+    graph = programs.build_program_graph(svc, InMemorySaver())
+    cfg = {"configurable": {"thread_id": "planned"}}
+
+    def run(value):
+        return graph.invoke(Command(resume=value), cfg)["__interrupt__"][0].value
+
+    old = "  /private-old: {get: {}}\n"
+    new = "  /private-new: {post: {}}\n"
+    svc.github.files[SPEC] = spec() + "paths:\n" + old
+    graph.invoke(initial, cfg)
+    run(APPROVE)
+    run({"declined": []})
+    svc.github.files[SPEC] += new
+    expand = run(READY)["preview"]
+    assert "shop-expand-checkout (expand)" in expand
+    assert "Operations added 1, removed 0" in expand
+    assert "shop provides checkout" in expand
+    assert run(APPROVE)["gate"] == "program_release"
+    run(RELEASE)
+    run({"status": "success"})
+    run({"declined": []})
+    assert run(READY)["gate"] == "program_release"
+    run(RELEASE)
+    run({"status": "success"})
+    run({"declined": []})
+    svc.github.files[SPEC] = spec("integer") + "paths:\n" + new
+    removal = run(READY)["preview"]
+    assert "shop-contract-checkout (contract)" in removal
+    assert "Operations added 0, removed 1" in removal and "Schemas touched 1" in removal
+    assert "private-" not in str(graph.get_state(cfg).values) + expand + removal
+    assert run(APPROVE)["gate"] == "program_release"
+
+
+def test_unrelated_bad_assignments_do_not_block_but_recorded_caller_does(setup, monkeypatch):
+    svc, initial = setup
+    est = programs.read_estate(svc, initial["workspace"])
+    monkeypatch.setattr(programs, "read_estate", lambda *_: est)
+    monkeypatch.setitem(svc.settings.registry, "OTHER", SimpleNamespace(workspace=initial["workspace"]))
+    for name, product in [("absent", "UNKNOWN"), ("billing", "OTHER"), ("sales", "OTHER")]:
+        est["domains"].append(dict(est["domains"][0], id=name, product=product))
+    edge = {"product_id": "OTHER", "type": "calls", "from_product": "", "to_product": "SHOP"}
+    rows = [dict(edge, from_product="FARM"), dict(edge, type="uses"), dict(edge, to_product="FARM")]
+    monkeypatch.setattr(svc.knowledge_links, "links", lambda visible: rows)
+    assert not programs.plan(svc, initial)["findings"]
+    rows.append(edge)
+    assert "billing, sales: ambiguous ownership" in str(programs.plan(svc, initial)["findings"])
+    rows.clear()
+    est["domains"][-1]["product"] = "SHOP"
+    assert "shop: ambiguous ownership" in str(programs.plan(svc, initial)["findings"])
+
+
+def test_wrong_estate_workspace_rejected_before_reads(setup, monkeypatch):
+    svc, initial = setup
+    est = dict(programs.read_estate(svc, initial["workspace"]), workspace="other")
+    monkeypatch.setattr(programs, "read_estate", lambda *_: est)
+    monkeypatch.setattr(svc.knowledge_links, "links", Mock())
+    monkeypatch.setattr(svc, "snapshot", Mock())
+    assert "wrong workspace" in str(programs.plan(svc, initial)["findings"])
+    svc.knowledge_links.links.assert_not_called()
+    svc.snapshot.assert_not_called()
+
+
+@pytest.mark.parametrize("changed", ["product", "architects"])
+def test_recheck_holds_on_reassignment_or_missing_architects(setup, monkeypatch, changed):
+    svc, initial = setup
+    state = {**initial, **programs.plan(svc, initial)}
+    est = programs.read_estate(svc, initial["workspace"])
+    monkeypatch.setattr(programs, "read_estate", lambda *_: est)
+    if changed == "product":
+        monkeypatch.setitem(svc.settings.registry, "OTHER", SimpleNamespace(workspace=initial["workspace"]))
+        next(d for d in est["domains"] if d["id"] == "farm")["product"] = "OTHER"
+    else:
+        est["architects"] = []
+    result = programs.asks(svc, state)
+    assert result.goto == "reassess" and result.update["pending_contracts"]["issues"]
+    if changed == "product":
+        assert "farm: product changed" in str(result.update)
+    svc.program_ask.assert_not_called()
+
+
+def test_two_providers_for_one_dependency_are_rejected(setup):
+    svc, initial = setup
+    steps = initial["steps"]
+    steps.append(dict(steps[0], id="second", domain="farm"))
+    steps[1]["needs"].append("second")
+    assert "Cannot assess contracts" in str(programs.plan(svc, initial)["findings"])
+
+
+def test_openapi_scope_and_empty_links_visible_at_gate(setup):
+    svc, initial = setup
+    initial["steps"] = sequence.steps_from([], [dict(CHANGE, contract="Stock events")])
+    plan = programs.plan(svc, initial)
+    assert not plan["findings"]
+    notes = " ".join(plan["impact_notes"])
+    assert "No domain records read" in notes
+    assert "OpenAPI only" in notes and "ODCS files are not checked" in notes
+    del svc.github.files[SPEC]
+    assert "incomplete contract evidence" in str(programs.plan(svc, initial)["impact_notes"])

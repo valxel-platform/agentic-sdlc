@@ -160,7 +160,10 @@ def _assessment(services, state, est, domains):
     if enabled and any(s.get("contract") for s in state["steps"]):
         try:
             commitments = assessments.assess(services, state, est, domains)
+            report.notes.append("OpenAPI only. Event contracts and ODCS files are not checked.")
             report.notes.extend(assessments.describe(k, v) for k, v in commitments.items())
+        except assessments.OwnershipError as exc:
+            report.findings.append(f"Cannot assess contracts. {exc}.")
         except Exception:  # noqa: BLE001 - product source failures may contain private details
             report.findings.append("Cannot assess contracts. Check assignments and API documents, then retry.")
     return report, enabled, commitments
@@ -268,10 +271,12 @@ def _changed(services, state, *, dark, records=None):
         fresh = assessments.assess(services, state, est, state["domains"])
         for sid, row in fresh.items():
             old = previous[sid]
-            if row != old:
+            if assessments.changed(old, row):
                 pending["changes"][sid] = row
                 if not set(old["sources"]).issubset(row["sources"]):
                     pending["issues"].append(f"{sid}: contract evidence disappeared. Restore it and retry.")
+    except assessments.OwnershipError as exc:
+        pending["issues"].append(f"Cannot recheck contracts. {exc}.")
     except Exception:  # noqa: BLE001 - no source errors in the shared program
         pending["issues"].append("Cannot recheck contract evidence. Restore domain access and assignments, then retry.")
     if not pending["changes"] and not pending["issues"]:
@@ -287,7 +292,15 @@ def reassess(services, state: ProgramState) -> Command:
     pending = state["pending_contracts"]
     changes = pending["changes"]
     old = state["commitments"]
-    lines = [f"Previously {old[k]['digest'][:12]}. {assessments.describe(k, v)}" for k, v in changes.items()]
+    lines = ["OpenAPI only. Event contracts and ODCS files are not checked."]
+    shown = set()
+    for sid, row in changes.items():
+        key = (row["provider"], row["contract"], old[sid]["digest"], row["digest"])
+        if key not in shown:
+            shown.add(key)
+            lines.append(f"Previously {old[sid]['digest'][:12]}. {assessments.delta(old[sid], row)} "
+                         f"{assessments.wave_owner(state['steps'], _wave(state), row, pending['dark'])}")
+        lines.append(assessments.describe(sid, row))
     allowed = ("retry", "abort") if pending["issues"] else PLAN_DECISIONS
     packet = _gate(state, "g1p", approvers=pending["architects"], allowed=list(allowed),
                    findings=pending["issues"], reopened=list(changes),
