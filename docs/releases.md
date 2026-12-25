@@ -79,9 +79,8 @@ branch.
 The deployment repository should protect its default branch and require a review the tool's App
 can't give, so that proposing stays all it can do.
 
-Adopted 2026-11-23. Valxel's source is public under the Business Source License 1.1
-([LICENSE](../LICENSE), [ADR 0006](adr/0006-business-source-license.md)), free for individuals,
-small businesses, schools and nonprofits. It is maintained on a best-effort basis: these are the
+Adopted 2026-11-23. Valxel's source is open under the Apache License 2.0
+([LICENSE](../LICENSE), [ADR 0020](adr/0020-apache-license.md)). It is maintained on a best-effort basis: these are the
 project's aims, not guarantees.
 
 | | |

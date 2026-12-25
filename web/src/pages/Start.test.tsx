@@ -183,15 +183,13 @@ describe("ChoosePlan", () => {
     expect(screen.getByText(/Hosted dev and staging are free for 14 days/)).toBeInTheDocument();
   });
 
-  it("shows the install guide for self-hosted only after the licence check", async () => {
+  it("shows the install guide for self-hosted, with no size check (Apache 2.0)", async () => {
     const user = userEvent.setup();
     renderStart("/start");
     await user.click(await screen.findByRole("radio", { name: /Self-hosted/ }));
     expect(screen.getByRole("heading", { name: "Self-hosted" })).toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: "Open the install guide" })).not.toBeInTheDocument();
-    expect(screen.getByText(/Larger organizations/)).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
     expect(screen.queryByLabelText(/Name/)).not.toBeInTheDocument();
-    await user.click(screen.getByRole("checkbox"));
     const guide = screen.getByRole("link", { name: "Open the install guide" });
     expect(guide).toHaveAttribute("href", "https://example.com/install");
     expect(guide).toHaveAttribute("target", "_blank");
