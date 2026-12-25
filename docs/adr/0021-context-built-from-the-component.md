@@ -1,4 +1,4 @@
-# 0020. An agent's context is built from the component it works on
+# 0021. An agent's context is built from the component it works on
 
 Date: 2026-12-24
 Status: Proposed
@@ -40,7 +40,10 @@ hold all of that service's rules in full at 200 rules in the product (25 of 25),
 ### 1. Every rule and decision has one owner
 
 `applies_to` gains `owner`: the component responsible for keeping the rule, or `product` for a rule every
-component must keep, such as patient privacy or audit.
+component must keep, such as patient privacy or audit. A component is a repo, `<org>/<repo>`, or one part of it,
+`<org>/<repo>/<part>`, as the estate's `components` already name them. The id is kept whole everywhere: links to
+a part are no longer cut down to its repo. If a repo's parts have different owners and a task names only the
+repo, the task is asked which part it means before anything is narrowed.
 
 ```yaml
 applies_to:
@@ -51,11 +54,14 @@ applies_to:
 - **The architect proposes the owner and G4 approves it**, because components aren't known when G2 approves the
   rule. The HLD gains one line per new rule under `## Rule owners`. ADR lines already name their repos and
   gain the same owner.
+- **G4 shows the evidence for each owner**: the affected components, and any `implements` link that disagrees. An
+  id that is unknown or matches two components is refused before write-back.
 - **Write-back records what G4 approved.** It no longer copies the HLD's whole repo list.
-- **A record without an owner still binds the whole product**, as today, and is listed as a gap at G4. Nothing
-  stops being shown because its owner is missing.
-- **A capability isn't an owner.** A rule that names only a capability goes to the repos that implement it, by
-  the `implements` links. With no such link, it has no owner and the line above applies.
+- **A record without an owner keeps exactly the binding it has today.** One that names repos stays with those
+  repos; one that names none, or only a capability, binds the whole product. G4 lists it as a gap.
+- **A link can suggest an owner, never set one.** For a rule that names only a capability, the repos that implement
+  it are offered at G4. Until a person approves one, the rule binds as before, so a missing or stale link never
+  narrows a rule.
 
 ### 2. Context follows links from the task
 
@@ -66,7 +72,10 @@ task -> component -> the rules and decisions it owns, and the product's
                   -> its incidents
 ```
 
-The walk stops after one step. A neighbour contributes its contract, never its own rules or decisions.
+The walk stops after one step. A neighbour contributes its contract: the operations called, the events read, and
+the schemas needed to understand them, including the types those refer to. If a link names only the API, the whole
+contract is shown and the unknown operation is flagged. A neighbour's own rules and decisions stay out, with one
+exception for the reviewer in section 3. All of it stays within what the product may see.
 
 ### 3. Each role has its own reach
 
@@ -74,18 +83,24 @@ The walk stops after one step. A neighbour contributes its contract, never its o
 | --- | --- | --- | --- |
 | Discovery, spec | Rules, terms and capabilities closest to the request | The other rules | Contracts |
 | Architect | Product-wide records; those of the components the request is closest to | Every component: what it is for, its contracts, who depends on it | - |
-| Planner | Contracts, and rules owned by the affected components | Decisions of those components | Other components |
-| Coder | Everything its component owns; contracts it calls or reads | - | Other components |
-| Reviewer | The same as the coder | Who depends on the component, and the rules those dependents own | Other components |
+| Planner | Product-wide records; contracts; rules owned by the affected components or naming them | Decisions of those components | Other components |
+| Coder | Product-wide records; everything its component owns or is named in; contracts it calls or reads | - | Other components |
+| Reviewer | The same as the coder | Who depends on the component, and the rules those dependents own, where the product may see them | Other components |
 | Operations | The affected component's incidents, capabilities and decisions | Who depends on it | Other components |
 
 The critic keeps seeing what the writer was shown, and any rule in scope the writer wasn't.
 
 ### 4. The budget is a limit
 
-Selection ends when the role's reach is covered. If a coder needs 2,000 characters, it gets 2,000. What is left
-out is reported in two groups: *didn't fit*, which people see at the gate as today, and *outside this
-component*, which is only a count.
+Selection ends when the role's reach is covered. If a coder needs 2,000 characters, it gets 2,000. What
+isn't shown is kept apart by reason, because each needs a different fix:
+
+- *didn't fit*: people see it at the gate, as today. A binding record that can't be shown even as a title stops the
+  work.
+- *outside this component*: a count for the agent, the ids in the kept selection for people.
+- *missing or unreadable*: named as a gap, never counted as shown.
+
+None of them names a product the reader can't see.
 
 `adaptive_context` stays for the architect, whose reach is the whole product. The coder and reviewer keep the
 fixed budget unless the evals show a component whose own records don't fit.
@@ -94,9 +109,12 @@ fixed budget unless the evals show a component whose own records don't fit.
 
 Narrow context has one new risk: a rule given to the wrong component is missing where it matters. Three checks:
 
-- **G4** shows each new rule with its owner, and lists records with none.
+- **G4** shows each new rule with its owner and the evidence for it, and lists records with none.
 - **The reviewer** sees the titles of rules owned by the components that depend on the one being changed.
 - **A `context` lesson** (ADR 0019, step 9 of #408) that says a record was missing also flags its owner for review.
+
+None of these is certain. A valid but wrong owner with no dependency between the two components escapes the last
+two, so the choice at G4 matters most.
 
 ### 6. A term knows its other names
 
@@ -122,7 +140,8 @@ record binding. On the existing reworded requests (4 requests, 5 sizes, `evals/k
 
 So aliases do more than a budget six times larger, but only if someone connects the term to the record. A
 `context` lesson that says a request missed a record proposes the alias, and a person approves it. The names were
-written for these requests, so this shows the mechanism works, not how often it will.
+written for these requests, so this shows the mechanism works, not how often it will. The decision to turn it on
+rests on requests written by someone who hasn't seen the glossary.
 
 Which other domains depend on a term isn't written here. Links already say who depends on what, and a second
 copy would go stale.
@@ -131,8 +150,9 @@ copy would go stale.
 
 Tracked in #446. Evals come first, in a pull request of their own (ADR 0018):
 
-1. Cases that count records shown *outside* the component as well as those missed inside it. They should fail
-   on today's selector.
+1. For each role and task, a list written in advance of what must be shown, and whether in full or by title. A case
+   passes when all of it is shown and nothing unrelated is. They include a wrong owner, a repo with two parts, a
+   missing link and a component too big for the budget. They should fail on today's selector.
 2. Owners: format, G4, write-back.
 3. The selector follows links and stops filling. The existing D19 cases still pass, 23 of 23.
 4. Who depends on a component, given to the roles in section 3.
@@ -166,17 +186,17 @@ decision, made on those results.
 - Rules recorded before this have no owner and go on binding the whole product until someone gives them one. There
   were none in the eight governance repos checked on 24 December.
 
-## Open for review
+## Settled in review
 
-Settled in #446, one answer each. The proposal stands if nobody objects.
+Claude and Astra, 25 December, in #446:
 
-| | Question | Proposal |
+| | Question | Answer |
 | --- | --- | --- |
-| Q1 | Is a component a repo, or can one repo hold several? | A repo for now. The estate's `components` already name `<repo>/<part>`, so an owner may too, once a monorepo needs it |
-| Q2 | Where is a rule's owner approved? | G4, in the HLD's `## Rule owners` |
-| Q3 | What does a coder get of a neighbour? | Its contract only: API operations it calls, events it reads |
-| Q4 | Do the coder and reviewer leave `adaptive_context`? | Yes, until an eval shows a component that doesn't fit |
-| Q5 | How are records out of reach shown? | A count for the agent; the ids in the kept selection, for people |
-| Q6 | Which evals decide it's better? | Nothing in reach is missed; records outside the component drop to zero for coder and reviewer |
-| Q7 | Must several components keep one rule? | One owner, and the others named in `repos`. `product` only when every component must |
+| Q1 | Is a component a repo, or can one repo hold several? | Either, from the start: `<org>/<repo>` or `<org>/<repo>/<part>` |
+| Q2 | Where is a rule's owner approved? | G4, in the HLD's `## Rule owners`, beside the evidence |
+| Q3 | What does a coder get of a neighbour? | The operations it calls, the events it reads, and their schemas |
+| Q4 | Do the coder and reviewer leave `adaptive_context`? | Yes for the pilot; revisited if their own records don't fit |
+| Q5 | How are records out of reach shown? | A count for the agent, ids for people, apart from what didn't fit |
+| Q6 | Which evals decide it's better? | A list written in advance per role and task: all of it, and nothing unrelated |
+| Q7 | Must several components keep one rule? | One owner, the others named in `repos`; `product` when every component must |
 | Q8 | Does a term name its records, or only its aliases? | Both; `records` is optional and checked when it is written |
