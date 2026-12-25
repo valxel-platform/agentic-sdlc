@@ -9,7 +9,7 @@ from urllib.parse import unquote
 import pytest
 
 from valxel_sdlc.graph import phase
-from valxel_sdlc.integrations.github import GitHubRest, StubGitHub
+from valxel_sdlc.integrations.github import CODER, GitHubRest, StubGitHub
 
 APP, BRANCH = "valxel[bot]", "feature/X-1"
 ZERO = "0" * 40
@@ -20,14 +20,18 @@ class Repo:
 
     def __init__(self):
         self.commits, self.pushes, self.head, self.calls = {}, [], "", []
-        self.signs, self.total, self.move_to = True, None, ""
+        self.signs, self.listed, self.meanwhile = True, None, None
 
-    def push(self, *shas, by=APP, signed=False, parents=None):
+    def commit(self, sha, *parents, signed=False, email=CODER[1], login=None):
+        self.commits[sha] = {"sha": sha, "parents": [{"sha": p} for p in parents], "author": login and {"login": login},
+                             "commit": {"message": f"work {sha}\n", "tree": {"sha": f"t-{sha}"},
+                                        "committer": {"email": email}, "verification": {"verified": signed}}}
+        return self
+
+    def push(self, *shas, by=APP, parents=None, **kw):
         before = self.head or ZERO
         for sha in shas:
-            onto = [{"sha": p} for p in parents or [self.head or "m0"]]
-            self.commits[sha] = {"sha": sha, "parents": onto, "commit": {
-                "message": f"work {sha}\n", "tree": {"sha": f"t-{sha}"}, "verification": {"verified": signed}}}
+            self.commit(sha, *(parents or [self.head or "m0"]), **kw)
             self.head = sha
         self.pushes.insert(0, {"actor": {"login": by}, "before": before, "after": self.head})
         return self
@@ -43,7 +47,7 @@ class Repo:
         return out
 
     def open(self, req, timeout=None):
-        path = unquote(req.full_url.split("/repos/o/r", 1)[1])
+        path = unquote(req.full_url.split("https://api.github.com", 1)[1].removeprefix("/repos/o/r"))
         body = json.loads(req.data) if req.data else None
         self.calls.append((req.get_method(), path, body))
         out = self.route(req.get_method(), path, body)
@@ -53,25 +57,36 @@ class Repo:
 
     def route(self, method, path, body):
         if path == "":
-            return {"default_branch": "main"}
+            return {"default_branch": "main", "node_id": "R_1"}
         if path == f"/git/ref/heads/{BRANCH}":
-            made = any(c[1] == "/git/commits" for c in self.calls)
-            return {"object": {"sha": self.move_to if made and self.move_to else self.head}} if self.head else None
+            return {"object": {"sha": self.head}} if self.head else None
         if path == f"/compare/main...{self.head}":
             line = self.line()
-            return {"merge_base_commit": {"sha": "m0"}, "commits": line, "total_commits": self.total or len(line)}
-        if path == f"/activity?ref=refs/heads/{BRANCH}&per_page=100":
-            return self.pushes
-        if (method, path) == ("POST", "/git/commits"):
+            return {"merge_base_commit": {"sha": "m0"}, "commits": line[:self.listed], "total_commits": len(line)}
+        if method == "POST":
+            return self.write(path, body)
+        assert path == f"/activity?ref=refs/heads/{BRANCH}&per_page=100", f"no route {method} {path}"
+        return self.pushes
+
+    def write(self, path, body):
+        if path == "/git/commits":
             sha = f"s{len(self.commits)}"
-            self.commits[sha] = {"sha": sha, "parents": [{"sha": p} for p in body["parents"]], "commit": {
-                "message": body["message"], "tree": {"sha": body["tree"]}, "verification": {"verified": self.signs}}}
+            self.commit(sha, *body["parents"], signed=self.signs, email="noreply@github.com", login=APP)
+            self.commits[sha]["commit"].update(message=body["message"], tree={"sha": body["tree"]})
             return {"sha": sha, "verification": {"verified": self.signs}}
-        if (method, path) == ("PATCH", f"/git/refs/heads/{BRANCH}"):
-            self.pushes.insert(0, {"actor": {"login": APP}, "before": self.head, "after": body["sha"]})
-            self.head = body["sha"]
-            return {}
-        raise AssertionError(f"no route {method} {path}")
+        if path == "/graphql":
+            if self.meanwhile:
+                self.meanwhile(self)  # as the write arrives
+            to = body["variables"]["input"]
+            [move] = to["refUpdates"]
+            assert "updateRefs(input: $input)" in body["query"]
+            assert (to["repositoryId"], move["name"], move["force"]) == ("R_1", f"refs/heads/{BRANCH}", True)
+            if move["beforeOid"] != self.head:  # GitHub answers 200 with the refusal inside
+                return {"data": {"updateRefs": None}, "errors": [{"message": "ref is not at beforeOid"}]}
+            self.pushes.insert(0, {"actor": {"login": APP}, "before": self.head, "after": move["afterOid"]})
+            self.head = move["afterOid"]
+            return {"data": {"updateRefs": {"clientMutationId": None}}}
+        raise AssertionError(f"no route POST {path}")
 
 
 class _Resp(BytesIO):
@@ -97,11 +112,11 @@ def test_an_agents_commits_are_made_again_by_the_app_with_the_same_content():
     assert all(c["commit"]["verification"]["verified"] for c in line)
     assert line[0]["commit"]["message"] == "work a\n\nValxel-Feature: X-1\nValxel-Signed-From: a"
     # GitHub signs an App's commit only when nobody is named as its author or committer.
-    assert all(set(b) == {"message", "tree", "parents"} for m, _, b in writes(repo) if m == "POST")
+    assert all(set(b) == {"message", "tree", "parents"} for _, p, b in writes(repo) if p == "/git/commits")
 
 
 def test_what_is_signed_already_is_left_alone():
-    repo = Repo().push("note", signed=True).push("a")
+    repo = Repo().push("note", signed=True, email="noreply@github.com", login=APP).push("a")
     assert sign(repo) == "" and repo.line()[0]["sha"] == "note"
     done = repo.head
     repo.calls.clear()
@@ -125,7 +140,14 @@ def test_a_merge_keeps_both_its_parents():
     (lambda r: r.push("a").pushes.clear(), "doesn't list who pushed"),
     (lambda r: r.push("a").push("b").pushes.pop(0), "doesn't list who pushed"),  # the last push isn't listed yet
     (lambda r: r.push("a").push("b").pushes.pop(), "doesn't list who pushed"),
-    (lambda r: (r.push("a"), setattr(r, "total", 251)), "more than GitHub lists"),
+    (lambda r: (r.push("a", signed=True).push("b"), setattr(r, "listed", 1)), "more than GitHub lists"),  # b unlisted
+    (lambda r: r.commit("theirs", "m0", email="sam@x.io").push("a").push("m", parents=["a", "theirs"]), "by a merge"),
+    # A side branch can claim to be the coder's too.
+    (lambda r: r.commit("theirs", "m0").push("a").push("m", parents=["a", "theirs"]), "by a merge"),
+    (lambda r: r.push("theirs", "a", email="sam@x.io"), "wasn't made by a Valxel agent"),  # fast-forwarded, then pushed
+    # Made again only because it sits on an unsigned one: a person's signature isn't swapped for the App's.
+    (lambda r: r.push("a").commit("hers", "a", signed=True, email="m@x.io", login="maria").push("b", parents=["hers"]),
+     "wasn't made by a Valxel agent"),
 ])
 def test_nothing_is_signed_unless_the_app_pushed_all_of_it(make, why):
     repo = Repo()
@@ -136,20 +158,29 @@ def test_nothing_is_signed_unless_the_app_pushed_all_of_it(make, why):
 
 
 def test_a_person_who_signed_their_own_commit_does_not_stop_the_agents():
-    repo = Repo().push("theirs", by="maria", signed=True).push("a")
+    repo = Repo().push("theirs", by="maria", signed=True, email="m@x.io", login="maria").push("a")
     assert sign(repo) == "" and repo.line()[0]["sha"] == "theirs"
 
 
-def test_the_branch_stays_put_when_github_does_not_sign_or_someone_pushed_meanwhile():
+def test_a_push_while_the_app_is_signing_stays_on_the_branch():
+    repo = Repo().push("a")
+    repo.meanwhile = lambda r: r.push("theirs", by="maria", signed=True)
+    assert "moved meanwhile" in sign(repo) and repo.head == "theirs"
+    assert [c[1] for c in writes(repo)] == ["/git/commits", "/graphql"]  # refused once, not tried again
+
+
+def test_an_apps_own_signed_commit_on_top_of_an_unsigned_one_is_made_again():
+    repo = Repo().push("a").push("note", signed=True, email="noreply@github.com", login=APP)
+    assert sign(repo) == "" and [c["commit"]["tree"]["sha"] for c in repo.line()] == ["t-a", "t-note"]
+
+
+def test_the_branch_stays_put_when_github_does_not_sign_or_lists_commits_out_of_order():
     repo = Repo().push("a")
     repo.signs = False
     assert "didn't sign" in sign(repo) and repo.head == "a"
     repo = Repo().push("a", "b")
     repo.line = lambda: [repo.commits["b"], repo.commits["a"]]  # b would keep its unsigned parent
     assert "before the one it follows" in sign(repo) and repo.head == "b"
-    repo = Repo().push("a")
-    repo.move_to = "new"
-    assert "moved" in sign(repo) and repo.head == "a"
 
 
 def test_a_failure_to_sign_is_said_and_never_stops_the_build(monkeypatch):

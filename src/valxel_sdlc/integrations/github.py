@@ -37,6 +37,41 @@ PROVISIONING_PERMISSIONS = {"administration": "write", "contents": "write", "pul
                             "workflows": "write"}
 
 
+# Who an agent's commits say they are by (sandbox.py sets it in every checkout).
+CODER = ("valxel-coder", "valxel-coder@users.noreply.github.com")
+
+_MOVE_REF = "mutation($input: UpdateRefsInput!) { updateRefs(input: $input) { clientMutationId } }"
+
+
+def _verified(commit: dict) -> bool:
+    return bool(commit["commit"]["verification"]["verified"])
+
+
+def _not_ours(commits: list[dict], head: str, app: str) -> str:
+    """Why the App shouldn't make the branch's unsigned commits again, or "". Its push alone doesn't say whose a
+    commit is: an agent can merge or fast-forward to someone else's branch and push that."""
+    listed, at, line = {c["sha"]: c for c in commits}, head, set()
+    while at in listed and at not in line:  # the branch's own line of work: first parents
+        line.add(at)
+        at = listed[at]["parents"][0]["sha"] if listed[at]["parents"] else ""
+    seen: set[str] = set()
+    again: set[str] = set()  # unsigned, or on top of one that is
+    for c in commits:
+        sha, parents = c["sha"], {p["sha"] for p in c["parents"]}
+        if parents & (listed.keys() - seen):
+            return "GitHub listed a commit before the one it follows"
+        seen.add(sha)
+        if _verified(c) and not parents & again:
+            continue
+        again.add(sha)
+        if sha not in line:
+            return f"{sha[:7]} is unsigned and came in by a merge, so the App can't tell whose it is"
+        by_app = _verified(c) and (c.get("author") or {}).get("login") == app
+        if not by_app and (c["commit"].get("committer") or {}).get("email") != CODER[1]:
+            return f"{sha[:7]} wasn't made by a Valxel agent"
+    return ""
+
+
 LIST_LIMIT = 3000  # GitHub lists at most 3,000 of a pull request's files
 
 
@@ -610,10 +645,12 @@ class GitHubRest:
         self.merge_method = merge_method
 
     # -- plumbing
-    def _call(self, method: str, repo: str, path: str, body: dict | None = None, *, ok404: bool = False):
+    def _call(self, method: str, repo: str, path: str | None, body: dict | None = None, *, ok404: bool = False):
+        """One REST call about `repo`, or a GraphQL one when `path` is None."""
         org = repo.split("/", 1)[0]
         data = json.dumps(body).encode() if body is not None else None
-        req = Request(f"{self.api}/repos/{repo}{path}", data=data, method=method, headers={
+        url = f"{self.api.removesuffix('/v3')}/graphql" if path is None else f"{self.api}/repos/{repo}{path}"
+        req = Request(url, data=data, method=method, headers={
             "Authorization": f"Bearer {self.tokens.token(org)}", "Accept": "application/vnd.github+json",
             "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "valxel-sdlc",
             **({"Content-Type": "application/json"} if data else {}),
@@ -630,7 +667,8 @@ class GitHubRest:
                 detail = json.loads(exc.read().decode("utf-8")).get("message", "")
             except Exception:
                 pass
-            raise GitHubError(f"GitHub {method} {repo}{path}: {exc.code} {detail}".strip(), exc.code) from exc
+            what = f"{repo}{path or ' graphql'}"
+            raise GitHubError(f"GitHub {method} {what}: {exc.code} {detail}".strip(), exc.code) from exc
 
     def _default_branch(self, repo: str) -> str:
         return self._call("GET", repo, "")["default_branch"]
@@ -672,32 +710,22 @@ class GitHubRest:
         if not found:
             return ""
         head = found["object"]["sha"]
-        diff = self._call("GET", repo, f"/compare/{quote(self._default_branch(repo))}...{head}")
+        home = self._call("GET", repo, "")
+        diff = self._call("GET", repo, f"/compare/{quote(home['default_branch'])}...{head}")
         commits = diff["commits"]
-        if all(c["commit"]["verification"]["verified"] for c in commits):
-            return ""
         if len(commits) < diff["total_commits"]:  # shortcut: GitHub lists 250 here, page if branches get longer
             return f"the branch has {diff['total_commits']} commits, more than GitHub lists at once"
-        # What the App signs has to be what the App pushed: never a person's commit, nor a stolen token's.
-        first = next(i for i, c in enumerate(commits) if not c["commit"]["verification"]["verified"])
+        if all(_verified(c) for c in commits):
+            return ""
+        first = next(i for i, c in enumerate(commits) if not _verified(c))
         signed = {diff["merge_base_commit"]["sha"], *(c["sha"] for c in commits[:first])}
-        made: dict[str, str] = {}
-        why = self._pushed_by_others(repo, branch, head, signed, app) or self._make_again(repo, commits, trailer, made)
-        # shortcut: read again, then moved. GitHub's REST API can't do both at once, so a push in between would
-        # be lost from the branch; its GraphQL updateRefs can (beforeOid), if people start pushing here too.
-        if not why and self._call("GET", repo, ref)["object"]["sha"] != head:
-            why = "the branch moved while its commits were being signed"
-        if not why:
-            self._call("PATCH", repo, ref.replace("/git/ref/", "/git/refs/"), {"sha": made[head], "force": True})
-        return why
-
-    def _make_again(self, repo: str, commits: list[dict], trailer: str, made: dict[str, str]) -> str:
-        """Fills `made` with each unsigned commit's signed one, or says why it couldn't. No branch moves."""
-        for i, c in enumerate(commits):
-            if {p["sha"] for p in c["parents"]} & {x["sha"] for x in commits[i:]}:
-                return "GitHub listed a commit before the one it follows"
+        # What the App signs has to be what its own session made and pushed. All asked before anything is made.
+        if why := _not_ours(commits, head, app) or self._pushed_by_others(repo, branch, head, signed, app):
+            return why
+        made: dict[str, str] = {}  # each commit made again -> the signed one
+        for c in commits:
             parents = [made.get(p["sha"], p["sha"]) for p in c["parents"]]
-            if c["commit"]["verification"]["verified"] and parents == [p["sha"] for p in c["parents"]]:
+            if _verified(c) and parents == [p["sha"] for p in c["parents"]]:
                 continue
             # No author or committer: GitHub signs an App's commit only when it says who made it.
             new = self._call("POST", repo, "/git/commits", {
@@ -706,6 +734,16 @@ class GitHubRest:
             if not (new.get("verification") or {}).get("verified"):
                 return "GitHub didn't sign the commits the App made"
             made[c["sha"]] = new["sha"]
+        return self._move_ref(repo, home["node_id"], branch, before=head, after=made[head])
+
+    def _move_ref(self, repo: str, node_id: str, branch: str, *, before: str, after: str) -> str:
+        """Moves the branch only if it is still at `before`, so a push since then stays (REST can't do that)."""
+        moved = self._call("POST", repo, None, {"query": _MOVE_REF, "variables": {"input": {
+            "repositoryId": node_id, "refUpdates": [{
+                "name": f"refs/heads/{branch}", "beforeOid": before, "afterOid": after, "force": True}]}}})
+        if moved.get("errors") or not (moved.get("data") or {}).get("updateRefs"):
+            said = "; ".join(str(e.get("message", "")) for e in moved.get("errors") or [])
+            return f"the branch moved meanwhile, or GitHub refused to move it: {said or 'no reason given'}"
         return ""
 
     def _pushed_by_others(self, repo: str, branch: str, head: str, signed: set[str], app: str) -> str:
