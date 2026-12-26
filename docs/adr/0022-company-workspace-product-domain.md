@@ -159,6 +159,33 @@ less, at each step:
   something outside itself asks the level above. It never reaches sideways into another domain or product.
 - **A model proposes, and a person confirms** at the gates that exist today. No new gate is added.
 
+#### Which agent does it
+
+No new agents. An agent takes a role at a level, and the context it is given makes the difference. The architect
+works at two levels: across a product's domains, then inside one.
+
+```mermaid
+flowchart TD
+  P["Program: strategist<br/>picks the products"] -->|"G1-P, then each product's G0"| D["Product: discovery and spec<br/>pick the domains"]
+  D -->|"G2"| A["Between domains: architect<br/>agrees the contracts"]
+  A --> S["Domain: architect<br/>Scheduling's components"]
+  A --> M["Domain: architect<br/>RCM's components"]
+  S --> J["One design, checked by the critic"]
+  M --> J
+  J -->|"G4"| L["Component: planner<br/>splits the work into tasks"]
+  L --> C["Component: coder and reviewer<br/>one component at a time"]
+```
+
+| Level | Agent | Its job here | Today |
+| --- | --- | --- | --- |
+| Program | Strategist | Reads the product map, proposes products, changes and order | Writes product briefs and roadmaps; programs have no agent |
+| Product | Discovery, spec | Say what is wanted, and propose the domains | Built, without domains |
+| Between domains | Architect | Agrees contracts and who owns each | New task |
+| Domain | Architect, once per domain | Picks the components and designs the change | Built for the whole product |
+| Component | Planner | Turns the design into tasks per component | Built |
+| Component | Coder, reviewer | Build and check one component | Built |
+| Every document | Critic | Checks it against what the writer was given | Built |
+
 ### 6. Valxel suggests the split, a person decides
 
 - **At inception**, the brief proposes the domains, and says if part of the scope should be a product or a workspace
