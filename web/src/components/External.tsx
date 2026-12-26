@@ -505,6 +505,35 @@ export function DesignReviewPanel({ review }: { review: DesignReview }) {
             </dd>
           </>
         )}
+        {(review.owners ?? []).length > 0 && (
+          <>
+            <dt>Who keeps each rule</dt>
+            <dd>
+              <ul className="plain-list">
+                {review.owners!.map((o) => (
+                  <li key={o.id}>
+                    <strong>{o.id}</strong> {o.title}
+                    <div className="small">
+                      {o.owner && (
+                        <>
+                          {o.owner === "product" ? "Every component" : short(o.owner)}
+                          {o.also.length > 0 && `, and ${o.also.map(short).join(", ")}`}
+                          {o.evidence && ` (${o.evidence})`}
+                        </>
+                      )}
+                      {(o.problem || o.gap) && (
+                        <>
+                          {o.owner && " "}
+                          <span className={o.problem ? "chip stop" : "chip"}>{o.problem || o.gap}</span>
+                        </>
+                      )}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </dd>
+          </>
+        )}
         <dt>API changes</dt>
         <dd>
           {review.contracts.length === 0 ? (

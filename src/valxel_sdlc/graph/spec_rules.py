@@ -6,6 +6,7 @@ from __future__ import annotations
 from .. import profiles
 from ..agents.parse import parse_affected_repos
 from ..graph_events import event, now
+from ..knowledge import owners
 from ..knowledge import rules as business
 from ..knowledge.writeback import record_rules
 from ..records import merge_now
@@ -77,11 +78,17 @@ def carry_rules(services, state, approved: dict, hld: str = "") -> None:
     if not some and not any(e["feature"] == fid for e in services.catalog.rules(state["product_id"])):
         return
     repos = [r["name"] for r in parse_affected_repos(hld)]
+    kept = owners.approved(hld, owners.product_repos(services.feature_snapshot(state), hld)) if hld else {}
+
+    def binds(i: str) -> dict:
+        mine = kept.get(i) or {"owner": "", "also": repos}
+        return {"owner": mine["owner"], "repos": owners.reach(mine["owner"], mine["also"])}
+
     services.catalog.register({
         "id": f"RULES-{fid}", "product_id": state["product_id"], "name": state["title"],
         "status": "rules" if some else "rules_withdrawn", "feature": fid,
         "rules": [{"id": r["id"], "statement": r["statement"], "why": r["why"], "status": "approved", "feature": fid,
-                   "repos": repos, "verified_by": [f"{fid}/{c}" for c in r["criteria"]],
+                   **binds(r["id"]), "verified_by": [f"{fid}/{c}" for c in r["criteria"]],
                    "motivated_by": r["motivated_by"], "supersedes": r["supersedes"]}
                   for r in approved.get("rules") or []],
         "terms": [{**t, "feature": fid} for t in approved.get("terms") or []]})

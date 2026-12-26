@@ -32,6 +32,7 @@ def propose_record_update(services, state: dict, hld: str, design: dict) -> dict
     from ..agents.parse import hld_adrs as _hld_adrs
 
     from ..datasets import load, parse_hld
+    from . import owners
 
     adrs = design.get("adrs") or _hld_adrs(hld)
     data_contracts, _ = parse_hld(hld)
@@ -49,6 +50,7 @@ def propose_record_update(services, state: dict, hld: str, design: dict) -> dict
             existing[adr["id"]] = adr
     today = date.today().isoformat()
     repos = [r["name"] for r in parse_affected_repos(hld)]
+    kept = owners.approved(hld, owners.product_repos(services.feature_snapshot(state), hld)) if adrs else {}
     contracts = [c for c in design.get("contracts") or [] if c.get("next") and c["next"] != c.get("current")]
     consequences = "\n".join(f"- {c['repo']}: API {c['current']} -> {c['next']}"
                              + (" (breaking; see the HLD's migration plan)" if c.get("breaking") else "")
@@ -57,9 +59,11 @@ def propose_record_update(services, state: dict, hld: str, design: dict) -> dict
     for a in adrs:
         if a["id"] in existing:
             continue
+        mine = kept.get(a["id"]) or {"owner": "", "also": repos}
         files[f"{base}/decisions/{a['id']}.md"] = render_adr(
             {"id": a["id"], "title": a["title"].split(" (", 1)[0][:120], "status": "accepted", "date": today,
-             "repos": repos, "supersedes": [a["supersedes"]] if a.get("supersedes") else [],
+             "owner": mine["owner"], "repos": mine["also"],
+             "supersedes": [a["supersedes"]] if a.get("supersedes") else [],
              "feature": state["feature_id"]},
             context=a.get("context") or f"{state['title']}. {state.get('description', '')}".strip(),
             decision=a["title"], alternatives=a.get("alternatives", ""),
@@ -106,11 +110,12 @@ def record_rules(services, state: dict, capability: str, merge) -> tuple[str, st
     then a person decides it.
     Returns the event's kind, detail and fields."""
     from ..agents.parse import parse_affected_repos
-    from . import rules
+    from . import owners, rules
 
     approved, fid, arts = state["rules"], state["feature_id"], state.get("artifacts") or {}
     prd = services.artifacts.load(arts["PRD"])
-    pack = services.knowledge.collect(services.feature_snapshot(state),
+    snap = services.feature_snapshot(state)
+    pack = services.knowledge.collect(snap,
                                       only=("architecture", "capabilities", "features"))
     if missing := rules.unread(pack):
         raise RuntimeError(f"the product's rules can't be read ({'; '.join(missing)})")
@@ -119,7 +124,12 @@ def record_rules(services, state: dict, capability: str, merge) -> tuple[str, st
     hld = services.artifacts.load(arts["HLD"]) if arts.get("HLD") else ""
     by = {"by": approved["by"], "at": approved["at"], "gate": approved["gate"]}
     repos = [x["name"] for x in parse_affected_repos(hld)]
-    texts = {r["id"]: rules.render_rule(r, feature_id=fid, capabilities=[capability], repos=repos, approved=by)
+    own = owners.product_repos(snap, hld)
+    # What G4 approved. A rule nobody owns binds every repo the design changes, as before owners.
+    kept = owners.approved(hld, own)
+    texts = {r["id"]: rules.render_rule(r, feature_id=fid, capabilities=[capability], approved=by,
+                                        **({"owner": k["owner"], "repos": k["also"]} if (k := kept.get(r["id"])) else
+                                           {"repos": repos}))
              for r in approved["rules"]}
     old = {i: r["id"] for r in approved["rules"] for i in r["supersedes"]}
     if (all(i in have and rules.same(text, f"rules/{i}.yaml", have[i]) for i, text in texts.items())
@@ -137,6 +147,8 @@ def record_rules(services, state: dict, capability: str, merge) -> tuple[str, st
     held += [f"{i} has changed since {old[i]} was written to replace it" if i in have else
              f"{i}, which {old[i]} replaces, isn't in the record yet" for i in old
              if i not in have or have[i]["digest"] != approved["basis"].get(i)]
+    held += [f"{i}'s owner can't be recorded: {why}" for i, s in owners.named(hld).items()
+             if i in texts and (why := owners.wrong(s, own))]
     held = list(dict.fromkeys(held))
 
     files = {f"rules/{i}.yaml": text for i, text in texts.items() if i not in have}

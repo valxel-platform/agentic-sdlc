@@ -119,7 +119,7 @@ def test_a_rule_from_one_feature_reaches_the_next_ones_spec(made, monkeypatch):
     text = svc.github.files[(GOV, "main", f"rules/{mine}.yaml")]
     got = yaml.safe_load(text)
     assert got["approved"] == {"by": "maria", "at": got["approved"]["at"], "gate": "g2"}
-    assert got["verified_by"] == [f"{first}/AC-1"] and "acme-clinic/cln-intake-api" in got["applies_to"]["repos"]
+    assert got["verified_by"] == [f"{first}/AC-1"] and got["applies_to"]["owner"] == "acme-clinic/cln-intake-api"
     write(gov, mine)  # the local record, as main now has it
     (gov / "rules" / f"{mine}.yaml").write_text(text)
     near, prompt = next_ones("Export invoices", "Download a month as CSV")

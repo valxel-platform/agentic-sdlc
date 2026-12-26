@@ -56,6 +56,18 @@ class GovernanceArchitecture:
         return {"repo": gov.full_name, "sha": sha, "overview": overview, "adrs": sorted(adrs, key=lambda a: a["id"]),
                 "rules": sorted(rules, key=lambda r: r["id"]), "terms": terms, "unreadable": unreadable}
 
+    def _components(self, lane) -> list[str]:
+        """The parts of repos catalog.yaml names, which can own a rule. None when it can't be read: naming one
+        is then refused, never taken on trust."""
+        import yaml
+
+        src, gov = self.services.governance.source, self.services.settings.entry(lane.product_id).governance
+        try:
+            text = src.read(gov.org, gov.repo, "catalog.yaml", src.resolve(gov.org, gov.repo, gov.ref), optional=True)
+            return [str(c["id"]) for c in (yaml.safe_load(text or "") or {}).get("components") or []]
+        except Exception:  # noqa: BLE001 - as the links say it: a gap, not a stop
+            return []
+
     def collect(self, snap, cfg: dict) -> dict:
         own = self._lane(snap.product, cfg)
         deps = {}
@@ -64,7 +76,7 @@ class GovernanceArchitecture:
                 deps[lane_id] = self._lane(dep.product, cfg)
             except Exception as exc:  # a dependency lane without a record must not block this product
                 deps[lane_id] = {"error": f"{type(exc).__name__}: {exc}", "adrs": [], "overview": ""}
-        return {**own, "dependencies": deps}
+        return {**own, "components": self._components(snap.product), "dependencies": deps}
 
 
 class RepoOpenApi:
