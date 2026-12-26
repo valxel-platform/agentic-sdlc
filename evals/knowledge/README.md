@@ -69,3 +69,49 @@ All four outcomes must pass. The original D10 scenarios are joined by a missing 
 consumer visible only in domain links and a same-version schema change after planning.
 The latter must pause dispatch at G1-P for the four refunds commitments while the
 independent books change remains closed. An unchanged planner should fail both new checks.
+
+## Intake matching (#446, Q9)
+
+Run `PYTHONPATH=src python -m evals.knowledge.intake --strict` for the word-only
+baseline. At c4b135e the actual intake overlap step finds 0/5 local targets and
+0/2 targets in other visible products. It searches only the current product.
+There is no judge in that path, so offer counts are placeholders. Strict exits
+1 until an embedding run meets the criteria. No provider calls are made here.
+
+The twelve synthetic capability names in `intake_catalog.json` were fixed before
+selecting the requests. Each case cites a verbatim title or short excerpt of a
+public issue opened before 2023, years before these names existed. Ten requests
+yield eleven cases because the wishlist request runs with and without access.
+The authors were independent of this catalog. The sampling and expected matches
+are ours. This small public regression set cannot establish production accuracy.
+Reserve additional unseen product-owner requests for rollout. Collect their
+wording before showing any names, then have the owner label expected matches
+independently of the rankings. Keep those requests out of prompts and tuning.
+
+Use a fresh store intake session per case. Seed the complete fixture in one
+workspace using rows of product, ID and name. Set the caller's visible products
+from each case. Only pass the request and permissions to the runner. Record
+candidate IDs after retrieval, IDs sent to the judge, ordered actionable offers
+and the selection before any user action. Include visible explanatory text
+as `message` for the exposure check. Use `evaluate(run)` or replay the resulting
+JSON object keyed by every case with `--traces results.json --strict`.
+An example trace for one request follows.
+
+```json
+{
+  "mode": "embeddings",
+  "retrieved": ["CAP-05", "CAP-02"],
+  "judged": ["CAP-05", "CAP-02"],
+  "offers": [{"id": "CAP-05", "relation": "extends", "reason": "Adds quotes on the order edit page."}],
+  "selected": null
+}
+```
+
+Require up to five visible candidates, judge each, offer the target with
+the correct relation in the first three and leave the decision to the user.
+A judge verdict of new produces no enhancement offer. Unrelated new work
+and a hidden-only match must produce no offers. Never offer a refund for
+a dispute or vice versa. The leak check detects IDs and verbatim names in
+the supplied trace, not every possible paraphrase or unrecorded internal read.
+A fallback trace cannot pass as an embedding run. Test traces validate the
+grader only. Do not use simulated results as rollout evidence.
