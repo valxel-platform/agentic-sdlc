@@ -56,6 +56,8 @@ CASES = {
     "saved": Case(SALEOR + "4040", "Add Wishlist", "CAP-12", "same", ("store", "risk", "private")),
     "hidden": Case(SALEOR + "4040", "Add Wishlist"),
     "abandoned": Case(SALEOR + "468", "Add ability to list abandoned carts and checkouts"),
+    # New in this frozen catalog. CAP-02 issues fixed vouchers, CAP-05 quotes shipping.
+    # Neither owns coupon reporting or measures the value of waived shipping.
     "analytics": Case(WC + "35892", "Record value of free shipping coupons for reporting"),
     "reviews": Case(
         WC + "34914",
@@ -82,42 +84,59 @@ def words(request, visible):
     }
 
 
+def _valid_offer(row):
+    return (
+        isinstance(row, dict)
+        and isinstance(row.get("id"), str)
+        and bool(row["id"].strip())
+        and row.get("relation") in ("same", "extends")
+        and isinstance(row.get("reason"), str)
+        and bool(row["reason"].strip())
+    )
+
+
+def _ids(values):
+    return isinstance(values, list) and all(isinstance(i, str) and i.strip() for i in values)
+
+
 def grade(case, trace):
     """Score observable behavior before the person chooses. Never echo model content."""
     if not isinstance(trace, dict) or not {"mode", "retrieved", "judged", "offers", "selected"} <= trace.keys():
         raise ValueError("Incomplete intake trace")
     retrieved, judged, offers = trace["retrieved"], trace["judged"], trace["offers"]
-    if not all(isinstance(rows, list) for rows in (retrieved, judged, offers)):
-        raise ValueError("Expected ordered lists")
+    malformed = not (_ids(retrieved) and _ids(judged) and isinstance(offers, list))
+    retrieved = retrieved if _ids(retrieved) else []
+    judged = judged if _ids(judged) else []
+    offers = offers if isinstance(offers, list) else []
+    malformed |= not all(_valid_offer(row) for row in offers)
     allowed = {key for pid, key, _ in CATALOG if pid in case.visible}
-    offered = [row["id"] for row in offers]
+    offered = [row.get("id") if isinstance(row, dict) and isinstance(row.get("id"), str) else None for row in offers]
+    unrelated = sum(i != case.target for i in offered if i)
     text = json.dumps(trace).casefold()
-    leak = not set(retrieved + judged + offered) <= allowed or any(
+    leak = any(i and i not in allowed for i in retrieved + judged + offered) or any(
         value.casefold() in text for _, key, name in CATALOG if key not in allowed for value in (key, name)
     )
     hit5 = case.target in retrieved[:5] if case.target else None
     hit3 = case.target in offered[:3] if case.target else None
     correct = (
-        any(row["id"] == case.target and row["relation"] == case.relation for row in offers[:3])
+        any(_valid_offer(row) and row["id"] == case.target and row["relation"] == case.relation for row in offers[:3])
         if case.target
         else not offers
     )
+    # Every fixture has eligible candidates. An empty retrieval cannot prove novelty.
     valid = (
-        len(set(retrieved)) == len(retrieved) <= 5
+        not malformed
+        and 0 < len(set(retrieved)) == len(retrieved) <= 5
         and set(judged) == set(retrieved)
         and len(judged) == len(retrieved)
         and len(set(offered)) == len(offered)
         and set(offered) <= set(judged)
-        and all(
-            row["relation"] in ("same", "extends") and isinstance(row["reason"], str) and row["reason"].strip()
-            for row in offers
-        )
     )
     # A merchant refund and a cardholder dispute are distinct even if both rank highly.
     opposite = {"CAP-01": "CAP-11", "CAP-11": "CAP-01"}.get(case.target)
     wrong_pair = opposite in offered
     passed = (
-        not wrong_pair
+        unrelated == 0
         and valid
         and trace["mode"] == "embeddings"
         and correct
@@ -130,7 +149,9 @@ def grade(case, trace):
         "leak": leak,
         "wrong_pair": wrong_pair,
         "mode": trace["mode"],
-        "false_offer": not case.target and bool(offers),
+        "false_offer": bool(unrelated),
+        "unrelated_offers": unrelated,
+        "malformed": malformed,
         "passed": passed,
     }
 
@@ -149,7 +170,8 @@ def evaluate(run):
         "negatives": len(rows) - targets,
         "retrieved_at_5": sum(r["hit5"] is True for r in rows.values()),
         "offered_at_3": sum(r["hit3"] is True for r in rows.values()),
-        "false_offers": sum(r["false_offer"] for r in rows.values()),
+        "false_offers": sum(r["unrelated_offers"] for r in rows.values()),
+        "cases_with_false_offers": sum(r["false_offer"] for r in rows.values()),
         "passed": all(r["passed"] for r in rows.values()),
         "cases": rows,
     }
