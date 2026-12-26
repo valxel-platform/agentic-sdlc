@@ -1,0 +1,14 @@
+[
+  ["store", "CAP-01", "Reverse settled tender to the original payment rail"],
+  ["store", "CAP-02", "Issue a promotional voucher for a fixed monetary reduction"],
+  ["store", "CAP-03", "Notify the purchaser when fulfillment completes"],
+  ["store", "CAP-04", "Decrement warehouse availability on sale"],
+  ["store", "CAP-05", "Calculate delivery fees by destination zone"],
+  ["store", "CAP-06", "Produce a downloadable billing statement for a purchase"],
+  ["store", "CAP-07", "Allow purchases without registering an account"],
+  ["store", "CAP-08", "Revoke an unfulfilled purchase at the buyer's request"],
+  ["store", "CAP-09", "Export sales transactions as comma-separated data"],
+  ["store", "CAP-10", "Display aggregate star scores on merchandise"],
+  ["risk", "CAP-11", "Track bank disputes initiated by cardholders"],
+  ["private", "CAP-12", "Maintain a personal list of saved merchandise for later purchase"]
+]
