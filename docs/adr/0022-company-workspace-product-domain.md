@@ -72,7 +72,7 @@ product needs no programs or product map.
 | --- | --- |
 | A program's request to a product, and the answer | The company's architects, and the products it touches |
 | The contract of a product named in `depends_on` | The product that depends on it |
-| The product map: each product's name, purpose, owners and published contracts (Q14) | People and agents of every product in the company |
+| The product map: each product's name, purpose, owners, high-level capabilities and published contracts (Q14) | People and agents of every product in the company |
 | Who depends on a contract, for an impact check | The company's architects; others see the product's name from the map, and nothing more about it |
 
 - `depends_on` may name a product in the same company, or a shared service. Anything else is refused when the
@@ -110,6 +110,8 @@ domains:
 - **A component is in one domain.** A new component's domain is approved with it, at G4.
 - **A domain can own a rule.** `owner` in ADR 0021 takes a component, `domain:<id>` or `product`. A domain's rule binds
   every component in it. A term or capability names its domain.
+- **Links between domains are worked out, not written.** The links index (ADR 0019) already records which component
+  calls which. With `components` above, that says which domain depends on which.
 - **A domain has no approvers, budget, repo or release of its own.** When it needs them, it should be a product.
 
 ### 5. A feature is scoped to domains before it is designed
@@ -117,16 +119,45 @@ domains:
 1. Discovery and spec read the list of domains (id, name, purpose), and the records closest to the request.
 2. The spec says which domains the feature changes, and why.
 3. **A person confirms them at G2**, with the PRD. In the express profile, which has no G2, G4 confirms them.
-4. The architect gets the product's own records, everything in those domains, and the contracts of the other
-   domains. Of the rest it gets names and purposes.
-5. The architect can add a domain, with a reason. It is loaded, and G4 shows that it was added.
-6. Planner, coder and reviewer follow ADR 0021.
+4. If there is more than one, the product's architect first settles **what they agree on between them**: the contracts
+   that change and which domain owns each. It reads those domains' contracts and the product's own records, not
+   what is inside each domain.
+5. **Each domain is then designed on its own**, at the same time as the others. Its architect gets the request, what was
+   agreed in step 4, the product's own records, everything in its domain, and the contracts of the others. It
+   names the components that change.
+6. The parts are joined into one design and checked against step 4. A part that needs a different agreement
+   sends step 4 back, and only the domains that change touches are designed again. **G4 approves the whole
+   design once.**
+7. An architect can add a domain, with a reason. It is loaded, and G4 shows that it was added.
+8. Planner, coder and reviewer work per component and follow ADR 0021.
+
+A feature in one domain skips steps 4 and 6 and has one architect.
 
 The same request, scope and governance commit always select the same records. The model's answer can still
 differ, so the critics and gates stay.
 
 A wrong scope hides records, so three things catch it: a person confirms it, the architect can widen it, and G4 lists
 any contract the design uses from a domain that wasn't in scope.
+
+#### What each level reads
+
+Every level reads its own map and the request, picks where the request goes, and passes it on. More detail about
+less, at each step:
+
+| Level | Reads | Decides | Who confirms |
+| --- | --- | --- | --- |
+| Program | The product map, with high-level capabilities and contracts; who calls whom | Which products change, and in what order | Architects, G1-P |
+| Product | The program's request; its domain list; its own rules, terms and capabilities closest to the request | Which domains change | The product's owners: G0 accepts the share, G2 the domains |
+| Between domains | The contracts of those domains | Which contracts change, and who owns each | With the design, at G4 |
+| Domain | What was agreed; all of its own rules, decisions, capabilities and components | Which components change, and how | G4 |
+| Component | Its own rules, code, contracts, and the contracts it calls (ADR 0021) | The code | The reviewer, and G5 when it is high risk |
+
+- **What is passed down** is the original request in its own words, why this level was chosen, and the contract changes
+  agreed so far. The reasoning of the level above is not passed on as fact. The request stays inside an
+  `<untrusted>` block at every level.
+- **What comes back up:** "not us", with a reason; "we also need X"; or what will change. A level that needs
+  something outside itself asks the level above. It never reaches sideways into another domain or product.
+- **A model proposes, and a person confirms** at the gates that exist today. No new gate is added.
 
 ### 6. Valxel suggests the split, a person decides
 
@@ -208,8 +239,11 @@ every cloud call into a customer's account carries that workspace's external ID 
   workspace's products. But one cloud identity and one set of connections would reach every product, health and
   payments alike.
 - **The workspace is the product, as one level.** Simpler to draw, and it is how most will look. Kept apart in
-  the model so
-  that small products can share a boundary without paying for two.
+  the model so that small products can share a boundary without paying for two.
+- **One architect for all of a feature's domains.** Simpler, and nothing to join. But its context grows with every domain
+  touched, which is what this record is meant to stop.
+- **Independent domains with nothing agreed first.** Fastest, but two domains would each invent their side of the same
+  contract, and the mismatch would show at the join or in the build.
 - **Every feature is a program.** No impact could be missed at the start, but most features touch one product, and each
   would pay for approvals it doesn't need.
 - **Decide at discovery only.** Cheaper to change course, but a request in plain words is weak evidence. Forcing a
@@ -223,6 +257,8 @@ every cloud call into a customer's account carries that workspace's external ID 
 - A feature inside one product never needs a program, however many domains it touches.
 - "Domain" changes meaning in code, records and docs. What ADR 0016 and the code call a domain is a product here.
   Until the rename lands, both meanings exist, so new code says `product_domain` for the new one.
+- A feature in several domains costs more model calls: one to agree the contracts, one design per domain, one check.
+  Each is smaller. Whether that is better than one large call is measured (Q16).
 - There will be more programs, and most will be small. A needed change in another product can no longer be made
   inside a feature with only co-approval.
 - Finding the impact is only as good as the recorded links and contracts. A call nobody recorded is missed until
@@ -241,5 +277,6 @@ Discussed in #446:
 | Q11 | Can a feature change another product's repo? Today it can, through `depends_on`, if the other's owners approve at G4 to G6 | No, in the same workspace or not: it becomes a program (section 7). Shared services are the exception to settle |
 | Q12 | Estate Mapper finds "domains" in an existing system. Are those products or domains now? | It drafts domains; a person groups them into products and workspaces |
 | Q13 | Where does the program's own state live, when rows are held to a workspace? | In a policy of its own by company, readable by its architects and members of the products it touches |
-| Q14 | May everyone in a company see that a product exists? An owner can't be warned about a product they may not know of | Yes: name, purpose, owners and published contracts. Never its rules, features, incidents or code. A product may be marked private; then only the company's architects are told |
+| Q14 | May everyone in a company see that a product exists? An owner can't be warned about a product they may not know of | Yes: name, purpose, owners, high-level capabilities and published contracts. Never its rules, features, incidents or code. A product may be marked private; then only the company's architects are told |
 | Q15 | Does a small program need every program gate? | Yes, but the product that raised it isn't asked again at its G0 |
+| Q16 | Is each domain always designed on its own, or only when the domains don't fit together in one context? | Always, so a feature is handled the same way whatever its size. The evals compare both |

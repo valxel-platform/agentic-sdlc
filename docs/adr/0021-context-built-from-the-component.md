@@ -85,7 +85,7 @@ exception for the reviewer in section 3. All of it stays within what the product
 | Role | In full | As id and title | Not given |
 | --- | --- | --- | --- |
 | Discovery, spec | The list of domains; rules, terms and capabilities closest to the request | The other rules | Contracts |
-| Architect | Product-wide records; everything in the domains confirmed for the feature; the contracts of the other domains | Every other domain and component: what it is for, who depends on it | Other domains' rules and decisions, unless it adds the domain |
+| Architect, one per domain (ADR 0022, section 5) | Product-wide records; everything in its domain; the contracts agreed between the feature's domains, and those of the others | Every other domain and component: what it is for, who depends on it | Other domains' rules and decisions, unless it adds the domain |
 | Planner | Product-wide records and those of the confirmed domains; contracts; rules owned by the affected components or naming them | Decisions of those components | Other components |
 | Coder | Product-wide records and its domain's; everything its component owns or is named in; contracts it calls or reads | - | Other components |
 | Reviewer | The same as the coder | Who depends on the component, and the rules those dependents own, where the product may see them | Other components |
@@ -105,8 +105,8 @@ isn't shown is kept apart by reason, because each needs a different fix:
 
 None of them names a product the reader can't see.
 
-`adaptive_context` stays for the architect, whose reach is whole domains, or the whole product when it has
-none. The coder and reviewer keep the
+`adaptive_context` stays for the architect, whose reach is a whole domain, or the
+whole product when it has none. The coder and reviewer keep the
 fixed budget unless the evals show a component whose own records don't fit.
 
 ### 5. How a wrong owner is caught
