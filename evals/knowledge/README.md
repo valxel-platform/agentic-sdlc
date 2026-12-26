@@ -69,3 +69,39 @@ All four outcomes must pass. The original D10 scenarios are joined by a missing 
 consumer visible only in domain links and a same-version schema change after planning.
 The latter must pause dispatch at G1-P for the four refunds commitments while the
 independent books change remains closed. An unchanged planner should fail both new checks.
+
+## Component reach (#446 step 2, ADR 0021)
+
+Run `PYTHONPATH=src python -m evals.knowledge.reach --strict` alongside
+`PYTHONPATH=src python -m evals.knowledge --strict D19`. The first command
+intentionally exits 1 until the selector meets the new contract. The second
+must stay green. Regular pytest exercises the grader and protects the existing
+positive cases without requiring today's failures to remain failures.
+
+Each case declares full records, title-only records or a required hold before
+calling the real selector. The grader checks exact kinds and IDs, detail level,
+duplicates, budget and the prompt itself, including names in the omission footer.
+A title-only substitution for a required full record fails. A hold means the
+selector returns `unresolved`. This checks the signal at the selector boundary,
+not the downstream model call.
+
+The synthetic clinic has no domain map. Billing calls one Ledger operation.
+Ledger calls Stock. Membership calls Billing. The reviewer can see Membership's
+rule title. The coder must not see that rule, Ledger's internal rules, unused
+operations or the second hop. The planner sees Billing's decision by title.
+The single-domain architect is a positive control. Additional cases exercise
+a shared repo, an unknown owner, a missing implements link, an API-only call,
+an oversized body and an unreadable rule.
+
+The fixtures supply normalized owner and repos fields, `architecture.components`
+for parts, `task.components` for a selected part and `pack.links` for authorized
+direct edges. A calls edge's note names the operation or is empty for an API-only
+link. These are evaluation inputs for step 4. Adapt the input boundary if the
+runtime representation changes. Keep the expected outputs independent of the
+selector. Step 5 adds dependent identities and step 10 adds multi-domain scope.
+
+At 1b4916f the architect control passes. Thirteen other cases fail. The Billing
+coder gets all nine required records plus eight unrelated ones. The reviewer
+gets seven unrelated records and a dependent rule in full. Neither a rule body
+that exceeds the budget nor an unreadable rule produces the required hold.
+D19 still finds all 23 required occurrences.
