@@ -19,13 +19,17 @@ with synthetic records (32 per service), today's selector on and no repos known 
 
 | Services in one product | Architect (70,000 characters) can't see | Discovery and spec (12,000) can't see |
 | --- | --- | --- |
-| 5 | 0 of 160 | 71 of 160 |
-| 20 | 0 of 640 | 549 of 640 |
-| 40 | 384 of 1,280 | 1,189 of 1,280 |
-| 80 | 1,632 of 2,560 | 2,469 of 2,560 |
+| 5 | 0 of 160 | 80 of 160 |
+| 20 | 101 of 640 | 560 of 640 |
+| 40 | 497 of 1,280 | 1,200 of 1,280 |
+| 80 | 1,746 of 2,560 | 2,480 of 2,560 |
 
-With 40 services and only one domain of eight loaded, plus the APIs of six other services, the architect used
-25,440 characters and nothing was left out. With two such domains, 49,682 and nothing left out.
+With one domain of eight services loaded, plus the APIs of six others, the architect used 38,630 characters and nothing
+was left out. With two such domains it used 69,260 and 35 records were left out. So one domain is a comfortable fit
+and two are not, which is why each domain is designed on its own (section 5).
+
+At 70,000 characters a domain holds about 14 services with 10 rules (120 characters each) and 5 decisions (250 each) per
+service: 140 rules and 70 decisions. With every rule and decision at its maximum length it holds 8 services.
 
 **One company needs more than one security boundary.** The cloud identity (ADR 0014), the external ID, GitHub and
 other connections, members and groups, the audit log and the kill switch all belong to a workspace. Put a
