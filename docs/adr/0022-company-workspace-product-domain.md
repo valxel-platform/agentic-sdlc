@@ -95,6 +95,25 @@ product needs no programs or product map.
 - A company architect approves programs. The role gives no access to a workspace's code, sessions or cloud accounts.
 - If a workspace is paused, its share waits and the wave waits with it.
 
+#### Products agree the exact contract before either builds
+
+Today a product accepts a description of its share. The contract is settled later, in that product's own design, and
+those that use it are asked only once it has shipped. So a consumer can plan around one contract and get another,
+and it can't start until then. Instead, after G1-P, for each contract that changes:
+
+1. The provider's architect drafts the exact change, from what the consumers need. It works in the provider's workspace.
+2. Each consumer's architect checks the draft against its need, in its own workspace, and sees only the contract. If
+   they still differ after two rounds, the company's architects decide.
+3. **The provider accepts its share with the exact contract in front of it**, at its G0. Its G4 approvers decide with
+   its owners there, because they answer for its contracts (Q18). The program records the version accepted.
+4. Provider and consumers then build at the same time, the consumers against a stand-in made from the contract.
+5. The provider still ships first. A consumer's release waits for it, and its tests run against the real thing.
+6. If the contract has to change after that, the program reopens for the consumers it affects, as it does today
+   (#445). Work that doesn't use it carries on.
+
+Removing an old contract is still last, after every consumer has moved. This covers OpenAPI contracts first. Event
+contracts follow once they are fingerprinted (O3 in #446); until then, consumers of an event wait for it to ship.
+
 ### 4. Domains are parts of a product
 
 A product's governance repo gains `architecture/domains.yaml`, changed by reviewed pull request like the rest:
@@ -161,7 +180,8 @@ less, at each step:
   `<untrusted>` block at every level.
 - **What comes back up:** "not us", with a reason; "we also need X"; or what will change. A level that needs
   something outside itself asks the level above. It never reaches sideways into another domain or product.
-- **A model proposes, and a person confirms** at the gates that exist today. No new gate is added.
+- **A model proposes, and a person confirms** at the gates that exist today. No new gate is added. G0 in a program
+  shows more: the exact contract (section 3).
 
 #### Which agent does it
 
@@ -184,6 +204,7 @@ flowchart TD
 | --- | --- | --- | --- |
 | Program | Strategist | Reads the product map, proposes products, changes and order | Writes product briefs and roadmaps; programs have no agent |
 | Product | Discovery, spec | Say what is wanted, and propose the domains | Built, without domains |
+| Between products, in a program | Architect of each product | One drafts the contract, the others check it | New task |
 | Between domains | Architect | Agrees contracts and who owns each | New task |
 | Domain | Architect, once per domain | Picks the components and designs the change | Built for the whole product |
 | Component | Planner | Turns the design into tasks per component | Built |
@@ -235,8 +256,8 @@ approvals. The program's steps start from the contract changes the design found.
 program changes what was approved. The feature waits until the program is approved at G1-P.
 
 **A small program stays small.** The product that raised it has already accepted its share, so it isn't asked again at
-G0. Two products and one contract change means one approval at G1-P, one acceptance by the other product, and one
-shared release.
+G0. Two products and one contract change means one approval at G1-P, one acceptance by the other product (with the
+exact contract), and one shared release.
 
 **Not knowing is shown.** If a product's links or contracts are missing or can't be read, G4 names it as unknown and a
 person accepts that with a reason. It is never shown as "no impact". The affected product's owners are told whenever a
@@ -261,8 +282,8 @@ its brief, and a program can include a product that doesn't exist yet.
 2. The new product goes through its own inception: brief, architecture, product gate. The product gate stands in for
    G0. It also decides the workspace: one of the company's, or a new one.
 3. Existing products accept or decline their share, as in any program.
-4. Changes to existing products ship first. The new product's features that need them come after. The rest of the new
-   product doesn't wait.
+4. The contracts between them are agreed first (section 3), then everyone builds. Changes to existing products ship
+   first, and the new product's features that need them after.
 5. If the product gate says no, the architects drop its steps, or stop the program.
 
 The program's record shows a planned product as *not created yet*. Until its product gate, it has no governance repo,
@@ -274,7 +295,7 @@ Tracked in #446. Each step has its tests first and changes ADR 0008's table in t
 
 1. Domains inside a product: format, scope at G2, rule owners, and the selector (with ADR 0021's steps).
 2. Company in the registry and the database policies, with `depends_on` held to one company.
-3. Programs and the product map move to the company.
+3. Programs and the product map move to the company, and products agree exact contracts first (section 3).
 4. A feature that needs another product becomes a program (section 7).
 5. Inception reads the product map, suggests domains, and can join a program (section 8). Growth warnings.
 
@@ -301,6 +322,8 @@ every cloud call into a customer's account carries that workspace's external ID 
   touched, which is what this record is meant to stop.
 - **Independent domains with nothing agreed first.** Fastest, but two domains would each invent their side of the same
   contract, and the mismatch would show at the join or in the build.
+- **Consumers wait until the provider has shipped (today).** Safe, and nothing to agree early. But the work is serial,
+  and a consumer learns what the contract really is only at the end.
 - **Every feature is a program.** No impact could be missed at the start, but most features touch one product, and each
   would pay for approvals it doesn't need.
 - **Decide at discovery only.** Cheaper to change course, but a request in plain words is weak evidence. Forcing a
@@ -316,6 +339,8 @@ every cloud call into a customer's account carries that workspace's external ID 
   Until the rename lands, both meanings exist, so new code says `product_domain` for the new one.
 - A feature in several domains costs more model calls: one to agree the contracts, one design per domain, one check.
   Each is smaller. Whether that is better than one large call is measured (Q16).
+- Building at the same time means some work is redone when an agreed contract changes. The program's record shows how
+  often, so we can tell whether it pays.
 - There will be more programs, and most will be small. A needed change in another product can no longer be made
   inside a feature with only co-approval.
 - Finding the impact is only as good as the recorded links and contracts. A call nobody recorded is missed until
@@ -338,3 +363,4 @@ Discussed in #446:
 | Q15 | Does a small program need every program gate? | Yes, but the product that raised it isn't asked again at its G0 |
 | Q16 | Is each domain always designed on its own, or only when the domains don't fit together in one context? | Always, so a feature is handled the same way whatever its size. The evals compare both |
 | Q17 | When a program creates a product, is its product gate enough, or does it need a G0 too? | The product gate is enough: the same people would be asked the same thing |
+| Q18 | Who accepts the exact contract for the provider? | Its G0 and G4 approvers, in one decision. Often they are the same people |
