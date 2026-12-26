@@ -84,7 +84,8 @@ exception for the reviewer in section 3. All of it stays within what the product
 
 | Role | In full | As id and title | Not given |
 | --- | --- | --- | --- |
-| Discovery, spec | The list of domains; rules, terms and capabilities closest to the request | The other rules | Contracts |
+| Discovery | The list of domains; rules, terms and capabilities closest to the request | Every other capability, and the other rules while they fit | Contracts |
+| Spec | Product-wide rules and terms; all the rules, terms and capabilities of the proposed domains | Other domains: what they are for | Contracts; other domains' rules |
 | Architect, one per domain (ADR 0022, section 5) | Product-wide records; everything in its domain; the contracts agreed between the feature's domains, and those of the others | Every other domain and component: what it is for, who depends on it | Other domains' rules and decisions. A domain it adds gets a design of its own |
 | Planner, per task | Product-wide records and those of the task's domain; contracts; rules owned by the affected components or naming them | Decisions of those components | Other components |
 | Coder | Product-wide records and its domain's; everything its component owns or is named in; contracts it calls or reads | - | Other components |
@@ -106,7 +107,8 @@ isn't shown is kept apart by reason, because each needs a different fix:
 None of them names a product the reader can't see.
 
 `adaptive_context` stays for the architect, whose reach is a whole domain, or the
-whole product when it has none. The coder and reviewer keep the
+whole product when it has none. Discovery and spec gain it with the same limit, 70,000 characters: at 12,000 they missed
+half of a five-service product's records. The evals compare both before it is switched on. The coder and reviewer keep the
 fixed budget unless the evals show a component whose own records don't fit.
 
 ### 5. How a wrong owner is caught

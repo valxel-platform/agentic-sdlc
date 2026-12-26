@@ -163,8 +163,10 @@ domains:
 
 ### 5. A feature is scoped to domains before it is designed
 
-1. Discovery and spec read the list of domains (id, name, purpose), and the records closest to the request.
-2. The spec says which domains the feature changes, and why.
+1. Discovery reads the list of domains (id, name, purpose), every capability by name, and the records closest to the
+   request. It proposes the domains.
+2. The spec then reads **all the rules, terms and capabilities of those domains**, not the closest ones, and says which
+   domains the feature changes, and why. If it adds a domain, that one is read too.
 3. **A person confirms them at G2**, with the PRD. In the express profile, which has no G2, the proposed domains are
    loaded for the design and G4 confirms them.
 4. If there is more than one, the product's architect first settles **what they agree on between them**: the contracts
@@ -241,8 +243,7 @@ flowchart TD
 
 - **At inception**, the brief proposes the domains, and says if part of the scope should be a product or a workspace
   of its own. The product gate approves it.
-- **As a product grows**, the architect's selection already records what didn't fit. When a domain's own records keep
-  not fitting, the product's owners are told, with a suggested split.
+- **As a product grows**, each domain is checked against its limit (below), and its owners are told before it is full.
 
 | Make it | When |
 | --- | --- |
@@ -251,6 +252,54 @@ flowchart TD
 | A workspace | It needs other cloud access, other people or other data controls |
 
 Size alone is a reason for a domain, never for a product.
+
+#### Where to draw a domain's edge
+
+**The business decides where the edge goes. The size check says whether the result works.** Not the other way round: a
+domain cut to fit a number would break on the first real feature.
+
+A part of the product is a domain when most of these are true:
+
+| Question | Points to one domain | Points to two |
+| --- | --- | --- |
+| Words | A word means one thing | The same word means different things ("account") |
+| Data | One group of components writes it | Two groups each write their own |
+| Change | Features usually change these parts together | They usually change apart |
+| Experts | The same people can answer for all of it | You would ask different people |
+| Contracts | Its components call each other a lot | Few calls cross, and they are easy to name |
+
+- A new product starts with three to five domains, and fewer when it is small. Domains are cheap to split and merge: it
+  is a reviewed change to `domains.yaml` and to who owns the rules. No repo moves.
+- Something every domain needs, such as patient identity, is a domain of its own, used through its contract.
+- A rule goes to the narrowest owner that is true: component, then domain, then product. Product rules are read by every
+  domain, so each one takes room from all of them.
+
+#### A domain has to fit
+
+Valxel measures what each domain's architect and spec would read: its own records in full, the product's, and its
+neighbours' contracts. It counts characters, not services, because one service can have two rules or fifty. It
+does this when `domains.yaml`, a rule or a decision changes, and again at G4.
+
+| Of the limit | Means | What happens |
+| --- | --- | --- |
+| Up to 60% | Room to grow | Nothing |
+| 60% to 80% | Filling up | The owners are told, with what takes the most room |
+| Over 80% | A feature may not fit | The owners get a proposed fix. A change that adds more needs a reason |
+| Over 100% | Something would be left out | **The work stops for a person. Nothing is dropped quietly** |
+
+With typical records at 70,000 characters, 60% is about 8 services and 80% about 11.
+
+When a domain is too big, in this order:
+
+1. **Clean up.** Give rules that belong to one component or another domain their right owner. Retire what is superseded.
+2. **Split**, where the fewest calls cross, if the questions above agree. Valxel proposes the cut from the links index
+   and from which components past features changed together.
+3. **Raise the limit for that domain**, if it really is one thing. The models have room: 70,000 characters is about 3%
+   of a 1M-token window. The larger size is tested first, and the reason is recorded.
+
+**What this makes predictable:** for the same request, domains and governance commit, the spec and the architect always
+read the same records, and all of them. What stays uncertain is which domains discovery proposes, which is why a
+person confirms them, and what the model then writes.
 
 ### 7. A feature that needs another product to change becomes a program
 
@@ -406,3 +455,9 @@ Claude and Astra, 25 December, in #446:
 | Q16 | Is each domain always designed on its own? | Yes. The evals compare it with one architect, on missed records, mismatches, rework, time and cost |
 | Q17 | Is the product gate enough for a new product in a program? | Yes. The workspace is approved before it, at G1-P, and nothing starts until setup has merged |
 | Q18 | Who accepts the exact contract for the provider? | Its G0 and G4 approvers, in one decision on one fixed version |
+
+Still open in #446:
+
+| | Question | Proposed |
+| --- | --- | --- |
+| Q19 | How is a domain's edge chosen, and what keeps it small enough? | Business questions first, then a measured fit with a warning at 60% and a stop at 100% (section 6) |
