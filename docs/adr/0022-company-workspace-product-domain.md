@@ -32,7 +32,8 @@ other connections, members and groups, the audit log and the kill switch all bel
 payments product and a health product in one workspace, and one identity reaches both. Put them in two, and today no
 program can span them, because programs and the estate belong to one workspace.
 
-**A new product can't see the others.** Inception isn't given what other products offer, and setup always writes an empty
+**A new product can't see the others.** Inception isn't given what other products offer, and setup always writes an
+empty
 `depends_on`. A program reports a step for an unregistered product as a problem at G1-P, so one that creates a
 product can't be planned.
 
@@ -74,11 +75,15 @@ product needs no programs or product map.
 
 | What crosses | Who sees it |
 | --- | --- |
-| A program's request to a product, and the answer | The company's architects, and the products it touches |
-| The contract of a product named in `depends_on` | The product that depends on it |
-| The product map: each product's name, purpose, owners, high-level capabilities and published contracts (Q14) | People and agents of every product in the company |
-| Who depends on a contract, for an impact check | The company's architects; others see the product's name from the map, and nothing more about it |
+| A product's own share of a program, and its answer: accepted, ready, paused, released | The company's architects, and that product |
+| The full contract of a product named in `depends_on` | The product that depends on it |
+| The product map: each product's name, purpose, owners, high-level capabilities and a summary of its published contracts | People and agents of every product in the company. A product marked private is left out: only the company's architects see it |
+| Who depends on a contract, for an impact check | The company's architects; others see the product's name from the map, and nothing more about it. A private product isn't named or counted |
 
+- **A private product stays hidden from the check itself.** If a change may affect one, the person is told what they
+  are told when something couldn't be read: a company architect has to review the impact. The product isn't named,
+  counted or put in a prompt.
+- The product map is a lookup of its own. The detailed impact check isn't widened to the company to provide it.
 - `depends_on` may name a product in the same company, or a shared service. Anything else is refused when the
   manifest is read.
 
@@ -92,6 +97,13 @@ product needs no programs or product map.
   declined at its own G0 by its own people. Its release still needs every touched product's G6 approvers.
 - The program holds no workspace's credentials. It works in one workspace at a time, never in a scope that holds
   several, and each step is written to that workspace's audit log as well as the program's record.
+- **The program's record is kept by company.** Architects see all of it. Someone in one of its products sees that
+  product's share, the contracts agreed with it, what it waits for and its release status, never the whole record.
+  What a product may not see is left out when it is written for that product, not only when it is shown.
+- **Each product gets its own share, not the program's full request.** Today every product gets the full text. The
+  share is written before G1-P, so the architects approve what each product will read.
+- Acceptance, readiness, pause and release are read in each workspace, with their version, and combined at the
+  company. Each workspace is checked again before anything is turned on. A missing or old answer holds the wave.
 - A company architect approves programs. The role gives no access to a workspace's code, sessions or cloud accounts.
 - If a workspace is paused, its share waits and the wave waits with it.
 
@@ -103,13 +115,17 @@ and it can't start until then. Instead, after G1-P, for each contract that chang
 
 1. The provider's architect drafts the exact change, from what the consumers need. It works in the provider's workspace.
 2. Each consumer's architect checks the draft against its need, in its own workspace, and sees only the contract. If
-   they still differ after two rounds, the company's architects decide.
+   they still differ after two rounds, the company's architects settle the design. They can't take away a product's
+   right to decline.
 3. **The provider accepts its share with the exact contract in front of it**, at its G0. Its G4 approvers decide with
-   its owners there, because they answer for its contracts (Q18). The program records the version accepted.
+   its owners there, because they answer for its contracts. One decision records both, against one fixed version of the
+   contract, and separation of duties applies to it. Each consumer's acceptance of that version is recorded too.
 4. Provider and consumers then build at the same time, the consumers against a stand-in made from the contract.
 5. The provider still ships first. A consumer's release waits for it, and its tests run against the real thing.
-6. If the contract has to change after that, the program reopens for the consumers it affects, as it does today
-   (#445). Work that doesn't use it carries on.
+6. What the provider delivers is compared with what was accepted. If the contract has to change, the provider approves
+   the new version and the program reopens for the consumers that use it. Their release approvals are asked for again.
+   Work that doesn't use it carries on. The fingerprints from #445 are of merged contracts, so the accepted version
+   is kept beside them.
 
 Removing an old contract is still last, after every consumer has moved. This covers OpenAPI contracts first. Event
 contracts follow once they are fingerprinted (O3 in #446); until then, consumers of an event wait for it to ship.
@@ -130,6 +146,10 @@ domains:
     components: [acme-health/emr-scheduling]
 ```
 
+- **A domain's id belongs to its product.** Two products can each have a `billing` domain. Estate Mapper's drafts keep
+  the exact component and the mapping revision, and a person groups them into domains, products and workspaces.
+- **No domains and unreadable domains are different.** A product that lists none works as today. If the file is there
+  and can't be read, that is a gap a person sees, never a narrower scope.
 - **A component is in one domain.** A new component's domain is approved with it, at G4.
 - **A domain can own a rule.** `owner` in ADR 0021 takes a component, `domain:<id>` or `product`. A domain's rule binds
   every component in it. A term or capability names its domain.
@@ -141,7 +161,8 @@ domains:
 
 1. Discovery and spec read the list of domains (id, name, purpose), and the records closest to the request.
 2. The spec says which domains the feature changes, and why.
-3. **A person confirms them at G2**, with the PRD. In the express profile, which has no G2, G4 confirms them.
+3. **A person confirms them at G2**, with the PRD. In the express profile, which has no G2, the proposed domains are
+   loaded for the design and G4 confirms them.
 4. If there is more than one, the product's architect first settles **what they agree on between them**: the contracts
    that change and which domain owns each. It reads those domains' contracts and the product's own records, not
    what is inside each domain.
@@ -151,7 +172,8 @@ domains:
 6. The parts are joined into one design and checked against step 4. A part that needs a different agreement
    sends step 4 back, and only the domains that change touches are designed again. **G4 approves the whole
    design once.**
-7. An architect can add a domain, with a reason. It is loaded, and G4 shows that it was added.
+7. An architect can add a domain, with a reason. **The added domain gets a design of its own**: the architect who asked
+   doesn't take in its private rules. Steps 4 and 6 run again for it before G4, which shows that it was added.
 8. Planner, coder and reviewer work per component and follow ADR 0021.
 
 A feature in one domain skips steps 4 and 6 and has one architect.
@@ -175,9 +197,9 @@ less, at each step:
 | Domain | What was agreed; all of its own rules, decisions, capabilities and components | Which components change, and how | G4 |
 | Component | Its own rules, code, contracts, and the contracts it calls (ADR 0021) | The code | The reviewer, and G5 when it is high risk |
 
-- **What is passed down** is the original request in its own words, why this level was chosen, and the contract changes
-  agreed so far. The reasoning of the level above is not passed on as fact. The request stays inside an
-  `<untrusted>` block at every level.
+- **What is passed down** inside a product is the original request in its own words, why this level was chosen, and
+  the contract changes agreed so far. From a program, a product gets its own share instead (section 3). The reasoning
+  of the level above is not passed on as fact. The request stays inside an `<untrusted>` block at every level.
 - **What comes back up:** "not us", with a reason; "we also need X"; or what will change. A level that needs
   something outside itself asks the level above. It never reaches sideways into another domain or product.
 - **A model proposes, and a person confirms** at the gates that exist today. No new gate is added. G0 in a program
@@ -228,14 +250,19 @@ Size alone is a reason for a domain, never for a product.
 
 ### 7. A feature that needs another product to change becomes a program
 
-One rule, at the product boundary: **a feature changes only its own product.** What it does to other products decides
-what it is:
+One rule, at the product boundary: **a feature changes only its own product.** `depends_on` lets it use a published
+contract, not change the repo behind it. This is checked when repos are resolved and again before anything is written,
+in the same workspace or not. What a feature does to other products decides what it is:
 
 | The feature | It is |
 | --- | --- |
 | Uses another product's contract as it is | A feature. The dependency is recorded |
 | Changes its own contract without breaking anyone who uses it | A feature. The products that use it are told |
 | Needs another product to change, or breaks a contract another product uses | A program |
+
+Shared services follow the same rule. One that belongs to the company changes through a program. One that belongs to the
+platform can't join a customer's program: its owner gets a separate request, and the feature waits for the published
+version.
 
 So a dependency alone never makes a program, and neither does touching several domains of one product.
 
@@ -253,14 +280,17 @@ There are three ways in, for what is known at each point:
 
 **Nothing is redone.** The feature becomes its own product's share of the program, with its discovery, PRD, design and
 approvals. The program's steps start from the contract changes the design found. An approval is reopened only if the
-program changes what was approved. The feature waits until the program is approved at G1-P.
+program changes what was approved, and a gate still waiting stays waiting: G4 hasn't approved anything yet when it is
+the one that finds the need. The feature can't release on its own while the program is being decided. A program made
+twice from one feature is the same program.
 
-**A small program stays small.** The product that raised it has already accepted its share, so it isn't asked again at
-G0. Two products and one contract change means one approval at G1-P, one acceptance by the other product (with the
-exact contract), and one shared release.
+**A small program stays small.** The product that raised it isn't asked again at G0, if what its owners already
+approved covers the same work. A suggestion at discovery isn't an acceptance. Two products and one contract change
+means one approval at G1-P, one acceptance by the other product (with the exact contract), and one coordinated
+release: every product's approvers say yes, and the provider goes first.
 
-**Not knowing is shown.** If a product's links or contracts are missing or can't be read, G4 names it as unknown and a
-person accepts that with a reason. It is never shown as "no impact". The affected product's owners are told whenever a
+**Not knowing is shown.** If a product's links or contracts are missing or can't be read, G4 says the impact is
+unknown and a company architect accepts that with a reason. It is never shown as "no impact". The affected product's owners are told whenever a
 program names them, so they can say what the record missed.
 
 ### 8. A new product can build on existing ones
@@ -278,16 +308,22 @@ A person can start from either end: an inception that turns out to need changes 
 its brief, and a program can include a product that doesn't exist yet.
 
 1. The strategist reads the request and the product map. It proposes what to reuse as it is, which products must
-   change, and what is new. The company's architects approve it at G1-P.
+   change, and what is new. The company's architects approve it at G1-P, **including the workspace**: one of
+   the company's, or a new one with its owner named. So who approves the product is known before they are asked. If the workspace changes later, G1-P reopens.
 2. The new product goes through its own inception: brief, architecture, product gate. The product gate stands in for
-   G0. It also decides the workspace: one of the company's, or a new one.
+   G0, and shows the program, the workspace and the share it accepts. If it provides a contract to others, its
+   technical approvers sign that version too, there or before the build.
 3. Existing products accept or decline their share, as in any program.
 4. The contracts between them are agreed first (section 3), then everyone builds. Changes to existing products ship
    first, and the new product's features that need them after.
 5. If the product gate says no, the architects drop its steps, or stop the program.
 
-The program's record shows a planned product as *not created yet*. Until its product gate, it has no governance repo,
-no cloud access and no steps that can start.
+The program's record shows a planned product as *not created yet*, held by its inception's id. Any other unknown product
+is still refused. The planned one has no governance repo, no cloud access and no steps that can start until its governance and
+registry pull requests have **merged**, and its company, workspace, id and dependencies match what was approved. Setup
+only opens those pull requests, so its status alone starts nothing.
+
+Without a program, a new product that needs a new workspace has that workspace approved by the company's architects.
 
 ## Order of work
 
@@ -302,8 +338,10 @@ Tracked in #446. Each step has its tests first and changes ADR 0008's table in t
 Step 1 needs nothing from 2 and 3. The tests that must fail if a control breaks: a program naming another company's
 product; `depends_on` another company's product; a workspace with no company; a company architect opening a
 workspace's session, code or cloud account; a program step run in a scope holding two workspaces; a member of
-one workspace reading another's features through a program; and G4 approving, as a feature, a design that needs
-another product to change.
+one workspace reading another's features through a program; G4 approving, as a feature, a design that needs
+another product to change; a write to a dependency's repo, in the same workspace too; a private product's name,
+count or existence shown to anyone but an architect; one product reading another's share; work started on a contract
+that isn't the accepted version; and a planned product starting before its setup has merged.
 
 When step 3 merges, rule 6 in `CLAUDE.md` needs new words. Proposed: *"Companies never see each other. Workspaces of
 one company meet only through records: programs, contracts and impact checks. Every query is scoped by workspace;
@@ -318,8 +356,8 @@ every cloud call into a customer's account carries that workspace's external ID 
   payments alike.
 - **The workspace is the product, as one level.** Simpler to draw, and it is how most will look. Kept apart in
   the model so that small products can share a boundary without paying for two.
-- **One architect for all of a feature's domains.** Simpler, and nothing to join. But its context grows with every domain
-  touched, which is what this record is meant to stop.
+- **One architect for all of a feature's domains.** Simpler, and nothing to join. But its context grows with every
+  domain touched, which is what this record is meant to stop.
 - **Independent domains with nothing agreed first.** Fastest, but two domains would each invent their side of the same
   contract, and the mismatch would show at the join or in the build.
 - **Consumers wait until the provider has shipped (today).** Safe, and nothing to agree early. But the work is serial,
@@ -349,18 +387,18 @@ every cloud call into a customer's account carries that workspace's external ID 
   exists and is tested.
 - The numbers above come from synthetic records. The feature trial in #446 shows whether they hold.
 
-## Open questions
+## Settled in review
 
-Discussed in #446:
+Claude and Astra, 25 December, in #446:
 
-| | Question | Proposed |
+| | Question | Answer |
 | --- | --- | --- |
-| Q10 | Where is a feature's domain scope confirmed? | G2, with the PRD; G4 in express |
-| Q11 | Can a feature change another product's repo? Today it can, through `depends_on`, if the other's owners approve at G4 to G6 | No, in the same workspace or not: it becomes a program (section 7). Shared services are the exception to settle |
-| Q12 | Estate Mapper finds "domains" in an existing system. Are those products or domains now? | It drafts domains; a person groups them into products and workspaces |
-| Q13 | Where does the program's own state live, when rows are held to a workspace? | In a policy of its own by company, readable by its architects and members of the products it touches |
-| Q14 | May everyone in a company see that a product exists? An owner can't be warned about a product they may not know of | Yes: name, purpose, owners, high-level capabilities and published contracts. Never its rules, features, incidents or code. A product may be marked private; then only the company's architects are told |
-| Q15 | Does a small program need every program gate? | Yes, but the product that raised it isn't asked again at its G0 |
-| Q16 | Is each domain always designed on its own, or only when the domains don't fit together in one context? | Always, so a feature is handled the same way whatever its size. The evals compare both |
-| Q17 | When a program creates a product, is its product gate enough, or does it need a G0 too? | The product gate is enough: the same people would be asked the same thing |
-| Q18 | Who accepts the exact contract for the provider? | Its G0 and G4 approvers, in one decision. Often they are the same people |
+| Q10 | Where is a feature's domain scope confirmed? | G2, with the PRD; G4 in express. A missing map never narrows it silently |
+| Q11 | Can a feature change another product's repo? | No, in the same workspace or not, shared services included |
+| Q12 | What does Estate Mapper find now? | Draft domains. A person groups them into products and workspaces, at a fixed mapping revision |
+| Q13 | Where does a program's state live, and who reads it? | By company. Architects see all of it, a product's members see their own share |
+| Q14 | May everyone in a company see that a product exists? | Yes, the product map only. A private product is known only to the architects |
+| Q15 | Does a small program need every gate? | Yes, but the product that raised it isn't asked twice for the same work |
+| Q16 | Is each domain always designed on its own? | Yes. The evals compare it with one architect, on missed records, mismatches, rework, time and cost |
+| Q17 | Is the product gate enough for a new product in a program? | Yes. The workspace is approved before it, at G1-P, and nothing starts until setup has merged |
+| Q18 | Who accepts the exact contract for the provider? | Its G0 and G4 approvers, in one decision on one fixed version |

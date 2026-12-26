@@ -85,8 +85,8 @@ exception for the reviewer in section 3. All of it stays within what the product
 | Role | In full | As id and title | Not given |
 | --- | --- | --- | --- |
 | Discovery, spec | The list of domains; rules, terms and capabilities closest to the request | The other rules | Contracts |
-| Architect, one per domain (ADR 0022, section 5) | Product-wide records; everything in its domain; the contracts agreed between the feature's domains, and those of the others | Every other domain and component: what it is for, who depends on it | Other domains' rules and decisions, unless it adds the domain |
-| Planner | Product-wide records and those of the confirmed domains; contracts; rules owned by the affected components or naming them | Decisions of those components | Other components |
+| Architect, one per domain (ADR 0022, section 5) | Product-wide records; everything in its domain; the contracts agreed between the feature's domains, and those of the others | Every other domain and component: what it is for, who depends on it | Other domains' rules and decisions. A domain it adds gets a design of its own |
+| Planner, per task | Product-wide records and those of the task's domain; contracts; rules owned by the affected components or naming them | Decisions of those components | Other components |
 | Coder | Product-wide records and its domain's; everything its component owns or is named in; contracts it calls or reads | - | Other components |
 | Reviewer | The same as the coder | Who depends on the component, and the rules those dependents own, where the product may see them | Other components |
 | Operations | The affected component's incidents, capabilities and decisions | Who depends on it | Other components |
