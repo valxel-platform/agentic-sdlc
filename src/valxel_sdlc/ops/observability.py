@@ -590,28 +590,65 @@ def _plan_sli(p: dict) -> str:
     return tpl.get("sli", "http" if p.get("latency_ms") else "")
 
 
-def _listener_traffic(services, state: FeatureState, rt: dict, component: str) -> str:
-    """Whether staging's metrics store recorded the component's Kafka listener in the last day:
-    data, none, or unknown when the store can't be read (never a reason to say none)."""
+def _since(state: FeatureState, repo: str, now_s: float) -> float:
+    """When the component reached staging: its deployment's time, or a day back for a deployment
+    recorded before the time was kept. Traffic before the rollout isn't evidence for it."""
+    from datetime import datetime
+
+    dep = (state.get("deployments") or {}).get(repo) or {}
+    try:
+        if dep.get("env") == "staging" and dep.get("deployed_at"):
+            return datetime.fromisoformat(str(dep["deployed_at"]).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        pass
+    return now_s - 24 * 3600
+
+
+def _listener_traffic(services, state: FeatureState, rt: dict, repo: str, component: str) -> str:
+    """Whether the component's Kafka listener handled a record in staging since it was rolled out:
+    data, none, or unknown when the store can't be read or answers with nothing usable (never a
+    reason to say none). Dev and change sets share the plane, so the query names staging."""
     import time
 
     from ..environments import names
     from ..product_metrics import _label, store_for
 
     product_id = state.get("product_id", "")
+    now_s = time.time()
+    window = max(300, int(now_s - _since(state, repo, now_s)))
     try:
         ws = services.workspaces.workspace_of(product_id) if getattr(services, "workspaces", None) else ""
         store = store_for(product_id, rt, "nonprod", workspace=ws)
         project = rt.get("openchoreo_project") or names(product_id)["project"]
-        sel = f'project="{_label(project)}",component="{_label(component)}"'
-        end = time.time()
-        body = store.query_range(f"sum(rate(spring_kafka_listener_seconds_count{{{sel}}}[5m]))",
-                                 end - 24 * 3600, end, 3600)
+        sel = f'project="{_label(project)}",environment="staging",component="{_label(component)}"'
+        # The counter's increase over the whole window since rollout: a single record anywhere in it counts.
+        body = store.query(f"sum(increase(spring_kafka_listener_seconds_count{{{sel}}}[{window}s]))", now_s)
     except Exception:  # noqa: BLE001 - an unreadable store leaves it unknown, never blocks G6
         return "unknown"
-    result = ((body or {}).get("data") or {}).get("result") or []
-    values = [float(v) for series in result for _, v in series.get("values", [])]
-    return "data" if any(v > 0 for v in values) else "none"
+    return _listener_verdict(body)
+
+
+def _listener_verdict(body) -> str:
+    """data, none or unknown from the store's answer. none only for a successful empty answer or
+    valid zeros; a failed, malformed or entirely non-finite answer is unknown."""
+    import math
+
+    result = ((body or {}).get("data") or {}).get("result") if (body or {}).get("status") == "success" else None
+    if not isinstance(result, list):
+        return "unknown"
+    values: list[float] = []
+    for series in result:
+        sample = series.get("value") if isinstance(series, dict) else None
+        if not isinstance(sample, list) or len(sample) < 2:
+            return "unknown"
+        try:
+            values.append(float(sample[1]))
+        except (TypeError, ValueError):
+            return "unknown"
+    finite = [v for v in values if math.isfinite(v)]
+    if values and not finite:
+        return "unknown"
+    return "data" if any(v > 0 for v in finite) else "none"
 
 
 def evidence(services, state: FeatureState, lane=None) -> dict | None:
@@ -631,7 +668,7 @@ def evidence(services, state: FeatureState, lane=None) -> dict | None:
         short = repo.split("/", 1)[-1]
         comp = (rt.get("components") or {}).get(repo) or (rt.get("components") or {}).get(short) or short
         if sli == "messaging":  # OBS-03: a Kafka worker serves no HTTP; its dashboard needs listener traffic
-            row["staging"] = _listener_traffic(services, state, rt, comp.rsplit("/", 1)[-1])
+            row["staging"] = _listener_traffic(services, state, rt, repo, comp.rsplit("/", 1)[-1])
         elif sli == "http":  # a component with a request SLI: its dashboard needs HTTP traffic
             try:
                 got = services.openchoreo.observe(component=comp,

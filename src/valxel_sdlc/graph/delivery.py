@@ -225,7 +225,7 @@ def make_deploy(stage: str, services, nxt: str):
                                                   namespace=t["namespace"], pipeline=t["pipeline"])
                 sized = _apply_capacity(services, snap, t, env, repo=repo, role=role, ref=run.get("sha", ""))
                 image = deployed_image(services.openchoreo, t, rec)
-                deps[repo] = {"repo": repo, **t, "pipeline": list(t["pipeline"]), "env": env,
+                deps[repo] = {"repo": repo, **t, "pipeline": list(t["pipeline"]), "env": env, "deployed_at": now(),
                               "release": rec.get("release", ""), "role": role, "sha": run.get("sha", ""),
                               **({"image": image} if image else {}), **({"capacity": sized} if sized else {})}
             except Exception as exc:
