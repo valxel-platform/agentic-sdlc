@@ -32,6 +32,10 @@ other connections, members and groups, the audit log and the kill switch all bel
 payments product and a health product in one workspace, and one identity reaches both. Put them in two, and today no
 program can span them, because programs and the estate belong to one workspace.
 
+**A new product can't see the others.** Inception isn't given what other products offer, and setup always writes an empty
+`depends_on`. A program reports a step for an unregistered product as a problem at G1-P, so one that creates a
+product can't be planned.
+
 **A product owner may not know what else a change reaches.** The owner of an EMR asks for a no-show fee, unaware that
 the ledger has to change too. Today a program starts only when a person lists its changes. A feature can't become one,
 and the impact check at G4 looks only at products in the same workspace that the reader may see.
@@ -238,6 +242,32 @@ shared release.
 person accepts that with a reason. It is never shown as "no impact". The affected product's owners are told whenever a
 program names them, so they can say what the record missed.
 
+### 8. A new product can build on existing ones
+
+Starting a product reads the product map first, so it uses what the company already has. What it needs decides what
+it is, by the same rule as section 7:
+
+| The new product | It is |
+| --- | --- |
+| Uses nothing, or uses other products' contracts as they are | An inception, with `depends_on` filled in |
+| Needs an existing product to change | A program: the new product and the products that change |
+| Is really part of an existing product | A domain or feature there; the brief says so |
+
+A person can start from either end: an inception that turns out to need changes elsewhere becomes a program and keeps
+its brief, and a program can include a product that doesn't exist yet.
+
+1. The strategist reads the request and the product map. It proposes what to reuse as it is, which products must
+   change, and what is new. The company's architects approve it at G1-P.
+2. The new product goes through its own inception: brief, architecture, product gate. The product gate stands in for
+   G0. It also decides the workspace: one of the company's, or a new one.
+3. Existing products accept or decline their share, as in any program.
+4. Changes to existing products ship first. The new product's features that need them come after. The rest of the new
+   product doesn't wait.
+5. If the product gate says no, the architects drop its steps, or stop the program.
+
+The program's record shows a planned product as *not created yet*. Until its product gate, it has no governance repo,
+no cloud access and no steps that can start.
+
 ## Order of work
 
 Tracked in #446. Each step has its tests first and changes ADR 0008's table in the same pull request.
@@ -246,7 +276,7 @@ Tracked in #446. Each step has its tests first and changes ADR 0008's table in t
 2. Company in the registry and the database policies, with `depends_on` held to one company.
 3. Programs and the product map move to the company.
 4. A feature that needs another product becomes a program (section 7).
-5. Inception suggests domains, and growth warnings.
+5. Inception reads the product map, suggests domains, and can join a program (section 8). Growth warnings.
 
 Step 1 needs nothing from 2 and 3. The tests that must fail if a control breaks: a program naming another company's
 product; `depends_on` another company's product; a workspace with no company; a company architect opening a
@@ -307,3 +337,4 @@ Discussed in #446:
 | Q14 | May everyone in a company see that a product exists? An owner can't be warned about a product they may not know of | Yes: name, purpose, owners, high-level capabilities and published contracts. Never its rules, features, incidents or code. A product may be marked private; then only the company's architects are told |
 | Q15 | Does a small program need every program gate? | Yes, but the product that raised it isn't asked again at its G0 |
 | Q16 | Is each domain always designed on its own, or only when the domains don't fit together in one context? | Always, so a feature is handled the same way whatever its size. The evals compare both |
+| Q17 | When a program creates a product, is its product gate enough, or does it need a G0 too? | The product gate is enough: the same people would be asked the same thing |
