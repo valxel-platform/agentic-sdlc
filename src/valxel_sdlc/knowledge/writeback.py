@@ -32,7 +32,6 @@ def propose_record_update(services, state: dict, hld: str, design: dict) -> dict
     from ..agents.parse import hld_adrs as _hld_adrs
 
     from ..datasets import load, parse_hld
-    from . import owners
 
     adrs = design.get("adrs") or _hld_adrs(hld)
     data_contracts, _ = parse_hld(hld)
@@ -50,7 +49,9 @@ def propose_record_update(services, state: dict, hld: str, design: dict) -> dict
             existing[adr["id"]] = adr
     today = date.today().isoformat()
     repos = [r["name"] for r in parse_affected_repos(hld)]
-    kept = owners.approved(hld, owners.product_repos(services.feature_snapshot(state), hld)) if adrs else {}
+    # Who G4 said keeps each one; without that, the repos the design changes, as before owners.
+    agreed = state.get("rules") or {}
+    kept, refused = agreed.get("owners") or {}, agreed.get("refused") or {}
     contracts = [c for c in design.get("contracts") or [] if c.get("next") and c["next"] != c.get("current")]
     consequences = "\n".join(f"- {c['repo']}: API {c['current']} -> {c['next']}"
                              + (" (breaking; see the HLD's migration plan)" if c.get("breaking") else "")
@@ -98,6 +99,8 @@ def propose_record_update(services, state: dict, hld: str, design: dict) -> dict
                         for a in adrs)
             + ("\n\nAPI changes:\n" + consequences if consequences else "")
             + ("\n\nData contracts (datasets/, approved at G4):\n" + "\n".join(f"- {d}" for d in changed) if changed else "")
+            + "".join(f"\n\n**{a['id']}'s owner can't be recorded: {refused[a['id']]}.**" for a in adrs
+                      if a["id"] in refused)
             + "\n\nReview the wording, then merge. Until then the capability catalog carries these decisions.")
     pr = gh.open_pr(repo=gov.full_name, branch=branch, title=f"{state['feature_id']}: record architecture decisions",
                     body=body, files=sorted(files), labels=["valxel", "architecture"])
@@ -124,9 +127,8 @@ def record_rules(services, state: dict, capability: str, merge) -> tuple[str, st
     hld = services.artifacts.load(arts["HLD"]) if arts.get("HLD") else ""
     by = {"by": approved["by"], "at": approved["at"], "gate": approved["gate"]}
     repos = [x["name"] for x in parse_affected_repos(hld)]
-    own = owners.product_repos(snap, hld)
     # What G4 approved. A rule nobody owns binds every repo the design changes, as before owners.
-    kept = owners.approved(hld, own)
+    kept, refused = approved.get("owners") or {}, approved.get("refused") or {}
     texts = {r["id"]: rules.render_rule(r, feature_id=fid, capabilities=[capability], approved=by,
                                         **({"owner": k["owner"], "repos": k["also"]} if (k := kept.get(r["id"])) else
                                            {"repos": repos}))
@@ -147,8 +149,8 @@ def record_rules(services, state: dict, capability: str, merge) -> tuple[str, st
     held += [f"{i} has changed since {old[i]} was written to replace it" if i in have else
              f"{i}, which {old[i]} replaces, isn't in the record yet" for i in old
              if i not in have or have[i]["digest"] != approved["basis"].get(i)]
-    held += [f"{i}'s owner can't be recorded: {why}" for i, s in owners.named(hld).items()
-             if i in texts and (why := owners.wrong(s, own))]
+    held += [f"{i}'s owner can't be recorded: {refused.get(i) or 'no G4 approval checked it'}"
+             for i, s in owners.named(hld).items() if i in texts and kept.get(i) != s]
     held = list(dict.fromkeys(held))
 
     files = {f"rules/{i}.yaml": text for i, text in texts.items() if i not in have}

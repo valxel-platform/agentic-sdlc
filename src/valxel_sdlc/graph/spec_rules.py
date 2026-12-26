@@ -39,7 +39,11 @@ def for_gate(services, state, pack: dict, gate: str, records: list, ref) -> tupl
             events = [event(gate, "rules_approved", "; ".join(said)[:1000], approver=approvers,
                             problems=approved["problems"])]
     if gate == "g4" and ref and "at" in (agreed := update.get("rules") or state.get("rules") or {}):
-        carry_rules(services, state, agreed, services.artifacts.load(ref))  # now with the repos they apply to
+        hld, snap = services.artifacts.load(ref), services.feature_snapshot(state)
+        record = pack or (rules_record(services, snap) if owners.named(hld) else {})
+        update["rules"] = agreed = {**agreed, **owners.decide(hld, owners.product_repos(snap, hld),
+                                                              owners.parts(record))}
+        carry_rules(services, state, agreed, hld)  # now with the repos they apply to
     return update, events
 
 
@@ -78,7 +82,7 @@ def carry_rules(services, state, approved: dict, hld: str = "") -> None:
     if not some and not any(e["feature"] == fid for e in services.catalog.rules(state["product_id"])):
         return
     repos = [r["name"] for r in parse_affected_repos(hld)]
-    kept = owners.approved(hld, owners.product_repos(services.feature_snapshot(state), hld)) if hld else {}
+    kept = approved.get("owners") or {}
 
     def binds(i: str) -> dict:
         mine = kept.get(i) or {"owner": "", "also": repos}

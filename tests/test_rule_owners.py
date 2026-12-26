@@ -25,14 +25,14 @@ def file(owner="", repos=(), i="BR-CLN-1", **applies):
                            "applies_to": {**({"owner": owner} if owner else {}), "repos": list(repos), **applies}})
 
 
-def released(eng, svc, monkeypatch, owner=API):
-    """One feature through release; its architect names `owner` for its rule, or nobody."""
+def released(eng, svc, monkeypatch, owner=API, *more):
+    """One feature through release; its architect names `owner` for its rule, or nobody, and `more` after it."""
     from valxel_sdlc.agents import templates
     from valxel_sdlc.evaluators import checks
 
     monkeypatch.setattr(templates, "_owner_lines", lambda ctx, provider:
-                        [f"- BR-{ctx['feature_id']}-1: {owner}"] if owner else [])
-    if owner != API:  # as a person's own edit at G4 would: nothing checks that one
+                        [f"- BR-{ctx['feature_id']}-1: {o}" for o in (owner, *more) if o])
+    if owner != API or more:  # as a person's own edit at G4 would: nothing checks that one
         monkeypatch.setitem(checks.CHECKS, "architecture", lambda text, ctx: [])
     fid = start(eng)
     g4 = at(eng, fid, "g4")
@@ -72,13 +72,20 @@ def test_without_an_owner_a_rule_binds_what_it_always_did(made, monkeypatch):  #
     assert "owner" not in got and API in got["repos"] and len(got["repos"]) > 1
 
 
-def test_an_owner_that_isnt_the_products_is_never_merged_without_a_person(made, monkeypatch):  # noqa: F811
+@pytest.mark.parametrize("lines, said", [
+    (["acme-pay/pay-api"], "isn't one of this product's repos"),
+    ([f"{API}/fake"], "isn't a component in the product's catalog.yaml"),
+    ([f"{API}; also {API}/fake"], "isn't a component in the product's catalog.yaml"),
+    (["product", API], "more than one owner line"), ([API, "product"], "more than one owner line")])
+def test_an_owner_that_doesnt_hold_is_never_merged_without_a_person(made, monkeypatch, lines, said):  # noqa: F811
     eng, svc, _ = made
-    _, g4, view = released(eng, svc, monkeypatch, owner="acme-pay/pay-api")
+    fid, g4, view = released(eng, svc, monkeypatch, *lines)
     [row] = [r for r in g4["design_review"]["owners"] if r["id"].startswith("BR-")]
-    assert "isn't one of this product's repos" in row["problem"]
+    assert said in row["problem"]
+    [flying] = [r for e in svc.catalog.rules("CLN") for r in e["rules"] if r["id"] == f"BR-{fid}-1"]
+    assert flying["owner"] == "" and API in flying["repos"]  # the binding it had before owners
     [pr] = rules_pr(svc)
-    assert pr["state"] == "open" and "owner can't be recorded" in pr["body"]
+    assert pr["state"] == "open" and "owner can't be recorded" in pr["body"] and said in pr["body"]
     assert view["status"] == "done"  # the release itself isn't held
 
 
@@ -94,6 +101,9 @@ def test_an_owner_that_isnt_the_products_is_never_merged_without_a_person(made, 
     ("- BR-CLN-FEAT-1-1: acme-pay/pay-api", "isn't one of this product's repos"),
     (f"- BR-CLN-FEAT-1-1: {API}; also acme-pay/pay-api", "acme-pay/pay-api isn't one of this product's repos"),
     (f"- BR-CLN-FEAT-1-1: product; also {API}", "name nothing else beside 'product'"),
+    (f"- BR-CLN-FEAT-1-1: product\n- BR-CLN-FEAT-1-1: {API}", "more than one owner line"),
+    (f"- BR-CLN-FEAT-1-1: {API}\n- BR-CLN-FEAT-1-1: product", "more than one owner line"),
+    (f"- BR-CLN-FEAT-1-1: {API}\n- BR-CLN-FEAT-1-1: {API} (the same)", ""),
     ("- BR-CLN-FEAT-1-1: domain:billing", "no domains yet"),
     ("- None", "say who keeps BR-CLN-FEAT-1-1"),
     (f"- BR-CLN-FEAT-1-1: {API}\n- BR-CLN-FEAT-9-1: {API}", "no new rule with this id")])
@@ -145,3 +155,42 @@ def test_only_the_owners_work_is_bound():
         return {r.id for r in records(p, {**task, "repos": [repo]}) if r.always}
 
     assert (bound(API), bound(WEB)) == ({"BR-CLN-1", "BR-CLN-2"}, {"BR-CLN-2"})
+
+
+@pytest.mark.parametrize("first, second", [("product", API), (API, "product")])
+def test_a_decision_named_for_two_owners_keeps_neither(first, second):
+    text = hld(f"- BR-CLN-FEAT-1-1: {API}", adr=f"    owner: {first}\n    owner: {second}\n")
+    assert "more than one owner line" in owners.problems(text, PRD, pack(), REPOS)[0]
+    got = owners.decide(text, REPOS, set())
+    assert list(got["owners"]) == ["BR-CLN-FEAT-1-1"] and list(got["refused"]) == ["ADR-CLN-FEAT-1-1"]
+
+
+def test_a_part_is_refused_when_the_catalog_cant_be_read():
+    got = owners.decide(hld(f"- BR-CLN-FEAT-1-1: {API}/refunds"), REPOS, None)
+    assert got["owners"] == {} and "couldn't be read" in got["refused"]["BR-CLN-FEAT-1-1"]
+
+
+def test_a_decision_g4_refused_an_owner_for_says_so_in_its_pull_request(made, monkeypatch):  # noqa: F811
+    from valxel_sdlc.knowledge.writeback import propose_record_update
+
+    eng, svc, _ = made
+    released(eng, svc, monkeypatch)
+    state = {"feature_id": "CLN-FEAT-9", "title": "t", "product_id": "CLN",
+             "rules": owners.decide(hld("- None", adr=f"    owner: {API}/fake\n"), REPOS, set())}
+    text = hld("- None", adr=f"    owner: {API}/fake\n").replace("ADR-CLN-FEAT-1-1", "ADR-CLN-FEAT-9-1")
+    state["rules"]["refused"] = {"ADR-CLN-FEAT-9-1": state["rules"]["refused"]["ADR-CLN-FEAT-1-1"]}
+    pr = propose_record_update(svc, state, text, {"adrs": [{"id": "ADR-CLN-FEAT-9-1", "title": "t"}], "contracts": []})
+    body = next(p["body"] for p in svc.github.prs.values() if p["url"] == pr["url"])
+    assert "ADR-CLN-FEAT-9-1's owner can't be recorded" in body
+
+
+@pytest.mark.parametrize("owner, gap", [("org/typo", "isn't one of this product's repos"), (API, ""),
+                                        (f"{API}/gone", "isn't a component"), ("product", "")])
+def test_a_recorded_owner_nobody_can_place_is_a_named_gap(made, owner, gap):  # noqa: F811
+    _, svc, gov = made
+    (gov / "rules").mkdir(exist_ok=True)
+    (gov / "rules" / "BR-CLN-7.yaml").write_text(file(owner, i="BR-CLN-7"))
+    got = svc.knowledge.collect(svc.snapshot("CLN"), only=("architecture",))["architecture"]
+    assert [u["path"] for u in got["unreadable"]] == (["rules/BR-CLN-7.yaml"] if gap else [])
+    assert not gap or gap in got["unreadable"][0]["error"]
+    assert "BR-CLN-7" in {r["id"] for r in got["rules"]}  # and it is still shown

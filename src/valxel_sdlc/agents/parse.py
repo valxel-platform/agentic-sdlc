@@ -440,5 +440,8 @@ def hld_adrs(hld: str) -> list[dict]:
             out.append({})  # another bullet: what is under it isn't the last ADR's
         elif out and out[-1] and (
                 f := re.match(r"\s+(?:- )?(context|alternatives|consequences|owner):\s*(.+)", line, re.I)):
-            out[-1][f.group(1).lower()] = f.group(2).strip()
+            key, said = f.group(1).lower(), f.group(2).strip()
+            if key == "owner" and out[-1].get(key, said) != said:
+                out[-1]["owners"] = [*out[-1].get("owners", [out[-1][key]]), said]  # knowledge/owners.py refuses it
+            out[-1][key] = said
     return [a for a in out if a]

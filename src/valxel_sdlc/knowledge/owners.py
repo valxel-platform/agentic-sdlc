@@ -41,34 +41,61 @@ def _said(text: str) -> dict:
 
 
 def named(hld: str) -> dict[str, dict]:
-    """Each rule and new decision the HLD names an owner for."""
+    """Each rule and new decision the HLD names an owner for. One named differently twice is a `clash`: picking
+    either would quietly narrow what the other said."""
     text = section(hld, "Rule owners").replace("\u2010", "-").replace("\u2011", "-")
-    return {**{i: _said(rest) for i, rest in _LINE.findall(text)},
-            **{a["id"]: _said(a["owner"]) for a in hld_adrs(hld) if a.get("owner")}}
+    lines = [*_LINE.findall(text), *((a["id"], x) for a in hld_adrs(hld) for x in a.get("owners") or [a.get("owner")])]
+    said: dict[str, list[dict]] = {}
+    for i, rest in lines:
+        if rest is not None and (one := _said(rest)) not in said.setdefault(i, []):
+            said[i].append(one)
+    return {i: all_[0] if len(all_) == 1 else {"owner": "", "also": [], "clash": [x["owner"] for x in all_]}
+            for i, all_ in said.items() if all_}
 
 
-def wrong(said: dict, repos: set[str], components: set[str] | None = None) -> str:
-    """Why this can't be recorded. `components`: the product's parts of repos, None when they weren't read."""
-    for name, what in [(said["owner"], "owner"), *((x, "also") for x in said["also"])]:
-        if name == PRODUCT and what == "owner" and not said["also"]:
-            continue
-        if name == PRODUCT:
-            return "the whole product keeps it already: name nothing else beside 'product'"
-        if name.startswith("domain:"):
-            return f"{name}: this product has no domains yet, so name a component or 'product'"
-        if not re.fullmatch(_NAME, name):
-            return f"{what} {name!r} isn't 'product' or a component, <org>/<repo>"
-        if repo_of(name) not in repos:
-            return f"{name} isn't one of this product's repos"
-        if name != repo_of(name) and components is not None and name not in components:
-            return f"{name} isn't a component in the product's catalog.yaml"
-    return ""
+def wrong(said: dict, repos: set[str], components: set[str] | None) -> str:
+    """Why this can't be recorded. `components`: the parts of repos the product's catalog.yaml names; None when
+    it couldn't be read, and then no part can be checked."""
+    if said.get("clash"):
+        return f"it has more than one owner line ({' and '.join(said['clash'])}): keep one"
+    if said["owner"] == PRODUCT and not said["also"]:
+        return ""
+    return next((w for name in (said["owner"], *said["also"]) if (w := _misplaced(name, repos, components))), "")
 
 
-def approved(hld: str, repos: set[str]) -> dict[str, dict]:
-    """What a release records: the owners that hold. One that doesn't is left out, so its record keeps the
-    binding it had, and `wrong` says why."""
-    return {i: s for i, s in named(hld).items() if not wrong(s, repos)}
+def _misplaced(name: str, repos: set[str], components: set[str] | None) -> str:
+    whole = repo_of(name) if re.fullmatch(_NAME, name) else ""
+    checks = (
+        (name == PRODUCT, "the whole product keeps it already: name nothing else beside 'product'"),
+        (name.startswith("domain:"),
+         f"{name}: this product has no domains yet, so name a component or 'product'"),
+        (not whole, f"{name!r} isn't 'product' or a component, <org>/<repo>"),
+        (whole not in repos, f"{name} isn't one of this product's repos"),
+        (name != whole and components is None,
+         f"{name} can't be checked: the product's catalog.yaml couldn't be read"),
+        (name != whole and name not in (components or ()), f"{name} isn't a component in the product's catalog.yaml"))
+    return next((why for bad, why in checks if bad), "")
+
+
+def parts(pack: dict) -> set[str] | None:
+    found = (pack.get("architecture") or {}).get("components")
+    return None if found is None else set(found)
+
+
+def decide(hld: str, repos: set[str], components: set[str] | None) -> dict:
+    """What approving G4 approves, checked once: other features and the release both use this. An owner that
+    doesn't hold is `refused` with the reason, and its record keeps the binding it had."""
+    said = named(hld)
+    why = {i: w for i, s in said.items() if (w := wrong(s, repos, components))}
+    return {"owners": {i: s for i, s in said.items() if i not in why}, "refused": why}
+
+
+def lost(record: dict, repos: set[str], components: set[str] | None) -> str:
+    """Why a recorded owner can't be placed any more, or never could: it would bind nothing, unseen."""
+    if "/" not in record["owner"]:
+        return ""
+    return wrong({"owner": record["owner"], "also": [r for r in record["repos"] if r != repo_of(record["owner"])]},
+                 repos, components)
 
 
 def product_repos(snap, hld: str) -> set[str]:
@@ -81,7 +108,6 @@ def review(hld: str, prd: str, pack: dict, repos: set[str]) -> list[dict]:
     from ..agents.parse import parse_affected_repos
 
     owners, spec = named(hld), parse(prd)
-    parts = set((pack.get("architecture") or {}).get("components") or [])
     changed, had = {r["name"] for r in parse_affected_repos(hld)}, known(pack)
     rows = []
     new = [(r["id"], r["statement"], r["supersedes"]) for r in spec["rules"]] + [
@@ -89,7 +115,7 @@ def review(hld: str, prd: str, pack: dict, repos: set[str]) -> list[dict]:
     for i, title, old in new:
         row = {"id": i, "title": title, "owner": "", "also": [], "problem": "", "gap": "", "evidence": ""}
         if said := owners.get(i):
-            row |= said | {"problem": wrong(said, repos, parts)}
+            row |= said | {"problem": wrong(said, repos, parts(pack))}
             if "/" in said["owner"] and not row["problem"]:
                 row["evidence"] = "changed by this design" if repo_of(said["owner"]) in changed else (
                     "not changed by this design")

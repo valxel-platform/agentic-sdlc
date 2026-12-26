@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from typing import Protocol
 
+from . import owners
 from .contracts import parse_openapi
 from .record import parse_adr
 from .rules import parse_glossary, parse_rule
@@ -56,17 +57,26 @@ class GovernanceArchitecture:
         return {"repo": gov.full_name, "sha": sha, "overview": overview, "adrs": sorted(adrs, key=lambda a: a["id"]),
                 "rules": sorted(rules, key=lambda r: r["id"]), "terms": terms, "unreadable": unreadable}
 
-    def _components(self, lane) -> list[str]:
-        """The parts of repos catalog.yaml names, which can own a rule. None when it can't be read: naming one
-        is then refused, never taken on trust."""
+    def _components(self, lane) -> list[str] | None:
+        """The parts of repos catalog.yaml names, which can own a rule. None when it can't be read."""
         import yaml
 
         src, gov = self.services.governance.source, self.services.settings.entry(lane.product_id).governance
         try:
             text = src.read(gov.org, gov.repo, "catalog.yaml", src.resolve(gov.org, gov.repo, gov.ref), optional=True)
             return [str(c["id"]) for c in (yaml.safe_load(text or "") or {}).get("components") or []]
-        except Exception:  # noqa: BLE001 - as the links say it: a gap, not a stop
+        except Exception:  # noqa: BLE001 - whoever needs a part says it couldn't be checked
+            return None
+
+    def _lost(self, snap, own: dict, components: list[str] | None) -> list[dict]:
+        """Records whose owner this product doesn't have: named as a gap, or their rule would reach nobody."""
+        if not any("/" in r["owner"] for r in [*own["rules"], *own["adrs"]]):
             return []
+        # The records are read at the head, so a repo added since this feature was pinned counts too.
+        now = self.services.snapshot(snap.product.product_id).product.repos
+        repos = {r.name for r in [*snap.product.repos, *now]}
+        return [{"path": r["path"], "error": why} for r in [*own["rules"], *own["adrs"]]
+                if (why := owners.lost(r, repos, None if components is None else set(components)))]
 
     def collect(self, snap, cfg: dict) -> dict:
         own = self._lane(snap.product, cfg)
@@ -76,7 +86,9 @@ class GovernanceArchitecture:
                 deps[lane_id] = self._lane(dep.product, cfg)
             except Exception as exc:  # a dependency lane without a record must not block this product
                 deps[lane_id] = {"error": f"{type(exc).__name__}: {exc}", "adrs": [], "overview": ""}
-        return {**own, "components": self._components(snap.product), "dependencies": deps}
+        components = self._components(snap.product)
+        return {**own, "components": components, "dependencies": deps,
+                "unreadable": [*own["unreadable"], *self._lost(snap, own, components)]}
 
 
 class RepoOpenApi:
