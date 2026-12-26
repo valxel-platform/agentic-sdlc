@@ -99,8 +99,8 @@ The critic keeps seeing what the writer was shown, and any rule in scope the wri
 Selection ends when the role's reach is covered. If a coder needs 2,000 characters, it gets 2,000. What
 isn't shown is kept apart by reason, because each needs a different fix:
 
-- *didn't fit*: people see it at the gate, as today. A binding record that can't be shown even as a title stops the
-  work.
+- *didn't fit*: people see it at the gate, as today. A record this role must have in full, and that
+  doesn't fit in full, stops the work before the model is called (ADR 0022, section 6).
 - *outside this component*: a count for the agent, the ids in the kept selection for people.
 - *missing or unreadable*: named as a gap, never counted as shown.
 

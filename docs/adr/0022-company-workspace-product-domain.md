@@ -276,26 +276,43 @@ A part of the product is a domain when most of these are true:
 
 #### A domain has to fit
 
-Valxel measures what each domain's architect and spec would read: its own records in full, the product's, and its
-neighbours' contracts. It counts characters, not services, because one service can have two rules or fifty. It
-does this when `domains.yaml`, a rule or a decision changes, and again at G4.
+Valxel measures everything a role must read, at the detail it must read it (the table in ADR 0021, section 3), before
+anything is selected. It counts the text as it would be sent, not services, because one service can have two rules or
+fifty. It compares that with the room there really is: the role's limit is a ceiling, and the model, its fallbacks,
+the budget and the rest of the prompt can make it less.
 
-| Of the limit | Means | What happens |
-| --- | --- | --- |
-| Up to 60% | Room to grow | Nothing |
-| 60% to 80% | Filling up | The owners are told, with what takes the most room |
-| Over 80% | A feature may not fit | The owners get a proposed fix. A change that adds more needs a reason |
-| Over 100% | Something would be left out | **The work stops for a person. Nothing is dropped quietly** |
+| Must read, of the room there is | What happens |
+| --- | --- |
+| Below 60% | It is recorded |
+| 60% to below 80% | The owners are told once, with what takes the most room |
+| 80% to 100% | The owners get a proposed fix, and a change that adds more needs a reason. An exact fit goes ahead |
+| Above 100% | **The work stops before the model is called.** A person sees what doesn't fit, fixes it, and it runs again. A reason alone doesn't let it through |
 
-With typical records at 70,000 characters, 60% is about 8 services and 80% about 11.
+- **When:** when `domains.yaml`, a rule, a decision, an owner or a contract changes; when a feature's domains change; and
+  before each call.
+- **A title isn't enough** for a record that must be read in full. Today's selector counts one as shown.
+- **Unreadable is its own stop**, however much room is left.
+- **Each architect is measured alone. The spec is measured over all its domains together**, with the product's records
+  counted once. So two domains that each fit can still be too much for one spec. The spec reads no decisions or
+  contracts, which leaves room: with typical records, two domains of 8 services take 65%, three take 98%, and four
+  don't fit. A feature that needs four domains is first looked at again: is it one feature?
+
+60% and 80% are starting points. The pilot on APX and EMR counts warnings, stops and features that span domains, and
+sets them again.
+
+With typical records at 70,000 characters, an architect's 60% is about 8 services and 80% about 11.
 
 When a domain is too big, in this order:
 
 1. **Clean up.** Give rules that belong to one component or another domain their right owner. Retire what is superseded.
-2. **Split**, where the fewest calls cross, if the questions above agree. Valxel proposes the cut from the links index
-   and from which components past features changed together.
+2. **Split**, where the fewest calls cross, only if the questions above agree. Valxel proposes the cut from the links
+   index, from who writes which data, and from which components past features changed together. Bulk edits don't
+   count as changing together, and a missing history is shown as unknown.
 3. **Raise the limit for that domain**, if it really is one thing. The models have room: 70,000 characters is about 3%
    of a 1M-token window. The larger size is tested first, and the reason is recorded.
+
+Estate Mapper drafts domains with the same questions. Words, authority over data and experts are the owners' to
+confirm, and what they have approved is kept.
 
 **What this makes predictable:** for the same request, domains and governance commit, the spec and the architect always
 read the same records, and all of them. What stays uncertain is which domains discovery proposes, which is why a
@@ -455,9 +472,4 @@ Claude and Astra, 25 December, in #446:
 | Q16 | Is each domain always designed on its own? | Yes. The evals compare it with one architect, on missed records, mismatches, rework, time and cost |
 | Q17 | Is the product gate enough for a new product in a program? | Yes. The workspace is approved before it, at G1-P, and nothing starts until setup has merged |
 | Q18 | Who accepts the exact contract for the provider? | Its G0 and G4 approvers, in one decision on one fixed version |
-
-Still open in #446:
-
-| | Question | Proposed |
-| --- | --- | --- |
-| Q19 | How is a domain's edge chosen, and what keeps it small enough? | Business questions first, then a measured fit with a warning at 60% and a stop at 100% (section 6) |
+| Q19 | How is a domain's edge chosen, and what keeps it small enough? | Business questions choose it. What must be read is measured before each call, and the work stops above 100% (section 6) |
