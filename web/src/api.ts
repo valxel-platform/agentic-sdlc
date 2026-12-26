@@ -869,6 +869,16 @@ export interface KnowledgeShown {
   left_out: { kind: string; id: string }[];
   unread: string[];
 }
+export interface RuleOwner {
+  id: string;
+  title: string;
+  owner: string;
+  also: string[];
+  problem: string;
+  gap: string;
+  evidence: string;
+}
+
 export interface DesignReview {
   findings: string[];
   builds_on: AdrRef[];
@@ -877,6 +887,8 @@ export interface DesignReview {
   related: AdrRef[];
   /** Decisions on these repos the design says don't apply, and why. */
   not_applicable?: { id: string; title: string; why: string }[];
+  /** Who must keep each new rule and decision (ADR 0021): approving G4 approves these. */
+  owners?: RuleOwner[];
   in_flight: {
     feature: string;
     title: string;

@@ -41,6 +41,8 @@ def _section(body: str, heading: str) -> str:
 
 def parse_adr(text: str, path: str = "") -> dict | None:
     """An ADR file as data, or None when it has no front matter with an id."""
+    from .owners import reach
+
     m = _FRONT.match(text.replace("\r\n", "\n"))
     if not m:
         return None
@@ -53,12 +55,14 @@ def parse_adr(text: str, path: str = "") -> dict | None:
     body = m.group(2)
     decision = _section(body, "Decision")
     status = str(meta.get("status") or "proposed").lower()
+    owner = str(meta.get("owner") or "")
     return {
         "id": str(meta["id"]),
         "title": str(meta.get("title") or ""),
         "status": status if status in STATUSES else "proposed",
         "date": str(meta.get("date") or ""),
-        "repos": [str(r) for r in meta.get("repos") or []],
+        "owner": owner,
+        "repos": reach(owner, [str(r) for r in meta.get("repos") or []]),  # the ones it binds
         "supersedes": [str(r) for r in meta.get("supersedes") or []],
         "superseded_by": str(meta.get("superseded_by") or ""),
         "feature": str(meta.get("feature") or ""),
@@ -69,7 +73,7 @@ def parse_adr(text: str, path: str = "") -> dict | None:
 
 def render_adr(adr: dict, *, context: str = "", decision: str = "", alternatives: str = "",
                consequences: str = "") -> str:
-    meta = {k: adr.get(k) for k in ("id", "title", "status", "date", "repos", "supersedes", "superseded_by",
+    meta = {k: adr.get(k) for k in ("id", "title", "status", "date", "owner", "repos", "supersedes", "superseded_by",
                                     "feature")}
     meta = {k: v for k, v in meta.items() if v not in (None, "", [])}
     front = yaml.safe_dump(meta, sort_keys=False, allow_unicode=True).strip()

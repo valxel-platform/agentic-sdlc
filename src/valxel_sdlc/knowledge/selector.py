@@ -93,6 +93,7 @@ def _rules(pack: dict, scope: set[str]) -> Iterator[Record]:
     for r in business.known(pack).values():
         repos, binds = tuple(r.get("repos") or ()), r["status"] in ("in_force", "approved")
         said = [f"{label}: {_one_line(', '.join(v) if isinstance(v, list) else v)}" for label, v in (
+            ("Kept by", r.get("owner")),
             ("Why", r.get("why")), ("Verified by", r.get("verified_by")), ("Supersedes", r.get("supersedes"))) if v]
         where = "" if r.get("elsewhere") or not r.get("path") else f"{repo}/{r['path']}".strip("/")
         # A rule naming no repo is the whole product's.

@@ -11,6 +11,7 @@ from ..state import FeatureState
 from ..trace_links import deployed_image
 from .. import lessons, profiles, separation
 from ..independent_review import for_feature as independent_reviews
+from ..knowledge import owners
 from ..knowledge import rules as business
 from ..knowledge.selector import at_gate
 from . import spec_rules
@@ -794,7 +795,11 @@ def design_review_for(services, snap, ref, state: FeatureState) -> dict | None:
     pack, _ = design_knowledge(services, snap)
     if not pack:
         return None
-    return design_review(services.artifacts.load(ref), pack, state["feature_id"])
+    hld, prd = services.artifacts.load(ref), (state.get("artifacts") or {}).get("PRD")
+    # Approving G4 approves who keeps each rule and decision (ADR 0021).
+    return {**design_review(hld, pack, state["feature_id"]),
+            "owners": owners.review(hld, services.artifacts.load(prd) if prd else "", pack,
+                                    owners.product_repos(snap, hld))}
 
 
 _hld_adrs = hld_adrs  # moved to agents.parse (the core): knowledge.writeback reads it too

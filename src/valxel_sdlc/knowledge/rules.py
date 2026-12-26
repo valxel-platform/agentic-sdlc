@@ -35,8 +35,10 @@ def digest(text: str) -> str:
 
 
 def parse_rule(text: str, path: str) -> dict:
-    """A rule file as data. Raises ValueError when it can't be relied on: a rule nobody can read is
-    reported, never skipped."""
+    """A rule file as data; `repos` are the ones it binds, its owner's with them. Raises ValueError when it
+    can't be relied on: a rule nobody can read is reported, never skipped."""
+    from . import owners
+
     try:
         raw = yaml.safe_load(text)
     except yaml.YAMLError as exc:
@@ -49,13 +51,17 @@ def parse_rule(text: str, path: str) -> dict:
         raise ValueError(f"its id is {raw['id']}, not its file's name")
     applies = raw.get("applies_to") or {}
     if not isinstance(applies, dict):
-        raise ValueError("applies_to must name capabilities and repos")
+        raise ValueError("applies_to must name its owner, capabilities or repos")
+    owner = str(applies.get("owner") or "")
+    if owner and not owners.valid(owner):
+        raise ValueError(f"owner {owner!r} must be a component (<org>/<repo>), domain:<id> or product")
     many = {k: [str(x) for x in v or []] for k, v in (
         ("repos", applies.get("repos")), ("capabilities", applies.get("capabilities")),
         ("verified_by", raw.get("verified_by")),
         ("motivated_by", raw.get("motivated_by")), ("supersedes", raw.get("supersedes")))}
+    many["repos"] = owners.reach(owner, many["repos"])
     approved = raw.get("approved")
-    return {"id": str(raw["id"]), "statement": str(raw["statement"]), "why": str(raw.get("why") or ""),
+    return {"id": str(raw["id"]), "owner": owner, "statement": str(raw["statement"]), "why": str(raw.get("why") or ""),
             "approved": {k: str(v) for k, v in approved.items()} if isinstance(approved, dict) else {},
             "status": raw["status"], "feature": str(raw.get("feature") or ""), **many,
             "superseded_by": str(raw.get("superseded_by") or ""), "path": path, "digest": digest(text)}
@@ -289,8 +295,10 @@ def _yaml(data: dict) -> str:
     return yaml.safe_dump(data, sort_keys=False, allow_unicode=True, width=110)
 
 
-def render_rule(r: dict, *, feature_id: str, capabilities: list[str], repos: list[str], approved: dict) -> str:
-    applies = {k: v for k, v in (("capabilities", capabilities), ("repos", repos)) if v}
+def render_rule(r: dict, *, feature_id: str, capabilities: list[str], repos: list[str], approved: dict,
+                owner: str = "") -> str:
+    """`repos`: with an owner, the others that must keep it too."""
+    applies = {k: v for k, v in (("owner", owner), ("capabilities", capabilities), ("repos", repos)) if v}
     return _yaml({"id": r["id"], "status": "in_force", "statement": r["statement"],
                   **({"why": r["why"]} if r.get("why") else {}), **({"applies_to": applies} if applies else {}),
                   **({"verified_by": [f"{feature_id}/{c}" for c in r["criteria"]]} if r.get("criteria") else {}),

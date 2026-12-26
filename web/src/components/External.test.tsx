@@ -504,6 +504,34 @@ describe("DesignReviewPanel", () => {
     expect(screen.getByText(/Exports: no export here/)).toBeInTheDocument();
   });
 
+  it("shows who must keep each rule, and what's wrong or missing", () => {
+    const none = { title: "", owner: "", also: [], problem: "", gap: "", evidence: "" };
+    render(
+      <DesignReviewPanel
+        review={{
+          findings: [],
+          builds_on: [],
+          supersedes: [],
+          contracts: [],
+          related: [],
+          in_flight: [],
+          owners: [
+            { ...none, id: "BR-1", owner: "org/api", also: ["org/bff"], evidence: "changed by this design" },
+            { ...none, id: "BR-2", owner: "product" },
+            { ...none, id: "BR-3", owner: "x/pay", problem: "x/pay isn't one of this product's repos" },
+            { ...none, id: "BR-4", gap: "no owner: it will bind every repo this design changes" },
+          ],
+          record: {},
+          errors: {},
+        }}
+      />,
+    );
+    expect(screen.getByText(/^api, and bff \(changed by this design\)$/)).toBeInTheDocument();
+    expect(screen.getByText("Every component")).toBeInTheDocument();
+    expect(screen.getByText(/isn't one of this product's repos/)).toHaveClass("stop");
+    expect(screen.getByText(/^no owner/)).not.toHaveClass("stop");
+  });
+
   it("renders findings, builds-on, contracts and the record", () => {
     render(
       <DesignReviewPanel

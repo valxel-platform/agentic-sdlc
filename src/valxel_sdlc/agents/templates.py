@@ -211,6 +211,13 @@ def _stub_contract(ctx: dict, provider: str, repos: list[dict]) -> str:
     return yaml.safe_dump(contract, sort_keys=False).rstrip()
 
 
+def _owner_lines(ctx: dict, provider: str) -> list[str]:
+    from ..knowledge.rules import parse as parse_rules
+
+    return [f"- {r['id']}: {provider}" for r in
+            parse_rules((ctx.get("parent_texts") or {}).get("PRD", ""))["rules"]]
+
+
 def architecture(ctx: dict, defective: bool) -> str:
     deps = [r for r in ctx.get("dependency_repos", []) if _mentions(ctx, r["name"])]
     new = _new_repo(ctx)
@@ -245,10 +252,14 @@ def architecture(ctx: dict, defective: bool) -> str:
          f"- ADR-{ctx['feature_id']}-1: Extend the {provider} API with a versioned endpoint (expand, then contract)"),
         "    alternatives: change the existing endpoint in place, which breaks its callers",
         "    consequences: callers move when they are ready; the old version is retired later",
+        f"    owner: {provider}",
     ]
     if new:
         lines.append(f"- ADR-{ctx['feature_id']}-2: Create {new['name']} as its own service: it has its own data, "
                      f"release cadence and scaling, and no existing repo owns that boundary")
+        lines.append(f"    owner: {new['name']}")
+    if owned := _owner_lines(ctx, provider):
+        lines += ["", "## Rule owners", *owned]
     if not defective:
         lines += ["", "## Affected repos"] + [f"- {r['name']} ({r['role']})" for r in repos]
     if new:
@@ -421,6 +432,7 @@ def _resource_lines(ctx: dict, repos: list[dict], provider: str, lines: list[str
                    f"  writes: {owner}; reads: {', '.join(workers)}")
         adrs.append(f"- ADR-{ctx['feature_id']}-R{i}: Keep {name} in {label} ({kind}): the request needs it and the "
                     "platform defaults don't serve that access pattern")
+        adrs.append(f"    owner: {provider}")
     at = lines.index("## ADRs") + 1 if "## ADRs" in lines else len(lines)
     lines[at:at] = adrs
     return out

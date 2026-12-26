@@ -321,6 +321,11 @@ def _architecture(text: str, ctx: dict) -> list[str]:
         from ..knowledge import design_review
 
         out += design_review(text, ctx["knowledge"], ctx.get("feature_id", ""))["findings"]
+        from ..knowledge import owners
+
+        if "rules" in (ctx["knowledge"].get("architecture") or {}):
+            out += owners.problems(text, (ctx.get("parent_texts") or {}).get("PRD", ""), ctx["knowledge"],
+                                   {r["name"] for r in [*(ctx.get("repos") or []), *new]})
     return out
 
 

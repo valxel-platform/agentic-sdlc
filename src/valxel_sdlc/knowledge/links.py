@@ -107,6 +107,8 @@ def _rules(b: _Build, arch: dict) -> None:
         if r["status"] != "in_force":
             continue
         over = [("repo", x) for x in r.get("repos") or []] + [("capability", x) for x in r.get("capabilities") or []]
+        if r.get("owner") and not r["repos"]:  # the product's, whatever capability it came with
+            over.append(whole)
         for x in over or [whole]:
             b.link("governs", me, x, path=r["path"])
         for c in r.get("verified_by") or []:

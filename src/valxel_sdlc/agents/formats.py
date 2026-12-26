@@ -90,6 +90,11 @@ Extends: CAP-<id> (<name>)        or        New capability: <why nothing existin
     context: <what made a decision necessary>
     alternatives: <what else was weighed, and why not>
     consequences: <what follows, good and bad>
+    owner: <org>/<repo>, or product     (the one component that must follow it; product only when every one must)
+## Rule owners                 (one line for each new rule in the PRD's Business rules; approved at G4)
+- BR-<feature id>-<n>: <org>/<repo>     (the component that enforces it, not every one the feature touches; add
+                                '; also <org>/<repo>' only for another that must enforce it too)
+- BR-<feature id>-<n>: product          (every component must keep it, such as patient privacy)
 ## Affected repos
 - <org>/<repo> (<role>)        role: one of the platform's roles (Repositories in the product context)
 ## New repos                   (only when a repo must be created)
