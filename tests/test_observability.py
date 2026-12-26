@@ -95,7 +95,7 @@ def test_the_architect_can_change_targets_and_pick_another_fitting_template():
                       approver="sunil")
     api = plan["components"]["acme-farm/farm-field-api"]
     assert api == {"role": "provider", "template": "http-service", "version": 2, "availability_pct": 99.95,
-                   "latency_ms": 250, "choice": "changed", "approved_by": "sunil"}
+                   "latency_ms": 250, "sli": "http", "choice": "changed", "approved_by": "sunil"}
     # Components left alone are approved as proposed.
     assert plan["components"]["acme-farm/farm-sync-worker"]["choice"] == "reuse"
     assert plan["components"]["acme-farm/farm-sandbox"]["draft_template"]["draft"] is True
@@ -345,6 +345,71 @@ def test_g6_says_which_components_staging_saw_no_traffic_for(engine):
     api = next(c for c in ev["components"] if c["repo"].endswith("/farm-field-api"))
     assert api["staging"] == "none" and api["repo"] in ev["missing_data"]
 
+
+
+def _worker_plan(**extra) -> dict:
+    p = {"role": "event-worker", "template": "event-worker", "version": 2, "availability_pct": 99.9,
+         "latency_ms": 5000, "choice": "proposed", **extra}
+    return {"product_id": "FARM", "observability_plan": {"components": {"acme-farm/farm-readings-worker": p}}}
+
+
+class _Lane:
+    def __init__(self):
+        self.runtime = {"openchoreo_project": "farm", "components": {}}
+
+
+class _Store:
+    def __init__(self, values):
+        self.values, self.queries = values, []
+
+    def query_range(self, q, start, end, step):
+        self.queries.append(q)
+        return {"data": {"result": [{"values": [[end, str(v)] for v in self.values]}] if self.values else []}}
+
+
+class _NoHttp:
+    """OpenChoreo's observer: a Kafka worker must never be judged by its HTTP view."""
+
+    def observe(self, **kw):
+        raise AssertionError("a messaging component was checked for HTTP traffic")
+
+
+@pytest.mark.parametrize("plan", [_worker_plan(sli="messaging"), _worker_plan()], ids=["sli", "plan-before-sli"])
+@pytest.mark.parametrize("values, staging", [([0, 3.5], "data"), ([0, 0], "none"), ([], "none")])
+def test_g6_judges_a_kafka_worker_by_its_listener_not_http(monkeypatch, plan, values, staging):
+    """OBS-03: an event worker's 5 s latency budget made G6 look for HTTP traffic, so every Kafka
+    worker showed "no staging data". Its listener series in staging's store decides now."""
+    from types import SimpleNamespace
+
+    import valxel_sdlc.product_metrics as pm
+
+    store = _Store(values)
+    monkeypatch.setattr(pm, "store_for", lambda product_id, rt, plane, **kw: store if plane == "nonprod" else None)
+    ev = obs.evidence(SimpleNamespace(openchoreo=_NoHttp(), workspaces=None), plan, _Lane())
+    [row] = ev["components"]
+    assert row["staging"] == staging and (row["repo"] in ev["missing_data"]) == (staging == "none")
+    assert 'spring_kafka_listener_seconds_count{project="farm",component="farm-readings-worker"}' in store.queries[0]
+
+
+def test_g6_says_unknown_not_none_when_staging_metrics_cant_be_read(monkeypatch):
+    from types import SimpleNamespace
+
+    import valxel_sdlc.product_metrics as pm
+
+    def no_store(*a, **kw):
+        raise pm.NoStore("FARM's runtime.cloud doesn't say where its nonprod plane is")
+
+    monkeypatch.setattr(pm, "store_for", no_store)
+    ev = obs.evidence(SimpleNamespace(openchoreo=_NoHttp(), workspaces=None), _worker_plan(sli="messaging"), _Lane())
+    assert ev["components"][0]["staging"] == "unknown" and ev["missing_data"] == []
+
+
+def test_an_approved_plan_records_each_components_sli():
+    recs = obs.recommend(obs.DEFAULT_CATALOG, {}, [{"name": "acme-farm/farm-readings-worker", "role": "event-worker"},
+                                                   {"name": "acme-farm/farm-field-api", "role": "provider"}])
+    plan = obs.choose(recs, None, approver="ana")
+    assert {r.split("/")[1]: p["sli"] for r, p in plan["components"].items()} == {
+        "farm-readings-worker": "messaging", "farm-field-api": "http"}
 
 def test_the_example_catalog_is_the_built_in_default():
     text = (EXAMPLES / "valxel-platform/sdlc-governance/platform/observability.yaml").read_text()
