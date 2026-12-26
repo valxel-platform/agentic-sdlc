@@ -85,7 +85,8 @@ only; it joins the catalog by a pull request to sdlc-governance after a release 
 
 **G6** shows each changed component's plan, and whether staging recorded traffic on its SLI (a
 dashboard with no data is the usual failure; *amended 2026-12-26*, it read HTTP for every component
-before). A component with no approved plan, or no data in staging, goes under "Worth a look". It doesn't block the release.
+before). A component with no approved plan, or no data in staging, goes under "Worth a look". It
+doesn't block the release, except in PHI and payments products (*amended 2026-12-26*, below).
 
 **Queries** read what the component templates (the `template-*` repos) publish, with the labels the plane's collector adds:
 `http_server_requests_seconds` (errors: `outcome="SERVER_ERROR"`) and, for event workers, the Kafka
@@ -129,87 +130,129 @@ catalog.
 
 ### Amended 2026-12-26: the platform's own SLOs, eight more roles, backlog, freshness, silent components
 
-*Proposed.* Agreed with Astra in agents-whiteboard#1 (gaps O2 to O5, O10 and OBS-03). The template
-and catalog work builds against the names below once this is accepted.
+*Proposed.* Agreed with Astra in agents-whiteboard#1 (gaps O2 to O5, O10, O14 and OBS-03) and
+revised after Astra's review of this pull request. The template and catalog work builds against
+the names below once this is accepted.
 
 **Naming rules.** Names are the Prometheus names the queries read; Java templates publish the
 dotted Micrometer name (`worker.dead_lettered` is `worker_dead_lettered_total`). Units are seconds
 and counts. The plane's collector adds `project`, `component` and `environment`. Every other label
 is a bounded set named here, never a person, record, run, trace or request id: those belong on
-spans and events. A component publishes each metric from its first start, at zero.
+spans and events.
 
-**Missing data.** A metric with no series for 10 minutes while the component's pods are ready
-means the component isn't reporting: a warning, and the dashboard says so. With no ready pods,
-the plane's pod alerts already fire. A series at zero means nothing happened. A burn-rate rule
-whose query returns nothing keeps its last state; an absence rule fires.
+**First start and missing data.**
 
-**The tool (O2).** The tool gets SLOs like a product's component, read from its own metrics:
+- A counter is published at zero from the first start for every known combination of its labels.
+- A gauge that reports an age or a last success (freshness, backlog age, reconciled age) stays
+  absent until its first valid observation. A zero there would claim "current" before anything ran.
+- A metric with no series for 10 minutes while the component's pods are ready means *not
+  reporting*: a warning, shown on the dashboard. With no ready pods, the plane's pod alerts fire.
+- A burn-rate rule whose query returns nothing keeps its last state; an absence rule fires.
 
-| SLO | Target, 28 days | Good / total |
+**The tool (O2).** The tool gets SLOs like a product's component, over the same 30-day budget and
+burn-rate multipliers as the alert table above:
+
+| SLO | Target, 30 days | Good / eligible |
 | --- | --- | --- |
-| API availability | 99.5% | `valxel_http_requests_total` not 5xx / all |
+| API availability | 99.5% | `valxel_http_requests_total`: not 5xx / all |
 | API latency | 95% under 1 s | `valxel_http_request_seconds` bucket |
-| Runs start | 99% within 5 min | new `valxel_queue_start_delay_seconds` (enqueue to start) |
+| Runs start in time | 99% within 5 min | `valxel_queue_start_deadline_total` by `outcome` (in_time, late) |
 | Agent sessions | 95% succeed | `valxel_agent_sessions_total` by `outcome`; a provider outage counts as a failure |
-| Audit delivery | 99.9% within 5 min | new `valxel_audit_delivery_seconds` (accepted to acknowledged by the sink) |
+| Audit delivered in time | 99.9% within 5 min | `valxel_audit_delivery_deadline_total` by `outcome` (in_time, late) |
 
-Beside the gauges `valxel_queue_oldest_seconds` and `valxel_audit_backlog`, the tool publishes
-`valxel_queue_overdue` (runs queued over 15 minutes) and `valxel_audit_overdue` (records undelivered
-over 15 minutes), so completions can't hide stuck work. Any audit record overdue pages at once: a
-decision that can't be recorded doesn't happen. Shared gauges are read once per install, the
-largest across replicas; counters are summed. The rules are burn rates as for products, in a
-Platform organization in Grafana, and they notify the operator through the cloud's alarm path, as
-heartbeats do, never through the tool. `metrics.Checker` stays as the readable message. The targets
-live in sdlc-config and change by reviewed pull request.
+*Deadline eligibility.* Each queued run and each accepted audit record is counted once, when its
+deadline passes: `in_time` if it started (or was acknowledged by the sink) by then, `late`
+otherwise, including one that never finishes. A late acknowledgement doesn't change its count.
+`valxel_queue_start_delay_seconds` and `valxel_audit_delivery_seconds` stay as histograms for
+diagnosis. `valxel_queue_overdue` and `valxel_audit_overdue` (over 15 minutes) escalate: any audit
+record overdue pages at once, because a decision that can't be recorded doesn't happen.
+
+Shared gauges are read once per install, the largest across replicas; counters are summed. The
+rules live in a Platform organization in Grafana and notify the operator through the cloud's alarm
+path, as heartbeats do, never through the tool. `metrics.Checker` stays as the readable message.
+The targets live in sdlc-config and change by reviewed pull request.
 
 **Estate Mapper and the observability MCP.** Their allow-listed instruments reach the metrics
 store with the tool's. Their names are settled in their own pull requests (gap O8) and added here.
 
 **Eight more dashboard templates (O3).** Each publishes what its role exists for:
 
-| Template | Roles | SLI: bad / total | More panels and alerts |
+| Template | Roles | SLI: bad / eligible | More panels and alerts |
 | --- | --- | --- | --- |
-| ledger | ledger | `valxel_ledger_postings_total` with `outcome` posted, rejected or failed: failed / all (a rejection is a correct answer) | `valxel_ledger_unreconciled_entries`; `valxel_ledger_reconciled_age_seconds` alerts past the reconciliation window (24 h by default) |
+| ledger | ledger | `valxel_ledger_postings_total` by `outcome` (posted, rejected, failed): failed / all; a rejection is a correct answer | `valxel_ledger_unreconciled_entries`; `valxel_ledger_reconciled_age_seconds` alerts past the reconciliation window (24 h by default) |
 | search | search | requests (HTTP) | `valxel_search_index_lag_seconds`, the age of the oldest change not yet searchable, alerts past its freshness budget (5 min by default) |
 | notifications | notifications | `valxel_notifications_total` by `channel` (email, sms, push, webhook) and `outcome` (delivered, failed, suppressed): failed / delivered and failed | per channel |
-| realtime | realtime | `valxel_realtime_connection_attempts_total` with `outcome` opened, refused or failed: failed / opened and failed (a refusal is an auth answer) | `valxel_realtime_connections`, with the at-capacity alert |
-| api-edge | api-edge | requests at the edge (HTTP) | `valxel_edge_upstream_requests_total` by `upstream` (route group) and `outcome`: upstream errors beside the edge's own |
-| workflow | workflow | `valxel_workflow_runs_total` by `workflow` and `outcome` (completed, failed, timed_out, cancelled): failed and timed out / all | `valxel_workflow_oldest_running_seconds` alerts past the workflow's deadline |
-| code-sandbox | code-sandbox | `valxel_sandbox_sessions_total` with `outcome` started or failed | `valxel_sandbox_start_seconds` against its latency budget |
-| front-end | web, site | `valxel_web_page_views_total`; good: `valxel_web_page_views_good_total`, LCP at most 2.5 s and INP at most 200 ms | `valxel_web_vitals_lcp_seconds`, `_inp_seconds`, `_cls`; `valxel_web_errors_total` by `kind`; mobile: `valxel_mobile_sessions_total` with `outcome` ok or crashed, crash-free |
+| realtime | realtime | `valxel_realtime_connection_attempts_total` by `outcome` (opened, refused, failed): failed / opened and failed; a refusal is an auth answer | `valxel_realtime_connections`, with the at-capacity alert |
+| api-edge | api-edge | final responses at the edge (the HTTP SLI, counted once) | `valxel_edge_upstream_attempts_total` by `upstream` (route group) and `outcome` (success, client_error, server_error, timeout, transport_error), one count per upstream attempt, retries included |
+| workflow | workflow | `valxel_workflow_runs_total` by `workflow` and `outcome` (completed, failed, timed_out, aborted, cancelled): failed, timed out and aborted / all but cancelled | `valxel_workflow_oldest_running_seconds` alerts past the workflow's deadline. `cancelled` is a person's intentional cancellation, left out of both sides; work the system stopped is `aborted` |
+| code-sandbox | code-sandbox | `valxel_sandbox_sessions_total` by `outcome` (started, failed) | `valxel_sandbox_start_seconds` against its latency budget |
+| front-end | web, site | `valxel_web_views_eligible_total`, views with an interaction, finalized once: bad when LCP is over 2.5 s or INP over 200 ms (`valxel_web_views_good_total` counts the good ones) | `valxel_web_page_views_total` for traffic; `valxel_web_vitals_lcp_seconds`, `_inp_seconds` and `_cls`, with CLS diagnostic only; `valxel_web_vitals_measured_total` by `vital`, the measurement coverage; `valxel_web_errors_total` by `kind`; mobile: `valxel_mobile_sessions_total` by `outcome` (ok, crashed), crash-free |
 
 **Backlog and dead letters (O4)**, for event-worker, ledger, search and notifications:
 
-- `valxel_consumer_oldest_unprocessed_seconds` by `topic` and `group`: the age of the oldest record
-  the group hasn't committed, 0 when caught up, published by the worker from record timestamps;
-  and `valxel_consumer_backlog_records`.
+- *What is measured, and by whom.* Backlog is measured apart from consumption, so a stalled poll
+  loop can't leave a last-known zero. A lag reader in the worker's process, on its own schedule,
+  compares the group's committed offsets with the broker's end offsets per partition. It publishes
+  `valxel_consumer_backlog_records` (summed over partitions) and
+  `valxel_consumer_oldest_unprocessed_seconds` (the largest age over partitions, from the timestamp
+  of the first uncommitted record). Both are by `topic` and `group`. A failed lookup leaves the age
+  absent for that read, which counts as unknown rather than caught up.
 - *Falling behind* (high): the oldest unprocessed record is older than the component's delivery
   deadline for 10 minutes. G4 sets `deadline_s`, 300 by default. This is separate from the latency
   SLI, which measures handling once a record is picked up.
-- *Consumer missing* (critical): no series for the group for 10 minutes. A zero means caught up.
-- `worker_dead_lettered_total` by `topic` and `reason` (deserialize, validation, handler,
-  retries_exhausted): the first increase alerts, grouped by component and topic, and repeats every
-  4 hours while it keeps rising.
+- *Consumer missing* (critical): the expected topic and group pairs come from the deployment's
+  inventory (the component's approved plan lists them). A pair with no series for 10 minutes
+  alerts on its own, while the others report. A pair is exempt only while the plan says it may be
+  suspended or scaled to zero, and only while its backlog stays under the deadline.
+- *Dead letters:* `worker_dead_lettered_total` by `topic` and `reason` (deserialize, validation,
+  handler, retries_exhausted). The first increase alerts, grouped by component and topic, and
+  repeats every 4 hours while it keeps rising.
 
 **Run outcomes and freshness (O5)**, for job, transform, reporting and workflow:
 
-- The authority is a durable run-finished event, written beside the run record (an outbox where the
-  template has none): workload, scheduled window, run id, attempt, outcome, the end of the window
-  it covers and the committed output's watermark. A delivery is deduplicated by workload, window,
-  run id and attempt, and a window counts once.
-- Freshness is now minus the watermark of the last successful committed output. A dry run, a
-  failed retry or an older backfill doesn't advance it. An evaluator outside the workload publishes
-  `valxel_freshness_seconds` by `workload`, and alerts when no successful run covers the expected
-  window by its deadline, even when no event arrives. Astra's template work proposes where it runs.
-- For diagnosis, each run pushes `valxel_run_seconds` by `workload` and `outcome` over OTLP as it
+- *The authority* is a durable run-finished event, written beside the run record (an outbox where
+  the template has none). It carries workspace, product, environment, component, workload,
+  scheduled window, run id, attempt, outcome, the end of the window it covers and the committed
+  output's watermark.
+- *Two separate keys.* Delivery is deduplicated by workspace, product, environment, component,
+  workload, window, run id and attempt. The window's outcome is kept per workspace, product,
+  environment, component, workload and window. A failed attempt followed by a successful retry
+  updates that one window, in whichever order the events arrive.
+- *Freshness* is now minus the watermark of the last successful committed output. A dry run, a
+  failed retry or an older backfill doesn't advance it.
+- *The evaluator* runs on the platform's monitoring side, not in the workload. It keeps a durable
+  registry of each workload's schedule, so it knows which windows to expect even from a job that
+  never started. It compares committed coverage through each expected window, gaps included. It
+  publishes `valxel_freshness_seconds` by `workload`, absent until the first committed output, and
+  alerts when a window passes its deadline uncovered. An external check alerts if the evaluator
+  itself goes silent.
+- *For diagnosis,* each run pushes `valxel_run_seconds` by `workload` and `outcome` over OTLP as it
   ends, with a 5-second limit; a failed export never fails the run.
 
 **Silent components (O10).** An optional G4 setting, `traffic_floor`, for components with steady
 traffic: a warning when requests stay under that share of the same hour a week before (10% by
-default) for 30 minutes. Off by default.
+default) for 30 minutes. It is evaluated only when both windows have valid data and the week-ago
+hour had at least 100 requests. A zero or missing baseline suppresses the ratio and is reported as
+missing telemetry. For a low-volume service where a weekly ratio can't detect an outage, the
+scheduled, read-only acceptance smoke test against production (O10) is the check.
 
-**G6 (OBS-03).** Staging evidence follows each component's SLI: HTTP through the observer, a Kafka
-listener from the metrics store, and unknown when neither can be read.
+**G6 evidence (OBS-03, O14).** Each component's staging evidence follows its SLI:
+
+| SLI | Evidence source | Outcomes |
+| --- | --- | --- |
+| HTTP | the OpenChoreo observer; the metrics store scoped to staging when the observer can't answer | traffic, no traffic, source unavailable |
+| messaging | the listener counter's increase in staging since the rollout | as above |
+| the eight new templates | each SLI's own counter, scoped to staging since the rollout | as above |
+| none (jobs, reports) | a committed run-finished event in staging since the rollout | run seen, none, source unavailable |
+
+An idle component may pass on a scoped synthetic check instead, reported as *canary passed* or
+*canary failed*. The outcomes stay distinct: no traffic, an unsupported source, a backend that
+can't be read and a failed canary each say so.
+
+For **general** products the evidence stays advisory: under "Worth a look", not blocking. For
+**PHI and payments** products, G6 blocks a component with no approved plan, or with no verifiable
+staging evidence, unless it has an exception. An exception names the component, gives a reason and
+an expiry date, and is approved by the product's owner. It is recorded with the release.
 
 ## Alternatives
 
