@@ -1,7 +1,7 @@
 # 0021. An agent's context is built from the component it works on
 
 Date: 2026-12-24
-Status: Proposed
+Status: Accepted (26 December 2026)
 Deciders: Sunil Vallabhaneni
 
 Extends [ADR 0019](0019-domain-knowledge-records-and-selection.md), section 4. Records, labels, links and

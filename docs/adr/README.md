@@ -22,12 +22,12 @@ dates are when the decision took effect.
 | [0013](0013-observability-plan-at-g4.md) | Each component's targets, alerts and dashboard are decided at G4, from a template catalog | Accepted |
 | [0014](0014-a-google-service-account-per-workspace.md) | On Google Cloud, the tool reaches each workspace's projects as that workspace's own service account | Accepted |
 | [0015](0015-one-policy-decision-point.md) | Who may do what is decided in one function, written as plain Python rules | Accepted |
-| [0016](0016-one-install-serves-every-domain.md) | One install serves every domain; a workspace with more than one domain has an estate, and programs across its domains run in the tool | Accepted |
+| [0016](0016-one-install-serves-every-domain.md) | One install serves every domain; a workspace with more than one domain has an estate, and programs across its domains run in the tool | Accepted; replaced in part by 0022 |
 | [0017](0017-agent-eval-plans.md) | Each product agent's eval plan is decided at G4, and its cases are checked against it at G5 | Accepted |
 | [0018](0018-tool-evals-grader-beside-the-tool.md) | The tool's evals run as a grader beside the tool, the way product agents' do; everything that steers the models lives in sdlc-config | Accepted |
 | [0019](0019-domain-knowledge-records-and-selection.md) | Domain knowledge is typed records in Git, selected for each task | Accepted |
-| [0021](0021-context-built-from-the-component.md) | An agent's context is built from the component it works on | Proposed |
-| [0022](0022-company-workspace-product-domain.md) | A company holds workspaces, a workspace holds products, a product holds domains; programs belong to the company | Proposed |
+| [0021](0021-context-built-from-the-component.md) | An agent's context is built from the component it works on | Accepted |
+| [0022](0022-company-workspace-product-domain.md) | A company holds workspaces, a workspace holds products, a product holds domains; programs belong to the company | Accepted |
 
 Write a new one from [the template](template.md): the context (what forces the choice), the
 decision, what else was considered, and what follows from it, good and bad. Link it from here.

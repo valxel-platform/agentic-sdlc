@@ -1,8 +1,8 @@
 # 0016. One install serves every domain, and programs run in it as portfolio initiatives
 
 Date: 2026-12-11
-Status: Accepted. If [0022](0022-company-workspace-product-domain.md) (proposed) is accepted, it replaces the
-parts that make a domain a product and an estate a workspace's
+Status: Accepted. [0022](0022-company-workspace-product-domain.md) replaces the parts that make a domain a product
+and an estate a workspace's
 Deciders: Sunil Vallabhaneni
 
 ## Context

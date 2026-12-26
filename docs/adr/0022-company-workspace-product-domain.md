@@ -1,7 +1,7 @@
 # 0022. A company holds workspaces, a workspace holds products, a product holds domains
 
 Date: 2026-12-25
-Status: Proposed
+Status: Accepted (26 December 2026)
 Deciders: Sunil Vallabhaneni
 
 Replaces the parts of [ADR 0016](0016-one-install-serves-every-domain.md) that say a domain is a product and that
