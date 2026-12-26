@@ -10,7 +10,7 @@ from valxel_sdlc.gateway import CallTags, PromptLayers
 from valxel_sdlc.runtime import AgentTask
 from valxel_sdlc.runtime.claude_code import session_options
 from valxel_sdlc.runtime.codex import add_otel
-from valxel_sdlc.telemetry import Telemetry, TelemetryConfig, TracedRuntime
+from valxel_sdlc.telemetry import Telemetry, TelemetryConfig, TracedRuntime, load_config
 
 
 def traced(cfg=None):
@@ -115,7 +115,58 @@ def test_a_failed_session_is_an_error_span():
     with pytest.raises(RuntimeError):
         TracedRuntime(Boom(), tel).run(task())
     [s] = exporter.get_finished_spans()
-    assert s.status.status_code.name == "ERROR" and "provider down" in s.status.description
+    assert s.status.status_code.name == "ERROR" and s.attributes["error.type"] == "RuntimeError"
+    assert "provider down" not in _exported(s)
+
+
+MARKER = "SYNTHETIC_782"  # Astra's probe (OBS-01): a value that must never reach a trace store
+
+
+def _exported(span) -> str:
+    """Everything an exporter would send for the span: status, attributes and events."""
+    return repr((span.status.description, dict(span.attributes or {}),
+                 [(e.name, dict(e.attributes or {})) for e in span.events]))
+
+
+@pytest.mark.parametrize("data_class", ["general", "phi"])
+def test_a_failure_is_marked_by_its_type_and_never_carries_its_message(data_class):
+    """OBS-01: neither record_result nor OpenTelemetry's own recording on the enclosing span may export
+    an exception's message or stack trace, whatever the data class."""
+    tel, exporter = traced(TelemetryConfig(endpoint="http://c", content={"general": "full"}))
+
+    class Boom:
+        name, capabilities = "generic", frozenset({"text"})
+
+        def run(self, task):
+            raise ValueError(f"duplicate key (email)=({MARKER})")
+
+    with pytest.raises(ValueError):
+        TracedRuntime(Boom(), tel).run(task(data_class))
+    [s] = exporter.get_finished_spans()
+    assert s.status.status_code.name == "ERROR" and s.attributes["error.type"] == "ValueError"
+    assert MARKER not in _exported(s) and not [e for e in s.events if e.name == "exception"]
+
+
+def test_a_failed_request_is_marked_by_its_type_only():
+    tel, exporter = traced()
+    with pytest.raises(KeyError), tel.request_span("GET", "/api/features/{id}"):
+        raise KeyError(MARKER)
+    [s] = exporter.get_finished_spans()
+    assert s.status.status_code.name == "ERROR" and s.attributes["error.type"] == "KeyError"
+    assert MARKER not in _exported(s)
+
+
+@pytest.mark.parametrize("flag", ['"false"', '"no"', "1", "yes please"])
+def test_the_content_store_flag_must_be_a_real_boolean(tmp_path, flag):
+    """OBS-01b: a quoted "false" was truthy and turned full content on for PHI."""
+    (tmp_path / "telemetry.yaml").write_text(f"content: {{phi: full}}\ncontent_store_baa: {flag}\n")
+    with pytest.raises(ValueError, match="content_store_baa must be true or false"):
+        load_config(tmp_path, env={})
+
+
+def test_an_unquoted_false_keeps_phi_content_off(tmp_path):
+    (tmp_path / "telemetry.yaml").write_text("content: {phi: full}\ncontent_store_baa: false\n")
+    assert load_config(tmp_path, env={}).level("phi") == "none"
 
 
 def test_full_content_adds_the_prompt_and_reply_for_general_lanes_only():
@@ -161,3 +212,35 @@ def test_eval_replays_trace_as_test():
 
     assert '"VALXEL_TRACE_ENVIRONMENT": "test"' in inspect.getsource(code_eval_runner)
     assert 'os.environ["VALXEL_TRACE_ENVIRONMENT"] = "test"' in inspect.getsource(cli)
+
+
+def _row(i, role="coder", *, trace="a" * 32, span="", task="", attempt=1, cost=1.0):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(trace_id=trace, span_id=span, ts=i, phase="build", role=role, runtime="stub",
+                           model="stub", task_id=task or f"T{i}", attempt=attempt, duration_s=4,
+                           total_input=1, output_tokens=1, est_cost_usd=cost, request_id=f"r{i}",
+                           extra_skills="")
+
+
+def test_two_sessions_in_one_trace_are_two_rows():
+    """OBS-02: a feature run is one trace; each session is its own row with its own cost."""
+    got = telemetry.sessions([_row(1, "coder", span="1" * 16), _row(2, "critic", span="2" * 16)])
+    assert [(s["role"], s["calls"], s["cost_usd"]) for s in got] == [("coder", 1, 1.0), ("critic", 1, 1.0)]
+
+
+def test_calls_within_one_session_stay_one_row():
+    got = telemetry.sessions([_row(1, span="1" * 16, task="T1"), _row(2, span="1" * 16, task="T1")])
+    assert [(s["calls"], s["cost_usd"]) for s in got] == [(2, 2.0)]
+
+
+def test_a_retry_is_a_new_session():
+    got = telemetry.sessions([_row(1, span="1" * 16, task="T1", attempt=1),
+                              _row(2, span="2" * 16, task="T1", attempt=2)])
+    assert [s["attempt"] for s in got] == [1, 2]
+
+
+def test_rows_from_before_span_ids_group_by_role_task_and_attempt():
+    got = telemetry.sessions([_row(1, "coder", task="T1"), _row(2, "coder", task="T1"),
+                              _row(3, "critic", task="T1"), _row(4, task="T1", attempt=2)])
+    assert [(s["role"], s["attempt"], s["calls"]) for s in got] == [("coder", 1, 2), ("critic", 1, 1), ("coder", 2, 1)]

@@ -153,9 +153,37 @@ def load_config(config_dir: Path | str, env=None) -> TelemetryConfig:
         endpoint=(env.get(raw.get("endpoint_env") or "VALXEL_OTEL_ENDPOINT") or "").rstrip("/"),
         headers=_headers(env.get(raw.get("headers_env") or "VALXEL_OTEL_HEADERS", "")),
         service_name=str(raw.get("service_name") or "valxel-sdlc"),
-        content=content, content_store_baa=bool(raw.get("content_store_baa")),
+        content=content, content_store_baa=_strict_bool(raw.get("content_store_baa", False), "content_store_baa"),
         trace_url=env.get(raw.get("trace_url_env") or "VALXEL_TRACE_URL", ""),
         environment=_environment(env.get(raw.get("environment_env") or "VALXEL_TRACE_ENVIRONMENT", "")))
+
+
+def _strict_bool(value, name: str) -> bool:
+    """A YAML true/false only: a quoted "false" is a non-empty string, and bool() would read it as yes."""
+    if not isinstance(value, bool):
+        raise ValueError(f"telemetry.yaml: {name} must be true or false, not {value!r}")
+    return value
+
+
+def _mark_failed(span, error: BaseException) -> None:
+    """A failure on a span by its error's type only: an exception's message and stack trace can carry
+    a record's values (a key in a constraint error, a prompt echoed by a provider), so neither is
+    exported, whatever the data class."""
+    from opentelemetry.trace import Status, StatusCode
+
+    span.set_attribute("error.type", type(error).__name__)
+    span.set_status(Status(StatusCode.ERROR, type(error).__name__))
+
+
+@contextmanager
+def _failure_type_only(span):
+    """Mark a span failed by type when an exception leaves it (OpenTelemetry's own recording is off)."""
+    try:
+        yield
+    except BaseException as exc:
+        if not isinstance(exc, GeneratorExit):
+            _mark_failed(span, exc)
+        raise
 
 
 def _environment(raw: str) -> str:
@@ -223,7 +251,9 @@ class Telemetry:
             attrs["gen_ai.request.model"] = model.split("/", 1)[-1]
         if provider:
             attrs["gen_ai.provider.name"] = provider
-        with self._tracer.start_as_current_span(f"valxel.agent {task.phase}/{task.role}", attributes=attrs) as span:
+        with (self._tracer.start_as_current_span(f"valxel.agent {task.phase}/{task.role}", attributes=attrs,
+                                                 record_exception=False, set_status_on_exception=False) as span,
+              _failure_type_only(span)):
             yield span
 
     def traceparent(self) -> str:
@@ -239,8 +269,10 @@ class Telemetry:
         with joined(traceparent):
             from opentelemetry.trace import SpanKind
 
-            with self._tracer.start_as_current_span(f"{method} {route}", kind=SpanKind.SERVER, attributes={
-                    "http.request.method": method, "http.route": route}) as span:
+            with (self._tracer.start_as_current_span(f"{method} {route}", kind=SpanKind.SERVER, attributes={
+                    "http.request.method": method, "http.route": route},
+                    record_exception=False, set_status_on_exception=False) as span,
+                  _failure_type_only(span)):
                 yield span
 
     def subprocess_env(self, task, runtime: str) -> dict:
@@ -300,10 +332,7 @@ class Telemetry:
             if getattr(result, "extra_skills", ()):
                 span.set_attribute("valxel.extra_skills", list(result.extra_skills))
         if error is not None:
-            from opentelemetry.trace import Status, StatusCode
-
-            span.record_exception(error)
-            span.set_status(Status(StatusCode.ERROR, f"{type(error).__name__}: {str(error)[:200]}"))
+            _mark_failed(span, error)
         if content and self.cfg.level(task.tags.data_class) == "full":
             prompt, reply = content
             span.add_event("gen_ai.content", {"gen_ai.prompt": str(prompt)[:CONTENT_MAX],
@@ -346,13 +375,21 @@ class TracedRuntime:
 
 
 def sessions(records, link=None, *, phases: tuple[str, ...] = ()) -> list[dict]:
-    """The feature's agent sessions from its ledger rows: one per trace (or per call when it wasn't
-    traced), with what it was for, what it cost and a link to its trace."""
+    """The feature's agent sessions from its ledger rows, with what each was for, what it cost and a
+    link to its trace. A feature run is one trace holding many sessions, so a session is its span:
+    the gateway writes each call's row inside the session's span. Rows from before span ids were
+    kept fall back to trace, role, task and attempt; untraced calls stand alone."""
     groups: dict[str, list] = {}
     for r in records:
         if phases and r.phase not in phases:
             continue
-        key = r.trace_id or f"call:{r.request_id or r.ts}"
+        span_id = getattr(r, "span_id", "")
+        if r.trace_id and span_id:
+            key = f"{r.trace_id}:{span_id}"
+        elif r.trace_id:
+            key = f"{r.trace_id}:{r.role}:{r.task_id}:{r.attempt}"
+        else:
+            key = f"call:{r.request_id or r.ts}"
         groups.setdefault(key, []).append(r)
     out = []
     for key, rows in groups.items():
