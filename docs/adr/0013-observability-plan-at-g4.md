@@ -149,8 +149,10 @@ the names below once this is accepted.
 **The component prefix.** It is derived once, when the component is generated, from its approved
 component id. The id is lowercased, `-` and `.` become `_`, and the result must match
 `^[a-z][a-z0-9_]{0,39}$` (`orders-worker` becomes `orders_worker`). The tool refuses a prefix that
-is invalid, collides with another component's in the same product, or begins with a reserved
-prefix (`valxel_`, `http_`, `spring_`, `jvm_`, `process_`, `kafka_`, `otel_`). It never falls back
+is invalid, collides with another component's in the same product, or is reserved. It checks the
+prefix with its separator appended (`<c>_`) against the reserved prefixes `valxel_`, `http_`,
+`spring_`, `jvm_`, `process_`, `kafka_` and `otel_`. That refuses the bare names as well:
+`valxel`, `valxel-api`, `http` and `jvm-tools` would all render a reserved name. It never falls back
 to a vendor prefix and never derives a name from a request, tenant or pod value. The component's
 instruments, the evaluator, the catalog, dashboards, alerts and the G6 probes all render names
 through this one mapping. A shared query that hard-codes a single metric name would miss every
@@ -267,19 +269,25 @@ a missing baseline is reported as missing telemetry. For a low-volume service wh
 scheduled, read-only acceptance smoke test against production (O10) is the check.
 
 **Goal events move to the component prefix.** Today the service, worker and job templates record
-goal events as `valxel_events_total` (and `valxel_dataset_events_total`), and the catalog's
-product-events panel, the template contract's marker and the conformance check read those names.
-The move keeps staging evidence and running deployments working:
+goal events as `valxel_events_total` (and `valxel_dataset_events_total`) and log a minute summary
+under the marker `valxel.events`. The catalog's product-events panel, G6, the template contract's
+marker and the conformance check read those. The compatibility lives in the platform's readers,
+never in customer outputs:
 
-1. The templates publish `<c>_events_total` (and `<c>_dataset_events_total`) beside the old names,
-   from the same counter, for a migration window.
-2. Every reader accepts either: the panel and G6 query the new name and fall back to the old one
-   for the component, and the contract and conformance markers accept both.
-3. The tool lists each product's components that still publish only the old names. When none are
-   left in any product, a platform-update track removes the old names from the templates and the
-   readers.
+1. *Readers first.* The panel, G6, the contract and conformance markers and the summary-log reader
+   accept both generations: `<c>_events_total` and `<c>_dataset_events_total`, plus the legacy
+   names for a component that still emits them; the neutral log marker `product.events`, plus the
+   legacy `valxel.events`.
+2. *New outputs carry no alias.* A newly generated or upgraded component emits only the component
+   names and the `product.events` marker, from its first release. A component emits one
+   generation, never both, so an event counts once.
+3. *Existing deployments* keep emitting the legacy names until they're upgraded. The tool lists
+   each product's components still on them. When none are left in any product, a platform-update
+   track removes the legacy names from the readers.
 
-The minute summary log line keeps its `valxel.events` marker: it is a log line, not a metric.
+The implementing pull requests test a mixed deployment: one component on each generation. Each
+event counts once, G6 sees both components' events, and the upgraded component's outputs contain
+no `valxel` name or marker.
 
 **G6 evidence (OBS-03, O14).** Each component's staging evidence follows its SLI:
 
