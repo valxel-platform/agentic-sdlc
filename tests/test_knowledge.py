@@ -181,7 +181,7 @@ def test_a_design_that_builds_on_current_decisions_and_real_versions_passes():
     (HLD.replace("1.4.0 -> 1.5.0", "1.4.0 -> 2.0.0"), [adr("ADR-CLN-0001")], "1.4.0",
      "1.4.0 -> 2.0.0 is a breaking change: add a Migration section"),
     (HLD.replace("1.4.0 -> 1.5.0", "1.4.0 -> 2.0.0") + f"## 7. **Contracts**\n- {API}: unchanged\n",
-     [adr("ADR-CLN-0001")], "1.4.0", "is a breaking change: add a Migration section"),  # a repeated section can't take a finding back
+     [adr("ADR-CLN-0001")], "1.4.0", "is a breaking change: add a Migration section"),  # the first Contracts counts
     (HLD.replace("1.4.0 -> 1.5.0, adds", "adds"), [adr("ADR-CLN-0001")], "1.4.0", "must state the versions: '1.4.0 -> <next>'"),
     (HLD.replace("## Contracts\n- acme-clinic/cln-intake-api: 1.4.0 -> 1.5.0, adds GET /fhir/Consent\n",
                  "## Contracts\n- acme-clinic/cln-web: none\n"), [adr("ADR-CLN-0001")], "1.4.0",
