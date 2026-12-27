@@ -86,7 +86,8 @@ def test_strict_replay_and_missing_case(tmp_path, monkeypatch):
     import json
 
     traces = {
-        key: trace(case.target, relation=case.relation) if case.target else trace() for key, case in ev.CASES.items()
+        key: trace(case.target, relation=case.relation) if case.target else dict(trace("CAP-03"), offers=[])
+        for key, case in ev.CASES.items()
     }
     path = tmp_path / "results.json"
     monkeypatch.setattr(sys, "argv", ["intake", "--strict", "--traces", str(path)])
@@ -99,3 +100,51 @@ def test_strict_replay_and_missing_case(tmp_path, monkeypatch):
     path.write_text(json.dumps(traces))
     with pytest.raises(SystemExit):
         ev.main()
+
+
+def test_wrong_offers_count_even_with_target_present():
+    def run(request, visible):
+        if request == ev.CASES["invoice"].request:
+            return trace("CAP-06", "CAP-03", "CAP-04", "CAP-08", "CAP-10", relation="same")
+        if request == ev.CASES["shipping"].request:
+            return trace("CAP-03", "CAP-04", "CAP-05")
+        if request == ev.CASES["analytics"].request:
+            return trace("CAP-02")
+        return trace()
+
+    report = ev.evaluate(run)
+    for name in ("shipping", "invoice"):
+        row = report["cases"][name]
+        assert row["hit3"] and not row["passed"] and row["false_offer"]
+    assert report["false_offers"] == 7
+    assert report["cases_with_false_offers"] == 3
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        None,
+        {},
+        {"id": "CAP-05", "reason": "ok"},
+        {"relation": "extends", "reason": "ok"},
+        {"id": [], "relation": "same", "reason": "ok"},
+        {"id": "CAP-05", "relation": "extends", "reason": "  "},
+    ],
+)
+def test_malformed_offer_fails_only_its_case(bad):
+    def run(request, visible):
+        if request == ev.CASES["shipping"].request:
+            result = trace("CAP-05")
+            result["offers"].append(bad)
+            return result
+        return trace("CAP-06", relation="same")
+
+    report = ev.evaluate(run)
+    assert not report["cases"]["shipping"]["passed"]
+    assert report["cases"]["shipping"]["malformed"]
+    assert report["cases"]["invoice"]["passed"]
+    assert len(report["cases"]) == len(ev.CASES)
+
+
+def test_no_retrieval_cannot_prove_a_request_is_new():
+    assert not ev.grade(ev.CASES["abandoned"], trace())["passed"]

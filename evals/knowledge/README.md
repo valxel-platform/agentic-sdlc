@@ -115,3 +115,26 @@ a dispute or vice versa. The leak check detects IDs and verbatim names in
 the supplied trace, not every possible paraphrase or unrecorded internal read.
 A fallback trace cannot pass as an embedding run. Test traces validate the
 grader only. Do not use simulated results as rollout evidence.
+
+### How to interpret a pass
+
+Each case has at most one valid enhancement target. Other candidates may be
+retrieved and judged, but every unrelated actionable offer fails the case,
+even alongside a correct top-three hit. `false_offers` counts individual
+unrelated suggestions across all cases. `cases_with_false_offers` counts
+affected requests. A malformed offer fails its case without stopping the
+remaining cases. Every fixture has visible candidates, so an empty retrieval
+cannot count as evidence that a request is new.
+
+For `analytics`, the source store already has coupon reports. The frozen
+test store has voucher issuance and shipping quotes but no reporting
+capability. Measuring waived shipping in a report is new in this catalog.
+Revisit the label if a future catalog includes reporting.
+
+Require **three independent, consecutive passing runs** before rollout.
+Freeze the catalog, permissions, model versions, prompts and settings.
+Capture fresh retrieval and judge results on every run. Keep the three
+traces separately and run `--traces <file> --strict` on each. All eleven
+cases must pass each time. Replaying one trace repeatedly or using fallback
+results does not qualify. Restart the three-run check after any change.
+Keep the independent product-owner pilot as a separate rollout requirement.
