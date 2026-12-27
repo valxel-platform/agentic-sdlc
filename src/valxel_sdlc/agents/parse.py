@@ -33,10 +33,10 @@ def section(text: str, heading: str) -> str:
     """Body of a '## heading' section, up to the next '## ' heading, with its lists tidied (tidy).
 
     The heading matches whatever its case, with a number in front ('## 3. Acceptance criteria'),
-    bold, or a colon after it, since models and people write all of these."""
+    bold, or a colon after it, since models and people write all of these. A heading written twice gives
+    both bodies: reading only the first would drop what the second says, unseen."""
     pattern = rf"^##[ \t]+(?:\d+[.)][ \t]*)?(?:\*\*|__)?{re.escape(heading)}(?:\*\*|__)?[ \t]*:?[ \t]*$(.*?)(?=^##[ \t]|\Z)"
-    m = re.search(pattern, text or "", re.M | re.S | re.I)
-    return tidy(m.group(1).strip()) if m else ""
+    return "\n".join(tidy(b) for m in re.finditer(pattern, text or "", re.M | re.S | re.I) if (b := m.group(1).strip()))
 
 
 _MARKER = re.compile(r"^ {0,3}(?:[-*+\u2022]|\d{1,3}[.)])[ \t]+")

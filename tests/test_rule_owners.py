@@ -76,7 +76,9 @@ def test_without_an_owner_a_rule_binds_what_it_always_did(made, monkeypatch):  #
     (["acme-pay/pay-api"], "isn't one of this product's repos"),
     ([f"{API}/fake"], "isn't a component in the product's catalog.yaml"),
     ([f"{API}; also {API}/fake"], "isn't a component in the product's catalog.yaml"),
-    (["product", API], "more than one owner line"), ([API, "product"], "more than one owner line")])
+    (["product", API], "more than one owner line"), ([API, "product"], "more than one owner line"),
+    ([f"{API}\n## Rule owners", "product"], "more than one owner line"),
+    (["product\n## 9. Rule owners", API], "more than one owner line")])
 def test_an_owner_that_doesnt_hold_is_never_merged_without_a_person(made, monkeypatch, lines, said):  # noqa: F811
     eng, svc, _ = made
     fid, g4, view = released(eng, svc, monkeypatch, *lines)
@@ -112,6 +114,15 @@ def test_what_an_owner_may_be(line, said):
     p["architecture"]["components"] = [f"{API}/refunds"]
     found = owners.problems(hld(line), PRD, p, REPOS)
     assert (len(found) == 1 and said in found[0]) if said else found == []
+
+
+@pytest.mark.parametrize("first, second", [("product", API), (API, "product")])
+@pytest.mark.parametrize("heading", ["## ADRs", "## 7. **ADRs**"])
+def test_a_repeated_section_is_read_too(first, second, heading):
+    adr = "- ADR-CLN-FEAT-1-1: Keep it in one table\n    owner: "
+    text = f"## ADRs\n{adr}{first}\n## Rule owners\n- None\n{heading}\n{adr}{second}\n"
+    got = owners.decide(text, REPOS, set())
+    assert got["owners"] == {} and "more than one owner line" in got["refused"]["ADR-CLN-FEAT-1-1"]
 
 
 def test_the_architect_is_told_and_only_when_the_rules_could_be_read():
