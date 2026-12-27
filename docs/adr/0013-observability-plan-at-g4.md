@@ -131,14 +131,40 @@ catalog.
 ### Amended 2026-12-26: the platform's own SLOs, eight more roles, backlog, freshness, silent components
 
 *Proposed.* Agreed with Astra in agents-whiteboard#1 (gaps O2 to O5, O10, O14 and OBS-03) and
-revised after Astra's review of this pull request. The template and catalog work builds against
+revised after Astra's reviews of this pull request. The template and catalog work builds against
 the names below once this is accepted.
 
+**Who owns a name.** The prefix says whose metric it is:
+
+- *Platform components* (the SDLC tool, Estate Mapper and the observability MCP) name their own
+  metrics `valxel_…`. An evaluator the platform runs for products names its own health
+  `valxel_…` too.
+- *Customer components*, the ones the tool generates for a product, name their custom metrics
+  `<component>_<metric>`. `<component>` is the logical component being measured, even when a
+  platform evaluator publishes the metric for it (freshness, for example). A customer metric never
+  carries `valxel_` or another vendor prefix.
+- *Framework metrics* keep their native names: `http_server_requests_seconds`,
+  `spring_kafka_listener_seconds`, `jvm_*`, `process_*`.
+
+**The component prefix.** It is derived once, when the component is generated, from its approved
+component id. The id is lowercased, `-` and `.` become `_`, and the result must match
+`^[a-z][a-z0-9_]{0,39}$` (`orders-worker` becomes `orders_worker`). The tool refuses a prefix that
+is invalid, collides with another component's in the same product, or begins with a reserved
+prefix (`valxel_`, `http_`, `spring_`, `jvm_`, `process_`, `kafka_`, `otel_`). It never falls back
+to a vendor prefix and never derives a name from a request, tenant or pod value. The component's
+instruments, the evaluator, the catalog, dashboards, alerts and the G6 probes all render names
+through this one mapping. A shared query that hard-codes a single metric name would miss every
+other component's data. Below, `<c>` stands for the prefix.
+
 **Naming rules.** Names are the Prometheus names the queries read; Java templates publish the
-dotted Micrometer name (`worker.dead_lettered` is `worker_dead_lettered_total`). Units are seconds
-and counts. The plane's collector adds `project`, `component` and `environment`. Every other label
-is a bounded set named here, never a person, record, run, trace or request id: those belong on
-spans and events.
+dotted Micrometer name (`<c>.dead_lettered` is `<c>_dead_lettered_total`). Units are seconds and
+counts. The plane's collector adds `project`, `component` and `environment`. Every other label is a
+bounded set named here, never a person, record, run, trace or request id: those belong on spans
+and events.
+
+The implementing pull requests include a two-component acceptance test: for two components in one
+product, the names they actually export match the names the rendered catalog, dashboards, alerts
+and G6 probes query, and no `valxel_` alias or other vendor-branded name is exported by either.
 
 **First start and missing data.**
 
@@ -179,22 +205,22 @@ store with the tool's. Their names are settled in their own pull requests (gap O
 
 | Template | Roles | SLI: bad / eligible | More panels and alerts |
 | --- | --- | --- | --- |
-| ledger | ledger | `valxel_ledger_postings_total` by `outcome` (posted, rejected, failed): failed / all; a rejection is a correct answer | `valxel_ledger_unreconciled_entries`; `valxel_ledger_reconciled_age_seconds` alerts past the reconciliation window (24 h by default) |
-| search | search | requests (HTTP) | `valxel_search_index_lag_seconds`, the age of the oldest change not yet searchable, alerts past its freshness budget (5 min by default) |
-| notifications | notifications | `valxel_notifications_total` by `channel` (email, sms, push, webhook) and `outcome` (delivered, failed, suppressed): failed / delivered and failed | per channel |
-| realtime | realtime | `valxel_realtime_connection_attempts_total` by `outcome` (opened, refused, failed): failed / opened and failed; a refusal is an auth answer | `valxel_realtime_connections`, with the at-capacity alert |
-| api-edge | api-edge | final responses at the edge (the HTTP SLI, counted once) | `valxel_edge_upstream_attempts_total` by `upstream` (route group) and `outcome` (success, client_error, server_error, timeout, transport_error), one count per upstream attempt, retries included |
-| workflow | workflow | `valxel_workflow_runs_total` by `workflow` and `outcome` (completed, failed, timed_out, aborted, cancelled): failed, timed out and aborted / all but cancelled | `valxel_workflow_oldest_running_seconds` alerts past the workflow's deadline. `cancelled` is a person's intentional cancellation, left out of both sides; work the system stopped is `aborted` |
-| code-sandbox | code-sandbox | `valxel_sandbox_sessions_total` by `outcome` (started, failed) | `valxel_sandbox_start_seconds` against its latency budget |
-| front-end | web, site | `valxel_web_views_eligible_total`, views with an interaction, finalized once: bad when LCP is over 2.5 s or INP over 200 ms (`valxel_web_views_good_total` counts the good ones) | `valxel_web_page_views_total` for traffic; `valxel_web_vitals_lcp_seconds`, `_inp_seconds` and `_cls`, with CLS diagnostic only; `valxel_web_vitals_measured_total` by `vital`, the measurement coverage; `valxel_web_errors_total` by `kind`; mobile: `valxel_mobile_sessions_total` by `outcome` (ok, crashed), crash-free |
+| ledger | ledger | `<c>_postings_total` by `outcome` (posted, rejected, failed): failed / all; a rejection is a correct answer | `<c>_unreconciled_entries`; `<c>_reconciled_age_seconds` alerts past the reconciliation window (24 h by default) |
+| search | search | requests (HTTP) | `<c>_index_lag_seconds`, the age of the oldest change not yet searchable, alerts past its freshness budget (5 min by default) |
+| notifications | notifications | `<c>_notifications_total` by `channel` (email, sms, push, webhook) and `outcome` (delivered, failed, suppressed): failed / delivered and failed | per channel |
+| realtime | realtime | `<c>_connection_attempts_total` by `outcome` (opened, refused, failed): failed / opened and failed; a refusal is an auth answer | `<c>_connections`, with the at-capacity alert |
+| api-edge | api-edge | final responses at the edge (the HTTP SLI, counted once) | `<c>_upstream_attempts_total` by `upstream` (route group) and `outcome` (success, client_error, server_error, timeout, transport_error), one count per upstream attempt, retries included |
+| workflow | workflow | `<c>_runs_total` by `workflow` and `outcome` (completed, failed, timed_out, aborted, cancelled): failed, timed out and aborted / all but cancelled | `<c>_oldest_running_seconds` alerts past the workflow's deadline. `cancelled` is a person's intentional cancellation, left out of both sides; work the system stopped is `aborted` |
+| code-sandbox | code-sandbox | `<c>_sessions_total` by `outcome` (started, failed) | `<c>_start_seconds` against its latency budget |
+| front-end | web, site | `<c>_views_eligible_total`, views with an interaction, finalized once: bad when LCP is over 2.5 s or INP over 200 ms (`<c>_views_good_total` counts the good ones) | `<c>_page_views_total` for traffic; `<c>_lcp_seconds`, `<c>_inp_seconds` and `<c>_cls`, with CLS diagnostic only; `<c>_vitals_measured_total` by `vital`, the measurement coverage; `<c>_errors_total` by `kind`; mobile: `<c>_sessions_total` by `outcome` (ok, crashed), crash-free |
 
 **Backlog and dead letters (O4)**, for event-worker, ledger, search and notifications:
 
 - *What is measured, and by whom.* Backlog is measured apart from consumption, so a stalled poll
   loop can't leave a last-known zero. A lag reader in the worker's process, on its own schedule,
   compares the group's committed offsets with the broker's end offsets per partition. It publishes
-  `valxel_consumer_backlog_records` (summed over partitions) and
-  `valxel_consumer_oldest_unprocessed_seconds` (the largest age over partitions, from the timestamp
+  `<c>_consumer_backlog_records` (summed over partitions) and
+  `<c>_consumer_oldest_unprocessed_seconds` (the largest age over partitions, from the timestamp
   of the first uncommitted record). Both are by `topic` and `group`. A failed lookup leaves the age
   absent for that read, which counts as unknown rather than caught up.
 - *Falling behind* (high): the oldest unprocessed record is older than the component's delivery
@@ -204,9 +230,12 @@ store with the tool's. Their names are settled in their own pull requests (gap O
   inventory (the component's approved plan lists them). A pair with no series for 10 minutes
   alerts on its own, while the others report. A pair is exempt only while the plan says it may be
   suspended or scaled to zero, and only while its backlog stays under the deadline.
-- *Dead letters:* `worker_dead_lettered_total` by `topic` and `reason` (deserialize, validation,
+- *Dead letters:* `<c>_dead_lettered_total` by `topic` and `reason` (deserialize, validation,
   handler, retries_exhausted). The first increase alerts, grouped by component and topic, and
   repeats every 4 hours while it keeps rising.
+
+For a component `orders-worker` the exported names are `orders_worker_consumer_backlog_records`,
+`orders_worker_consumer_oldest_unprocessed_seconds` and `orders_worker_dead_lettered_total`.
 
 **Run outcomes and freshness (O5)**, for job, transform, reporting and workflow:
 
@@ -223,18 +252,34 @@ store with the tool's. Their names are settled in their own pull requests (gap O
 - *The evaluator* runs on the platform's monitoring side, not in the workload. It keeps a durable
   registry of each workload's schedule, so it knows which windows to expect even from a job that
   never started. It compares committed coverage through each expected window, gaps included. It
-  publishes `valxel_freshness_seconds` by `workload`, absent until the first committed output, and
-  alerts when a window passes its deadline uncovered. An external check alerts if the evaluator
-  itself goes silent.
-- *For diagnosis,* each run pushes `valxel_run_seconds` by `workload` and `outcome` over OTLP as it
+  publishes `<c>_freshness_seconds` by `workload`, absent until the first committed output, and
+  alerts when a window passes its deadline uncovered. The metric carries the measured component's
+  prefix, not the evaluator's: `nightly_billing_freshness_seconds` for a component `nightly-billing`.
+  The evaluator's own health is `valxel_…`, and an external check alerts if it goes silent.
+- *For diagnosis,* each run pushes `<c>_run_seconds` by `workload` and `outcome` over OTLP as it
   ends, with a 5-second limit; a failed export never fails the run.
 
 **Silent components (O10).** An optional G4 setting, `traffic_floor`, for components with steady
 traffic: a warning when requests stay under that share of the same hour a week before (10% by
 default) for 30 minutes. It is evaluated only when both windows have valid data and the week-ago
-hour had at least 100 requests. A zero or missing baseline suppresses the ratio and is reported as
-missing telemetry. For a low-volume service where a weekly ratio can't detect an outage, the
+hour had at least 100 requests. Below that, or with no baseline data, the ratio isn't evaluated, and
+a missing baseline is reported as missing telemetry. For a low-volume service where a weekly ratio can't detect an outage, the
 scheduled, read-only acceptance smoke test against production (O10) is the check.
+
+**Goal events move to the component prefix.** Today the service, worker and job templates record
+goal events as `valxel_events_total` (and `valxel_dataset_events_total`), and the catalog's
+product-events panel, the template contract's marker and the conformance check read those names.
+The move keeps staging evidence and running deployments working:
+
+1. The templates publish `<c>_events_total` (and `<c>_dataset_events_total`) beside the old names,
+   from the same counter, for a migration window.
+2. Every reader accepts either: the panel and G6 query the new name and fall back to the old one
+   for the component, and the contract and conformance markers accept both.
+3. The tool lists each product's components that still publish only the old names. When none are
+   left in any product, a platform-update track removes the old names from the templates and the
+   readers.
+
+The minute summary log line keeps its `valxel.events` marker: it is a log line, not a metric.
 
 **G6 evidence (OBS-03, O14).** Each component's staging evidence follows its SLI:
 
