@@ -590,18 +590,22 @@ def _plan_sli(p: dict) -> str:
     return tpl.get("sli", "http" if p.get("latency_ms") else "")
 
 
-def _since(state: FeatureState, repo: str, now_s: float) -> float:
-    """When the component reached staging: its deployment's time, or a day back for a deployment
-    recorded before the time was kept. Traffic before the rollout isn't evidence for it."""
+MIN_HISTORY_S = 120  # four 30 s scrapes: less history after the rollout than this can't show traffic
+
+
+def _since(state: FeatureState, repo: str, now_s: float) -> float | None:
+    """When the component reached staging, from its deployment record; None when that time is
+    missing, unreadable or in the future. Only traffic after it is evidence for this revision."""
     from datetime import datetime
 
     dep = (state.get("deployments") or {}).get(repo) or {}
+    if dep.get("env") != "staging" or not dep.get("deployed_at"):
+        return None
     try:
-        if dep.get("env") == "staging" and dep.get("deployed_at"):
-            return datetime.fromisoformat(str(dep["deployed_at"]).replace("Z", "+00:00")).timestamp()
+        at = datetime.fromisoformat(str(dep["deployed_at"]).replace("Z", "+00:00")).timestamp()
     except ValueError:
-        pass
-    return now_s - 24 * 3600
+        return None
+    return at if at <= now_s else None
 
 
 def _listener_traffic(services, state: FeatureState, rt: dict, repo: str, component: str) -> str:
@@ -615,7 +619,10 @@ def _listener_traffic(services, state: FeatureState, rt: dict, repo: str, compon
 
     product_id = state.get("product_id", "")
     now_s = time.time()
-    window = max(300, int(now_s - _since(state, repo, now_s)))
+    since = _since(state, repo, now_s)
+    if since is None or now_s - since < MIN_HISTORY_S:
+        return "unknown"  # no trustworthy rollout time, or too little history since it
+    window = int(now_s - since)  # never reaches back before the rollout: the old revision isn't evidence
     try:
         ws = services.workspaces.workspace_of(product_id) if getattr(services, "workspaces", None) else ""
         store = store_for(product_id, rt, "nonprod", workspace=ws)
@@ -633,7 +640,8 @@ def _listener_verdict(body) -> str:
     valid zeros; a failed, malformed or entirely non-finite answer is unknown."""
     import math
 
-    result = ((body or {}).get("data") or {}).get("result") if (body or {}).get("status") == "success" else None
+    data = body.get("data") if isinstance(body, dict) and body.get("status") == "success" else None
+    result = data.get("result") if isinstance(data, dict) else None
     if not isinstance(result, list):
         return "unknown"
     values: list[float] = []

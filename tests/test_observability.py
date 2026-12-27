@@ -347,7 +347,14 @@ def test_g6_says_which_components_staging_saw_no_traffic_for(engine):
 
 
 
-def _worker_plan(deployed_at: str = "", **extra) -> dict:
+def _ago(seconds: float) -> str:
+    from datetime import UTC, datetime, timedelta
+
+    return (datetime.now(UTC) - timedelta(seconds=seconds)).isoformat()
+
+
+def _worker_plan(deployed_at: str | None = None, **extra) -> dict:
+    deployed_at = _ago(3 * 3600) if deployed_at is None else deployed_at
     p = {"role": "event-worker", "template": "event-worker", "version": 2, "availability_pct": 99.9,
          "latency_ms": 5000, "choice": "proposed", **extra}
     repo = "acme-farm/farm-readings-worker"
@@ -414,11 +421,8 @@ def test_dev_traffic_alone_does_not_satisfy_g6(monkeypatch):
 def test_one_record_anywhere_since_rollout_counts(monkeypatch):
     """The counter's increase over the whole window since rollout, not rates sampled hourly: a single
     canary consumed between two evaluation points still shows. Traffic before the rollout doesn't."""
-    from datetime import UTC, datetime, timedelta
-
-    rolled = (datetime.now(UTC) - timedelta(hours=3)).isoformat()
     store = _Store({"staging": "1"})
-    assert _g6(monkeypatch, store, _worker_plan(deployed_at=rolled, sli="messaging"))[0] == "data"
+    assert _g6(monkeypatch, store, _worker_plan(deployed_at=_ago(3 * 3600), sli="messaging"))[0] == "data"
     window = int(store.queries[0].split("[", 1)[1].split("s]", 1)[0])
     assert store.queries[0].startswith("sum(increase(") and 3 * 3600 - 60 <= window <= 3 * 3600 + 60
 
@@ -429,10 +433,32 @@ def test_one_record_anywhere_since_rollout_counts(monkeypatch):
     {"status": "success", "data": {"resultType": "vector", "result": [{"value": []}]}},
     {"status": "error", "error": "bad_data"},
     {"status": "success", "data": {}},
-], ids=["nan-only", "not-a-number", "no-sample", "store-error", "no-result"])
+    {"status": "success", "data": ["bad"]},
+    {"status": "success", "data": "bad"},
+    ["bad"],
+    "bad",
+], ids=["nan-only", "not-a-number", "no-sample", "store-error", "no-result", "data-list", "data-string",
+        "body-list", "body-string"])
 def test_unreadable_answers_are_unknown_not_none(monkeypatch, body):
     got, missing = _g6(monkeypatch, _Store(body=body), _worker_plan(sli="messaging"))
     assert got == "unknown" and missing == []
+
+
+class _NotQueried(_Store):
+    def query(self, q, at):
+        raise AssertionError("G6 queried the store without a trustworthy post-rollout window")
+
+
+@pytest.mark.parametrize("deployed_at", [_ago(60), _ago(-3600), "", "not a time"],
+                         ids=["rolled-60s-ago", "future", "missing", "unreadable"])
+def test_g6_is_unknown_without_enough_post_rollout_history(monkeypatch, deployed_at):
+    """Astra (OBS-03, second review): a 300 s floor let a rollout 60 s ago query 300 s, so the old
+    revision's traffic at T-120 s could pass. Only post-rollout history counts, and too little of it,
+    or no trustworthy rollout time, is unknown, never data or none."""
+    plan = _worker_plan(deployed_at=deployed_at, sli="messaging")
+    if not deployed_at:
+        plan["deployments"] = {}
+    assert _g6(monkeypatch, _NotQueried({"staging": "1"}), plan) == ("unknown", [])
 
 
 def test_g6_says_unknown_not_none_when_staging_metrics_cant_be_read(monkeypatch):
