@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 
-from ..agents.parse import hld_adrs, parse_new_repos, section
+from ..agents.parse import adr_lines, hld_adrs, parse_new_repos, sections
 from .rules import _ID, known, parse, recorded
 
 PRODUCT = "product"
@@ -42,9 +42,10 @@ def _said(text: str) -> dict:
 
 def named(hld: str) -> dict[str, dict]:
     """Each rule and new decision the HLD names an owner for. One named differently twice is a `clash`: picking
-    either would quietly narrow what the other said."""
-    text = section(hld, "Rule owners").replace("\u2010", "-").replace("\u2011", "-")
-    lines = [*_LINE.findall(text), *((a["id"], x) for a in hld_adrs(hld) for x in a.get("owners") or [a.get("owner")])]
+    either would quietly narrow what the other said, so a section written twice is read twice."""
+    text = "\n".join(sections(hld, "Rule owners")).replace("\u2010", "-").replace("\u2011", "-")
+    adrs = [a for body in sections(hld, "ADRs") for a in adr_lines(body)]
+    lines = [*_LINE.findall(text), *((a["id"], x) for a in adrs for x in a.get("owners") or [a.get("owner")])]
     said: dict[str, list[dict]] = {}
     for i, rest in lines:
         if rest is not None and (one := _said(rest)) not in said.setdefault(i, []):
@@ -132,8 +133,8 @@ def review(hld: str, prd: str, pack: dict, repos: set[str]) -> list[dict]:
             rows.append({"id": i, "title": r["statement"], "owner": "", "also": [], "problem": "", "evidence": "",
                          "gap": f"in the record without an owner: it binds {where}"})
     for i in owners.keys() - {r["id"] for r in rows}:
-        rows.append({"id": i, "title": "", **owners[i], "problem": "the spec has no new rule with this id", "gap": "",
-                     "evidence": ""})
+        where = "the first ADRs section has no decision" if i.startswith("ADR-") else "the spec has no new rule"
+        rows.append({"id": i, "title": "", **owners[i], "problem": f"{where} with this id", "gap": "", "evidence": ""})
     return rows
 
 

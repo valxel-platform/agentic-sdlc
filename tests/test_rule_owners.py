@@ -125,6 +125,20 @@ def test_a_repeated_section_is_read_too(first, second, heading):
     assert got["owners"] == {} and "more than one owner line" in got["refused"]["ADR-CLN-FEAT-1-1"]
 
 
+def test_other_repeated_sections_are_still_read_once():
+    """A second one can't replace what the first one was found wrong for."""
+    prd = ("## Goals\n- G1: x\n## Acceptance criteria\n- AC-1 (G9): invalid\n"
+           "## Acceptance criteria\n- AC-1 (G1): Given a form when submitted then save consent\n")
+    found = run_checks("spec", prd, {"feature_id": "CLN-FEAT-1"})
+    assert any("AC-1 is not testable" in f for f in found) and any("AC-1 serves G9" in f for f in found)
+
+
+def test_a_decision_only_in_a_repeated_section_is_pointed_out():
+    text = hld(f"- BR-CLN-FEAT-1-1: {API}") + f"## ADRs\n- ADR-CLN-FEAT-1-2: Another\n    owner: {API}\n"
+    [found] = owners.problems(text, PRD, pack(), REPOS)
+    assert "ADR-CLN-FEAT-1-2" in found and "first ADRs section" in found
+
+
 def test_the_architect_is_told_and_only_when_the_rules_could_be_read():
     ctx = {"feature_id": "CLN-FEAT-1", "repos": [{"name": API, "role": "provider"}], "parent_texts": {"PRD": PRD},
            "knowledge": pack()}

@@ -33,10 +33,15 @@ def section(text: str, heading: str) -> str:
     """Body of a '## heading' section, up to the next '## ' heading, with its lists tidied (tidy).
 
     The heading matches whatever its case, with a number in front ('## 3. Acceptance criteria'),
-    bold, or a colon after it, since models and people write all of these. A heading written twice gives
-    both bodies: reading only the first would drop what the second says, unseen."""
+    bold, or a colon after it, since models and people write all of these. Of a heading written
+    twice this is the first: a reader keyed by id would let the second replace it (see sections)."""
+    return next(iter(sections(text, heading)), "")
+
+
+def sections(text: str, heading: str) -> list[str]:
+    """The body of every section with this heading, for a reader that compares what they say."""
     pattern = rf"^##[ \t]+(?:\d+[.)][ \t]*)?(?:\*\*|__)?{re.escape(heading)}(?:\*\*|__)?[ \t]*:?[ \t]*$(.*?)(?=^##[ \t]|\Z)"
-    return "\n".join(tidy(b) for m in re.finditer(pattern, text or "", re.M | re.S | re.I) if (b := m.group(1).strip()))
+    return [tidy(m.group(1).strip()) for m in re.finditer(pattern, text or "", re.M | re.S | re.I)]
 
 
 _MARKER = re.compile(r"^ {0,3}(?:[-*+\u2022]|\d{1,3}[.)])[ \t]+")
@@ -431,8 +436,13 @@ def parse_threats(hld: str) -> dict:
 def hld_adrs(hld: str) -> list[dict]:
     """The HLD's own ADR lines as {id, title, supersedes}, with the context, alternatives,
     consequences and owner written under each."""
+    return adr_lines(section(hld, "ADRs"))
+
+
+def adr_lines(body: str) -> list[dict]:
+    """hld_adrs, of one ADRs section."""
     out: list[dict] = []
-    for line in section(hld, "ADRs").splitlines():
+    for line in body.splitlines():
         if m := re.match(r"- (ADR-[A-Za-z0-9-]+):\s*(.*)", line):
             sup = re.search(r"[Ss]upersedes\s+(ADR-[A-Z0-9-]+)", line)
             out.append({"id": m.group(1), "title": m.group(2).strip(), "supersedes": sup.group(1) if sup else ""})
