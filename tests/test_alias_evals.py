@@ -1,9 +1,15 @@
 """Test the Step 8 grader independently of whether the selector supports aliases yet."""
 
+import sys
+from pathlib import Path
+
 import pytest
 
-from evals.knowledge import aliases as a
 from valxel_sdlc.knowledge.selector import Selection
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from evals.knowledge import aliases as a
 
 
 def result(*ids):
@@ -64,3 +70,18 @@ def test_stale_reference_cannot_become_a_capability():
 def test_blind_inputs_exclude_the_reference_set():
     with pytest.raises(ValueError, match="built-in"):
         a.validate([list(pair) for pair in a.PROBES])
+
+
+def test_alias_cannot_make_another_components_rule_mandatory():
+    other = {"id": "BR-OPS-1", "owner": "shop/stock", "repos": ["shop/stock"], "status": "in_force",
+             "statement": "Inspect goods", "why": "Evidence " * 2000}
+    own = {"id": "BR-PAY-1", "owner": "shop/pay", "repos": ["shop/pay"], "status": "in_force",
+           "statement": "Verify payment", "why": "Prevent duplicates"}
+    term = {"term": "Restock", "meaning": "Replenish inventory", "aliases": ["take goods back"],
+            "records": [other["id"]]}
+    pack = {"architecture": {"rules": [own, other], "terms": [term]}}
+    task = {"title": "Let the depot take goods back", "repos": ["shop/pay"], "changing": []}
+    selected = a.knowledge.select(pack, task, "coder", a.FIXED)
+    assert not selected.unresolved and len(selected.text) <= a.FIXED
+    assert any(r["id"] == own["id"] and r["full"] for r in selected.shown)
+    assert not any(r["id"] == other["id"] and r["full"] for r in selected.shown)
