@@ -30,7 +30,7 @@ from ..estate import estate_pr, read_estate, released_package
 from ..gate_decisions import lane_approvers
 from ..graph_events import event, now
 from ..state import last
-from . import impact, sequence
+from . import assessments, impact, sequence
 from .record import program_path, render_program
 
 PRODUCT_ID = "ESTATE"  # programs belong to a workspace, not a product: their thread ids are ESTATE-PRG-<n>
@@ -64,6 +64,9 @@ class ProgramState(TypedDict, total=False):
     exception_basis: Annotated[dict, last]
     hold_reasons: Annotated[list[str], last]
     pending_impact: Annotated[dict, last]
+    assess_domains: bool  # no reducer: an unset switch must be distinguishable from False
+    commitments: Annotated[dict, last]
+    pending_contracts: Annotated[dict, last]
     # planning | awaiting_approval | asking | waiting | releasing | launching | done | dropped | rolled_back
     status: Annotated[str, last]
     approved_by: Annotated[str, last]  # the current wave's portfolio release
@@ -150,6 +153,22 @@ def _can_implement(services, state, est, migration) -> bool:
             and released_package(services, state["workspace"], est, migration))
 
 
+def _assessment(services, state, est, domains):
+    enabled = state.get("assess_domains", os.getenv("VALXEL_PROGRAM_ASSESSMENTS") == "1")
+    report = impact.check(services, {**state, "assess_domains": enabled}, est)
+    commitments = {}
+    if enabled and any(s.get("contract") for s in state["steps"]):
+        try:
+            commitments = assessments.assess(services, state, est, domains)
+            report.notes.append("OpenAPI only. Event contracts and ODCS files are not checked.")
+            report.notes.extend(assessments.describe(k, v) for k, v in commitments.items())
+        except assessments.OwnershipError as exc:
+            report.findings.append(f"Cannot assess contracts. {exc}.")
+        except Exception:  # noqa: BLE001 - product source failures may contain private details
+            report.findings.append("Cannot assess contracts. Check assignments and API documents, then retry.")
+    return report, enabled, commitments
+
+
 def plan(services, state: ProgramState) -> dict:
     try:
         est = read_estate(services, state["workspace"])
@@ -159,7 +178,7 @@ def plan(services, state: ProgramState) -> dict:
                 "waves": [], "architects": [], "events": [event("plan", "estate_unreadable", str(exc))]}
     domains = {d["id"]: d["product"] for d in est["domains"]}
     findings = _findings(services, state["steps"], domains, est["repo"])
-    report = impact.check(services, state, est)
+    report, enabled, commitments = _assessment(services, state, est, domains)
     findings.extend(report.findings)
     # A replan must never transfer shipped evidence to a replacement product.
     prior = state.get("domains") or {}
@@ -186,6 +205,7 @@ def plan(services, state: ProgramState) -> dict:
         findings.append(f"{est['repo']}'s estate.yaml names no architects to approve programs")
     return {"status": "awaiting_approval", "domains": domains, "waves": waves, "findings": findings,
             "impact_notes": report.notes, "exception_basis": report.basis,
+            "assess_domains": enabled, "commitments": commitments,
             "architects": est["architects"],
             "events": [event("plan", "planned", f"{len(state['steps'])} steps in {len(waves)} waves",
                              findings=findings)]}
@@ -237,8 +257,75 @@ def _removal_review(services, state: ProgramState) -> impact.Report:
     return impact.check(services, state, est, wave=wave)
 
 
+def _changed(services, state, *, dark, records=None):
+    """Checkpoint the exact delta before interrupting. Never reuse a release vote on a new contract."""
+    if not state.get("assess_domains") or not state.get("commitments"):
+        return None
+    previous = state["commitments"]
+    pending = {"dark": dark, "changes": {}, "issues": [], "architects": state["architects"]}
+    try:
+        est = read_estate(services, state["workspace"])
+        if not est["architects"]:
+            raise ValueError("missing architects")
+        pending["architects"] = est["architects"]
+        fresh = assessments.assess(services, state, est, state["domains"])
+        for sid, row in fresh.items():
+            old = previous[sid]
+            if assessments.changed(old, row):
+                pending["changes"][sid] = row
+                if not set(old["sources"]).issubset(row["sources"]):
+                    pending["issues"].append(f"{sid}: contract evidence disappeared. Restore it and retry.")
+    except assessments.OwnershipError as exc:
+        pending["issues"].append(f"Cannot recheck contracts. {exc}.")
+    except Exception:  # noqa: BLE001 - no source errors in the shared program
+        pending["issues"].append("Cannot recheck contract evidence. Restore domain access and assignments, then retry.")
+    if not pending["changes"] and not pending["issues"]:
+        return None
+    return Command(goto="reassess", update={
+        "pending_contracts": pending, "approved_by": "", "gate_decisions": records or [],
+        "events": [event("program", "commitments_reopened",
+                         ", ".join(pending["changes"]) or "Contract evidence unavailable")]})
+
+
+def reassess(services, state: ProgramState) -> Command:
+    """G1-P reopens only the commitments whose provider changed. Existing children stay in place."""
+    pending = state["pending_contracts"]
+    changes = pending["changes"]
+    old = state["commitments"]
+    lines = ["OpenAPI only. Event contracts and ODCS files are not checked."]
+    shown = set()
+    for sid, row in changes.items():
+        key = (row["provider"], row["contract"], old[sid]["digest"], row["digest"])
+        if key not in shown:
+            shown.add(key)
+            lines.append(f"Previously {old[sid]['digest'][:12]}. {assessments.delta(old[sid], row)} "
+                         f"{assessments.wave_owner(state['steps'], _wave(state), row, pending['dark'])}")
+        lines.append(assessments.describe(sid, row))
+    allowed = ("retry", "abort") if pending["issues"] else PLAN_DECISIONS
+    packet = _gate(state, "g1p", approvers=pending["architects"], allowed=list(allowed),
+                   findings=pending["issues"], reopened=list(changes),
+                   preview="\n".join(["Reassess domain commitments before proceeding.", *pending["issues"], *lines]))
+    decision = _decide(interrupt(packet), allowed)
+    record = {"gate": "g1p", "lane": state["workspace"], "at": now(), **decision, "reassessed": changes}
+    update: dict[str, Any] = {"gate_decisions": [record], "pending_contracts": {}}
+    if decision["decision"] == "abort":
+        pr, events = _record(services, state, "dropped", "Architect stopped contract reassessment.")
+        return Command(goto=END, update={**update, "status": "dropped", "record_pr": pr, "events": events})
+    if decision["decision"] == "approve":
+        update["commitments"] = {**old, **changes}
+        update["events"] = [event("g1p", "commitments_reassessed", ", ".join(changes),
+                                  approver=decision["approver"])]
+    # A second change while the architect was deciding must be reviewed separately.
+    if again := _changed(services, {**state, **update}, dark=pending["dark"], records=[record]):
+        return Command(goto="reassess", update={**update, **again.update,
+                                                 "events": [*update.get("events", []), *again.update["events"]]})
+    return Command(goto="release_gate" if pending["dark"] else "asks", update=update)
+
+
 def asks(services, state: ProgramState) -> Command:
     """Ask each domain of the current wave for its share: a child initiative in its product."""
+    if changed := _changed(services, state, dark=False):
+        return changed
     children = dict(state.get("children") or {})
     wave = _wave(state)
     if not _wave_valid(services, state):
@@ -329,6 +416,9 @@ def wait_ready(services, state: ProgramState) -> Command:
     if review.blockers:
         return Command(goto="migration_hold", update={"releases": dict(res["releases"]), "status": "releasing",
                        "hold_reasons": review.blockers, "impact_notes": review.notes})
+    if changed := _changed(services, state, dark=True):
+        return Command(goto="reassess", update={**changed.update, "releases": dict(res["releases"]),
+                                                 "status": "releasing"})
     return Command(goto="release_gate", update={"impact_notes": review.notes, "releases": dict(res["releases"]),
                                                  "status": "releasing", "events": [
         event("wait", "ready", ", ".join(res["releases"].values()))]})
@@ -357,6 +447,8 @@ def release_gate(services, state: ProgramState) -> Command:
         pr, evs = _record(services, state, "dropped", f"The portfolio release was stopped by {decision['approver']}.")
         return Command(goto=END, update={"gate_decisions": records, "status": "dropped", "record_pr": pr, "events": [
             event("program_release", "cancelled", decision.get("feedback", ""), approver=decision["approver"]), *evs]})
+    if changed := _changed(services, state, dark=True, records=records):
+        return changed
     approvers = ", ".join(r["approver"] for r in records)
     review = _removal_review(services, state)
     if blockers := review.blockers:
@@ -463,12 +555,14 @@ def build_program_graph(services, checkpointer=None):
     g = StateGraph(ProgramState)
     g.add_node("plan", partial(plan, services))
     g.add_node("g1p", partial(g1p, services), destinations=("plan", "asks", END))
-    g.add_node("asks", partial(asks, services), destinations=("plan", "g1p", "reconsider", "wait_children"))
+    g.add_node("reassess", partial(reassess, services), destinations=("asks", "release_gate", "reassess", END))
+    g.add_node("asks", partial(asks, services), destinations=("reassess", "plan", "g1p", "reconsider", "wait_children"))
     g.add_node("wait_children", partial(wait_children, services), destinations=("replan", "wait_ready"))
     g.add_node("replan", partial(replan, services), destinations=("asks", END))
     g.add_node("wait_ready", partial(wait_ready, services),
-               destinations=("release_gate", "migration_hold", "roll_back"))
-    g.add_node("release_gate", partial(release_gate, services), destinations=("wait_launched", "migration_hold", END))
+               destinations=("release_gate", "migration_hold", "reassess", "roll_back"))
+    g.add_node("release_gate", partial(release_gate, services),
+               destinations=("wait_launched", "reassess", "migration_hold", END))
     g.add_node("migration_hold", partial(migration_hold, services),
                destinations=("release_gate", "migration_hold", "reconsider", END))
     g.add_node("reconsider", partial(reconsider, services),

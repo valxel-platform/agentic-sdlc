@@ -1,4 +1,4 @@
-"""Exercise the actual Step 2 planner with only the estate read replaced."""
+"""Exercise the actual program planner with synthetic domain sources."""
 
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -6,12 +6,20 @@ from unittest.mock import patch
 from valxel_sdlc.roadmap import programs, sequence
 
 
-def evaluate(omit_ledger):
+def fixture(omit_ledger):
     consumers = ["orders", "ledger"]
     domains = [{"id": "payments", "product": "payments", "used_by": dict.fromkeys(consumers, 1), "depends_on": {}}]
     domains.extend({"id": name, "product": name, "depends_on": {"payments": 1}, "used_by": {}} for name in consumers)
-    estate = {"repo": "shop/governance", "architects": ["reviewer"], "domains": domains}
-    services = SimpleNamespace(settings=SimpleNamespace(registry={d["product"]: {} for d in domains}))
+    estate = {"workspace": "shop", "repo": "shop/governance", "architects": ["reviewer"], "domains": domains}
+    registry = {d["product"]: SimpleNamespace(workspace="shop") for d in domains}
+    api = SimpleNamespace(name="team/refunds", role="provider")
+    services = SimpleNamespace(
+        settings=SimpleNamespace(registry=registry),
+        knowledge_links=SimpleNamespace(links=lambda _: []),
+        knowledge=SimpleNamespace(cfg=SimpleNamespace(settings={})),
+        snapshot=lambda _: SimpleNamespace(product=SimpleNamespace(repos=[api])),
+        github=SimpleNamespace(get_file=lambda **_: "openapi: 3.0.0\ninfo: {title: refunds, version: 1.0.0}"),
+    )
     steps = sequence.steps_from(
         [],
         [
@@ -24,7 +32,13 @@ def evaluate(omit_ledger):
             }
         ],
     )
-    state = {"workspace": "shop", "steps": steps}
+    return services, estate, {"workspace": "shop", "steps": steps}
+
+
+def evaluate(omit_ledger):
+    services, estate, state = fixture(omit_ledger)
+    steps = state["steps"]
+    consumers = ["orders", "ledger"]
     with patch.object(programs, "read_estate", return_value=estate):
         result = programs.plan(services, state)
     positions = {sid: i for i, wave in enumerate(result["waves"]) for sid in wave}

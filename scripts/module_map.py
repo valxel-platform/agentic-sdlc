@@ -157,7 +157,7 @@ CAPS = [
         "Goals, initiatives and releases above features; programs across a workspace's domains; reading "
         "existing systems with Estate Mapper: their drafts, workflows, ordering and views.",
         ["roadmap", "roadmap.graphs", "roadmap.initiative", "roadmap.views", "roadmap.programs", "roadmap.impact",
-         "roadmap.sequence", "roadmap.estate_mapping"],
+         "roadmap.sequence", "roadmap.assessments", "roadmap.estate_mapping"],
     ),
     (
         "roadmap",
