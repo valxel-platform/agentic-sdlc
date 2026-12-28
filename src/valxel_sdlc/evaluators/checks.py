@@ -733,11 +733,30 @@ def _plan(text: str, ctx: dict) -> list[str]:
     for t in tasks:
         if affected and t.get("repo") not in affected:
             out.append(f"{t.get('id')} targets {t.get('repo')}, which is not in the HLD's affected repos")
+    out += _task_components(tasks, ctx)
     out += _screens(tasks, ctx)
     out += _permission_cases(text, tasks, ctx)
     from .. import acceptance
 
     out += acceptance.check_plan(text, {**ctx, "plan_tasks": tasks})
+    return out
+
+
+def _task_components(tasks: list[dict], ctx: dict) -> list[str]:
+    """In a repo with several components, a task says which it is in: its coder is given that one's rules."""
+    pack = ctx.get("knowledge") or {}
+    if not pack.get("selector"):
+        return []
+    from ..knowledge import reach
+    from ..knowledge.selector import records
+
+    out = []
+    for t in tasks:
+        if where := t.get("component") or t.get("repo"):
+            if t.get("component") and not reach.overlap(where, str(t.get("repo"))):
+                out.append(f"{t.get('id')}'s component {where} isn't in its repo, {t.get('repo')}")
+            elif why := reach.misplaced(records(pack, {"components": [where]}), pack, {where}, "coder"):
+                out.append(f"{t.get('id')}: {why}")
     return out
 
 

@@ -255,6 +255,8 @@ customProperties:
 (every task lists the criteria it implements; a task that implements none directly says why in "why";
  "adrs" lists the HLD's decisions the task carries out: its coder and reviewer see only those, its
  criteria and its repo's lines of the HLD;
+ in a repo that holds several components of the product's catalog.yaml, "component" says which one the task is in,
+ as "<org>/<repo>/<part>";
  a web or mobile task (consumer, mobile) lists the UX spec's screens it builds under "screens", and
  together they build every screen)
 ## Traceability

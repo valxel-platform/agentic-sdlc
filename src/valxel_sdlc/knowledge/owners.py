@@ -61,6 +61,9 @@ def wrong(said: dict, repos: set[str], components: set[str] | None) -> str:
         return f"it has more than one owner line ({' and '.join(said['clash'])}): keep one"
     if said["owner"] == PRODUCT and not said["also"]:
         return ""
+    if repo_of(said["owner"]) in said["also"]:  # `repos` can't say both, so the rest of the repo would be dropped
+        whole = repo_of(said["owner"])
+        return f"it names both {said['owner']} and all of {whole}: the owner is the whole repo, or its part"
     return next((w for name in (said["owner"], *said["also"]) if (w := _misplaced(name, repos, components))), "")
 
 
