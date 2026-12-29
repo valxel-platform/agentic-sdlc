@@ -3,7 +3,6 @@ own evals run beside it, never in it (ADR 0018)."""
 
 from __future__ import annotations
 
-import os
 from types import SimpleNamespace
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -12,6 +11,7 @@ from ...web.auth import (
     User,
 )
 from ..models import SafeModeIn
+from .auth import tool_owner
 
 
 def build(ctx: SimpleNamespace) -> APIRouter:
@@ -19,8 +19,7 @@ def build(ctx: SimpleNamespace) -> APIRouter:
     current_user = ctx.current_user
 
     def owners_only(user: User) -> None:
-        allowed = {t for t in os.environ.get("VALXEL_EVAL_APPROVERS", "").split(",") if t}
-        if not allowed & set(user.teams) and user.login not in allowed:
+        if not tool_owner(user):
             raise HTTPException(403, "Only the tool's owners (VALXEL_EVAL_APPROVERS) see or change safe mode "
                                      "and the tool's eval cases")
 

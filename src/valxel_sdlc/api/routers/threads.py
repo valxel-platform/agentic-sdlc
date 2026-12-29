@@ -11,7 +11,6 @@ from ...duplicates import DuplicateIntent
 from ...governance import GovernanceError
 from ...web.auth import (
     User,
-    can_decide,
 )
 from ..models import (
     InceptionIn,
@@ -34,6 +33,7 @@ def build(ctx: SimpleNamespace) -> APIRouter:
     current_user = ctx.current_user
     founder_of = ctx.founder_of
     member_of = ctx.member_of
+    approves = ctx.approves
     lanes_for = ctx.lanes_for
     may_start = ctx.may_start
     role_in = ctx.role_in
@@ -196,7 +196,7 @@ def build(ctx: SimpleNamespace) -> APIRouter:
         except KeyError as exc:
             raise HTTPException(404, str(exc)) from exc
         who = approvers_of(thread_id, v)
-        if not can_decide(user, {"approvers": who}):
+        if not approves(user, "record.merge", thread_id, who, product_id=v["product_id"]):
             raise HTTPException(403, f"Only {', '.join(who) or 'its approvers'} can merge it")
         try:
             return eng().merge_record(thread_id, key, by=user.login)
@@ -227,7 +227,7 @@ def build(ctx: SimpleNamespace) -> APIRouter:
         except KeyError as exc:
             raise HTTPException(404, str(exc)) from exc
         who = approvers_of(inception_id, v)
-        if not can_decide(user, {"approvers": who}):
+        if not approves(user, "record.merge", inception_id, who, product_id=v["product_id"]):
             raise HTTPException(403, f"Only {', '.join(who) or 'the product council'} can start it")
         try:
             return {"feature_id": eng().start_first_feature(inception_id, by=user.login)}
@@ -243,7 +243,8 @@ def build(ctx: SimpleNamespace) -> APIRouter:
             raise HTTPException(404, str(exc)) from exc
         member_of(user, v["product_id"])
         g1 = eng().services.snapshot(v["product_id"]).product.approvers.get("g1", [])
-        if v.get("created_by") != user.login and not can_decide(user, {"approvers": g1}):
+        if not approves(user, "feature.change", feature_id, g1, product_id=v["product_id"],
+                        created_by=v.get("created_by")):
             raise HTTPException(403, "Only the person who asked for it, or its idea approvers, can change the request")
         try:
             return eng().change_request(feature_id, body.description, by=user.login)
@@ -262,7 +263,8 @@ def build(ctx: SimpleNamespace) -> APIRouter:
             raise HTTPException(404, str(exc)) from exc
         member_of(user, v["product_id"])
         g1 = eng().services.snapshot(v["product_id"]).product.approvers.get("g1", [])
-        if v.get("created_by") != user.login and not can_decide(user, {"approvers": g1}):
+        if not approves(user, "feature.change", feature_id, g1, product_id=v["product_id"],
+                        created_by=v.get("created_by")):
             raise HTTPException(403, "Only the person who asked for it, or its idea approvers, can change how it ships")
         try:
             return eng().set_ship(feature_id, body.release_id.strip(), by=user.login)
@@ -277,8 +279,9 @@ def build(ctx: SimpleNamespace) -> APIRouter:
         except KeyError as exc:
             raise HTTPException(404, str(exc)) from exc
         member_of(user, v["product_id"])
-        waiting = [p for p in v["pending"] if p.get("gate") in ("g1", "g0")]
-        if v.get("created_by") != user.login and not any(can_decide(user, p) for p in waiting):
+        who = [a for p in v["pending"] if p.get("gate") in ("g1", "g0") for a in p.get("approvers") or []]
+        if not approves(user, "feature.change", thread_id, who, product_id=v["product_id"],
+                        created_by=v.get("created_by")):
             raise HTTPException(403, "Only the person who asked for it, or its approvers, can change its size")
         try:
             new = eng().resize(thread_id, by=user.login, background=True)
@@ -315,7 +318,7 @@ def build(ctx: SimpleNamespace) -> APIRouter:
         starters = list((settings.inception or {}).get("starters") or [])
         if body.workspace:
             founder_of(user, body.workspace)
-        elif not can_decide(user, {"approvers": starters}):
+        elif not approves(user, "inception.start", body.product_id or "new", starters):
             raise HTTPException(403, f"Only {', '.join(starters) or 'the inception starters'} can start a product inception")
         existing = bool(body.product_id) and body.product_id in settings.registry
         setup_text = ""

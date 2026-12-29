@@ -8,7 +8,6 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from ...web.auth import (
     User,
-    can_decide,
 )
 
 
@@ -66,7 +65,7 @@ def build(ctx: SimpleNamespace) -> APIRouter:
         member_of(user, pid)
         lane = eng().services.snapshot(pid).product
         security = list(lane.approvers.get("security") or lane.approvers.get("g5") or [])
-        if not can_decide(user, {"approvers": security}):
+        if not ctx.approves(user, "finding.accept", finding_id, security, product_id=pid):
             raise HTTPException(403, "Only the product's security approvers can accept a finding's risk")
         confirm_decider(user, security)
         try:

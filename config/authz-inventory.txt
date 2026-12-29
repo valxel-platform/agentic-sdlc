@@ -1,31 +1,20 @@
-# ADR 0015, stage 1: API routes that still decide who may do what on their own (an inline 401 or
-# 403), to move into authz/rules.py. This list may only shrink (tests/test_authz.py).
-auth.callback
-auth.oidc_callback
-features.agent_steps
-features.decision_brief
-features.mockup
-features.prototype_page
-features.resume
-features.screen_shot
-features.sketch_page
-features.sync
-features.today_shot
-intake.feature_attachment
-intake.intake_draft
-intake.intake_message
-intake.intake_submit
-reports.record_reading
-reports.review_observability_now
-reports.tool_health
-signals.unmatched_signals
-support.open_
-support.product
-support.set_settings
-threads.change_request
-threads.change_ship
-threads.first_feature
-threads.merge_record
-threads.resize
-traces.trace
-workspaces.cloud_accounts
+# ADR 0015, stage 1: what the API's routers still decide on their own (an inline 401 or 403), to move
+# into authz/rules.py. This list may only shrink (tests/test_authz.py, which reads async routes and
+# helpers too). Every route a person or their assistant calls is out of it.
+#
+# The senders of signals: a machine's token or signature, and which product or account it speaks for.
+signals.agent_evals
+signals.aws_budgets
+signals.azure_budgets
+signals.for_account
+signals.for_project
+signals.for_subscription
+signals.gcp_budgets
+signals.github_webhook
+signals.glitchtip_alert
+signals.sender
+signals.sentry
+signals.url_sender
+signals.within
+# Turns workspaces.py's refusals into a 403: an invitation is its addressee's, only an owner changes an owner.
+workspaces.ws_call

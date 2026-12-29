@@ -23,6 +23,8 @@ from typing import Callable
 from urllib.parse import urlencode
 from urllib.request import Request, build_opener
 
+from ..authz import names
+
 SESSION_COOKIE = "valxel_session"
 STATE_COOKIE = "valxel_oauth_state"
 NEXT_COOKIE = "valxel_next"  # the page to return to after sign-in
@@ -58,14 +60,7 @@ class User:
     products: dict[str, list[str]] = field(default_factory=dict)  # workspace -> its products they may see ([] = all)
 
     def matches(self, approver: str) -> bool:
-        a = approver.strip().lstrip("@").lower()
-        if a.startswith("group:"):  # a workspace's approver group
-            return a[len("group:"):] in {g.lower() for g in self.groups}
-        if a.startswith("idp:"):  # a group in the team's own identity provider, read at sign-in
-            return a in {t.lower() for t in self.teams}
-        if "/" in a:
-            return a in {t.lower() for t in self.teams}
-        return a == self.login.lower()
+        return names(approver, self.login, self.teams, self.groups)
 
     def member_of(self, org: str) -> bool:
         return org.lower() in {o.lower() for o in self.orgs}

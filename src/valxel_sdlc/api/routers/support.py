@@ -28,7 +28,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel
 
-from ... import support, trace_links
+from ... import authz, support, trace_links
 from ...ops import trace_evidence
 from ...web.oidc_provider import NOTE_COOKIE, NOTE_TTL, OIDCError, claims_for, provider_from_env
 
@@ -71,13 +71,22 @@ def build(ctx: SimpleNamespace) -> APIRouter:
             log.warning("support: no runtime for %s", product_id, exc_info=True)
             return {}
 
-    def granted(user, product_id: str, runtime: dict | None = None) -> support.Access:
-        ws = workspace_of(product_id)
-        store = workspaces()
+    def mlflow_groups(product_id: str, runtime: dict | None = None) -> list[str]:
+        ws, store = workspace_of(product_id), workspaces()
         rt = runtime_of(product_id) if runtime is None else runtime
         scope = support.mlflow_scope(product_id, ws, rt)
-        groups = store.support(scope).get("mlflow_groups", []) if store is not None and ws else []
-        return support.access(user, product_id, ws, lanes_for(user), groups)
+        return store.support(scope).get("mlflow_groups", []) if store is not None and ws else []
+
+    def granted(user, product_id: str, runtime: dict | None = None) -> support.Access:
+        groups = mlflow_groups(product_id, runtime)
+        return support.access(user, product_id, workspace_of(product_id), lanes_for(user), groups)
+
+    def opens(user, product_id: str, wants: str, today: bool, data_class: str = "") -> bool:
+        """Today's answer (support.access, may_read), with the rule's beside it."""
+        resource, facts = ctx.product_facts(product_id)
+        return ctx.allowed(user, "support.open", resource,
+                           {**facts, "wants": wants, "mlflow_groups": mlflow_groups(product_id),
+                            "data_class": data_class}, today)
 
     def audit(user, product_id: str, action: str, detail: dict) -> None:
         store, ws = workspaces(), workspace_of(product_id)
@@ -108,7 +117,7 @@ def build(ctx: SimpleNamespace) -> APIRouter:
             raise HTTPException(503, "Sign-in for Grafana and MLflow isn't set up in this installation")
         if to not in ("grafana", "mlflow") or (to == "mlflow" and plane not in support.PLANES):
             raise HTTPException(400, "to is grafana, or mlflow with a plane (prod or nonprod)")
-        if not granted(user, product).allows(to):
+        if not opens(user, product, to, granted(user, product).allows(to)):
             raise HTTPException(403, f"You can't open {to} for {product}")
         if to == "grafana":
             target = f"{support.grafana_url()}/login/generic_oauth"
@@ -129,7 +138,7 @@ def build(ctx: SimpleNamespace) -> APIRouter:
     def product(product_id: str, user=Depends(current_user)) -> dict:
         rt = runtime_of(product_id)
         a = granted(user, product_id, rt)
-        if not (a.grafana or a.mlflow):
+        if not opens(user, product_id, "page", bool(a.grafana or a.mlflow)):
             raise HTTPException(403, "You can't support this product")
         ws = workspace_of(product_id)
         sc = support.scope(product_id, rt)
@@ -158,7 +167,8 @@ def build(ctx: SimpleNamespace) -> APIRouter:
         rt = runtime_of(product_id)
         sc = support.scope(product_id, rt)
         data_class = str(getattr(reg[product_id], "data_class", "") or "")
-        if not support.may_read(granted(user, product_id, rt), what, data_class):
+        if not opens(user, product_id, what, support.may_read(granted(user, product_id, rt), what, data_class),
+                     data_class):
             raise HTTPException(403, f"You can't read {product_id}'s {what}"
                                 + (": its log lines open only for groups a workspace admin allows"
                                    if what == "logs" and granted(user, product_id, rt).grafana else ""))
@@ -214,7 +224,8 @@ def build(ctx: SimpleNamespace) -> APIRouter:
     def set_settings(product_id: str, body: SupportSettingsIn, user=Depends(current_user)) -> dict:
         ws = workspace_of(product_id)
         store = workspaces()
-        if store is None or not ws or role_in(user, ws) not in support.EDITOR_ROLES:
+        edits = store is not None and bool(ws) and role_in(user, ws) in support.EDITOR_ROLES
+        if not ctx.allowed(user, "support.settings", authz.Resource("product", product_id, ws), None, edits):
             raise HTTPException(403, "Only the workspace's admins choose who may open agent traces")
         from ...workspaces import WorkspaceError
 
