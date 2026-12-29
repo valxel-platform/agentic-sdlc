@@ -33,6 +33,12 @@ def terms(text: str) -> set[str]:
     return {stem(w) for w in _WORD.findall((text or "").lower()) if w not in _STOP and len(w) > 2}
 
 
+def says(text: str, name: str) -> bool:
+    """The text uses this name: all its words, together and in order, whatever their endings."""
+    said, wanted = (" ".join(stem(w) for w in _WORD.findall((t or "").lower())) for t in (text, name))
+    return bool(wanted) and f" {wanted} " in f" {said} "
+
+
 def similarity(a_title: str, a_desc: str, b_title: str, b_desc: str) -> float:
     """Weighted overlap in [0, 1]: shared terms over the smaller request's terms, title terms x2."""
     at, bt = terms(a_title), terms(b_title)

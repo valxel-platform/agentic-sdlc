@@ -49,6 +49,8 @@ Extends: CAP-<id> (<name>)        or        New capability: <why nothing existin
                         (or '- None: <why>')
 ## Terms                       (only words the business uses that the product hasn't defined yet; omit when none)
 - <term>: <meaning>
+    also: <another name people use for it>, <another>        (optional)
+    records: CAP-<id>, BR-<id>                               (optional: existing records it is about)
 ## Instrumentation             (the events that show whether the feature moves the brief's product goal)
 - <event_name> (GOAL-<id>): fires when <what happened>; properties: <property>, <property>
                         lowercase names; properties are categories and numbers, never a person's name,

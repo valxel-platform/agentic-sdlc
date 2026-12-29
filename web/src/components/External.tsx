@@ -445,6 +445,12 @@ export function RulesPanel({ rules: r }: { rules: SpecRules }) {
             {r.terms.map((t) => (
               <li key={t.term}>
                 <b>{t.term}</b>: {t.meaning}
+                {(t.aliases ?? []).length > 0 && (
+                  <span className="muted"> Also called {t.aliases!.join(", ")}.</span>
+                )}
+                {(t.records ?? []).length > 0 && (
+                  <span className="muted"> About {t.records!.join(", ")}.</span>
+                )}
               </li>
             ))}
           </ul>

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from ..duplicates import terms
+from ..duplicates import says, terms
 
 FULL, TITLE, REST, HINT = "full", "title", "rest", "hint"
 # The kinds each role reads. A role not named here, like the architect, reads all of them.
@@ -137,10 +137,10 @@ def misplaced(found, pack: dict, scope, role: str) -> str:
     return ""
 
 
-def _nearby(found, levels: dict, asked: set[str]) -> dict:
-    """The terms the request, or a record in reach, uses: a glossary is the whole product's."""
-    said = asked.union(*(terms(r.full) for r in levels))
-    return {r: REST for r in found if r.kind == "term" and (t := terms(r.id)) and t <= said}
+def _nearby(found, levels: dict, asked: str) -> dict:
+    """The terms the request, or one record in reach, uses: a glossary is the whole product's."""
+    said = [asked, *(r.full for r in levels)]
+    return {r: REST for r in found if r.kind == "term" and any(says(text, r.id) for text in said)}
 
 
 def _contract(r, called: dict, scope, changing) -> str | None:
@@ -160,7 +160,7 @@ def _incident(r, scope, role: str) -> str | None:
     return REST if here or (role == "ops" and not r.repos) else None
 
 
-def _component(found, pack: dict, task: dict, role: str, scope, asked: set[str]) -> Reach:
+def _component(found, pack: dict, task: dict, role: str, scope, asked: str) -> Reach:
     kinds, changing = KINDS[role], set(task.get("changing") or ())
     called, callers = _calls(pack, task, scope)
     built = [(x["to_id"], x["from_id"]) for x in pack.get("links") or [] if x["type"] == "implements"]
@@ -188,15 +188,16 @@ def _component(found, pack: dict, task: dict, role: str, scope, asked: set[str])
     return Reach(out, _gaps(pack, called, scope, role), why)
 
 
-def of(found, pack: dict, task: dict, role: str, named) -> Reach:
+def of(found, pack: dict, task: dict, role: str, named, about=frozenset()) -> Reach:
     """`named`: the ids the request, a person's feedback or a `context` lesson asks for. They are in reach, because a
-    person said so, and never binding."""
+    person said so, and never binding. `about`: the records of a term the request uses: discovery reads them in full."""
     scope, wrong = scope_of(pack, task)
-    asked = terms(f"{task.get('title') or ''} {task.get('description') or ''}")
+    asked = f"{task.get('title') or ''} {task.get('description') or ''}"
+    words = terms(asked)
     if role in WHOLE:
         def level(r):
             if role == "discovery":  # the closest in full: those that share a word with the request
-                return REST if r.kind != "rule" or not r.binds or asked & terms(r.title) else HINT
+                return REST if r.kind != "rule" or not r.binds or r.id in about or words & terms(r.title) else HINT
             if role == "spec":
                 return FULL if r.kind == "term" or (r.kind == "rule" and r.binds) else REST
             return FULL if r.always else REST

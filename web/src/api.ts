@@ -849,7 +849,7 @@ export interface RuleRef {
 export interface SpecRules {
   new: { id: string; statement: string; why: string; criteria: string[]; supersedes: RuleRef[] }[];
   relies_on: RuleRef[];
-  terms: { term: string; meaning: string }[];
+  terms: { term: string; meaning: string; aliases?: string[]; records?: string[] }[];
   none: string;
   /** Rules in force closest to the request that the spec doesn't mention. */
   closest: RuleRef[];

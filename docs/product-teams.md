@@ -701,6 +701,10 @@ to; one that names no repo applies to the whole product.
 - **A spec states them** under `## Business rules`: new ones (`- BR-<feature>-1: <rule> (AC-1)`), ones it
   replaces (`... Supersedes BR-x`) and ones it depends on (`- Relies on BR-x`), or `- None: <why>`. New words go
   under `## Terms`. The tool checks that a cited rule exists and is in force, and that a new one names a criterion.
+- **A term can carry its other names** (`also: money back, return funds`) and the records it is about (`records:
+  CAP-PAY-4`), in the PRD or in `glossary.yaml` (`aliases`, `records`). With `selector: on`, a request that uses any of
+  the names finds what the others would, those records first. It never makes a record binding. A name two terms share
+  is ignored, because guessing would bring in the wrong records. Each id in a PRD has to exist.
 - **G2 approves them with the spec** (G4 under the express profile). It shows what the spec sets and replaces,
   and the rules in force closest to the request that it doesn't mention. The critic looks for conflicts, but it is
   a model and can miss one, so read those. A G2 that sets rules is never approved in a batch.
