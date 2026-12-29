@@ -16,7 +16,7 @@ LEARNED = [{"needs": ["ADR-CLN-9002"], "when": "Give customers their money back"
 
 
 def test_a_request_like_the_one_it_was_missing_from_gets_the_record():
-    p = pack(noise(200) + facts())
+    p = pack(noise(200) + facts(repos=("acme/pay",)))
     assert "ADR-CLN-9002" not in ids(select(p, REWORDED, "architect", 6000))
     assert "ADR-CLN-9002" in ids(select(p, {**REWORDED, "learned": LEARNED}, "architect", 6000), full=True)
     # Another request is shown what it was before; without `when`, the lesson is for every one.

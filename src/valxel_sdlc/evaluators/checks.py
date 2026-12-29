@@ -752,11 +752,10 @@ def _task_components(tasks: list[dict], ctx: dict) -> list[str]:
 
     out = []
     for t in tasks:
-        if where := t.get("component") or t.get("repo"):
-            if t.get("component") and not reach.overlap(where, str(t.get("repo"))):
-                out.append(f"{t.get('id')}'s component {where} isn't in its repo, {t.get('repo')}")
-            elif why := reach.misplaced(records(pack, {"components": [where]}), pack, {where}, "coder"):
-                out.append(f"{t.get('id')}: {why}")
+        task = {"repos": [str(t.get("repo") or "")], "components": [t["component"]] if t.get("component") else []}
+        scope, why = reach.scope_of(pack, task)
+        if why := why or reach.misplaced(records(pack, task), pack, scope, "coder"):
+            out.append(f"{t.get('id')}: {why}")
     return out
 
 

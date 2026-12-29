@@ -87,9 +87,26 @@ def _gaps(pack: dict, called: dict, scope, role: str) -> list[str]:
             if ops is None or to not in apis]
 
 
-def _unreadable(pack: dict, kinds, apis_needed) -> str:
+def scope_of(pack: dict, task: dict) -> tuple[set[str], str]:
+    """The components the task is in, and why one it names can't be relied on: then the task's repos stand for it.
+    A name that isn't exactly one of its repo's components would open other components' records."""
+    repos, said = set(task.get("repos") or ()), task.get("components") or []
+    known = (pack.get("architecture") or {}).get("components")
+    for c in said:
+        if not isinstance(c, str) or (repos and not any(c == r or c.startswith(f"{r}/") for r in repos)):
+            where = ", ".join(sorted(repos))
+            return repos, f"The task's component, {c!r}, isn't in its repo ({where}). Correct the plan"
+        if c.count("/") > 1 and c not in (known or ()):
+            why = "isn't a component in" if known is not None else "can't be checked against"
+            return repos, f"The task's component, {c}, {why} the product's catalog.yaml. Correct it, then retry"
+    return set(said) or repos, ""
+
+
+def _unreadable(pack: dict, kinds, apis_needed, uses_apis: bool = False) -> str:
     """What must be read and couldn't be. However much room there is, nobody knows what it says."""
     arch = pack.get("architecture") or {}
+    if uses_apis and (pack.get("errors") or {}).get("contracts"):
+        return "The API contracts couldn't be read, and this work calls or changes one. Retry once they can"
     if (pack.get("errors") or {}).get("architecture") and {"rule", "decision"} & set(kinds):
         return "The product's rules and decisions couldn't be read. Retry once they can"
     of_kind = {"rules": "rule", "glossary.yaml": "term"}
@@ -109,12 +126,9 @@ def misplaced(found, pack: dict, scope, role: str) -> str:
     held = [(r.id, n) for r in found if r.binds for n in names(r.owner, r.repos)
             if n.count("/") > 1 and any(_repo(n) == _repo(c) for c in scope)]
     known = (pack.get("architecture") or {}).get("components")
-    if known is not None:
-        lost = [f"{i} is kept by {n}" for i, n in held if n not in known]
-        lost += [f"the task is in {c}" for c in sorted(scope) if c.count("/") > 1 and c not in known]
-        if lost:
-            return (f"{'; '.join(lost[:5])}, which isn't a component in the product's catalog.yaml. Correct it, "
-                    "then retry")
+    lost = [f"{i} is kept by {n}" for i, n in held if known is not None and n not in known]
+    if lost:
+        return f"{'; '.join(lost[:5])}, which isn't a component in the product's catalog.yaml. Correct it, then retry"
     for c in sorted(scope):
         parts = sorted({n for _, n in held if n.startswith(f"{c}/")})
         if role in ONE_TASK and len(parts) > 1:
@@ -136,9 +150,8 @@ def _contract(r, called: dict, scope, changing) -> str | None:
     if api not in called:
         return None
     ops = called[api]
-    if ops is None:  # some call doesn't say which operation, so all of them, while they fit
-        return REST if r.group else FULL
-    return FULL if not r.group or r.title in ops else None
+    # A call that doesn't say which operation needs the whole contract, as the agent is told.
+    return FULL if ops is None or not r.group or r.title in ops else None
 
 
 def _incident(r, scope, role: str) -> str | None:
@@ -169,23 +182,24 @@ def _component(found, pack: dict, task: dict, role: str, scope, asked: set[str])
     out = {r: level for r in found if r.kind in kinds and r.kind in levels and (level := levels[r.kind](r))}
     if "term" in kinds:
         out |= _nearby(found, out, asked)
-    own = {_repo(c) for c in scope} | set(called) if "contract" in kinds else set()
-    return Reach(out, _gaps(pack, called, scope, role),
-                 _unreadable(pack, kinds, own) or misplaced(found, pack, scope, role))
+    reads = "contract" in kinds
+    own = {_repo(c) for c in scope} | set(called) if reads else set()
+    why = _unreadable(pack, kinds, own, reads and bool(called or changing)) or misplaced(found, pack, scope, role)
+    return Reach(out, _gaps(pack, called, scope, role), why)
 
 
 def of(found, pack: dict, task: dict, role: str, named) -> Reach:
     """`named`: the ids the request, a person's feedback or a `context` lesson asks for. They are in reach, because a
     person said so, and never binding."""
-    scope = set(task.get("components") or task.get("repos") or ())
+    scope, wrong = scope_of(pack, task)
     asked = terms(f"{task.get('title') or ''} {task.get('description') or ''}")
     if role in WHOLE:
         def level(r):
-            if r.kind != "rule" or not r.binds:
-                return REST
             if role == "discovery":  # the closest in full: those that share a word with the request
-                return REST if asked & terms(r.title) else HINT
-            return FULL if role == "spec" else REST
+                return REST if r.kind != "rule" or not r.binds or asked & terms(r.title) else HINT
+            if role == "spec":
+                return FULL if r.kind == "term" or (r.kind == "rule" and r.binds) else REST
+            return FULL if r.always else REST
 
         got = Reach({r: level(r) for r in found if r.kind in KINDS[role]}, why=_unreadable(pack, KINDS[role], ()))
     elif role in KINDS and scope:
@@ -193,5 +207,6 @@ def of(found, pack: dict, task: dict, role: str, named) -> Reach:
     else:  # everything: the architect, a role without a reach of its own, or a task that names no component yet
         kinds = KINDS.get(role, ("rule", "term", "decision", "contract"))
         got = Reach({r: FULL if r.always else REST for r in found}, why=_unreadable(pack, kinds, ()))
+    got.why = wrong or got.why
     got.levels |= {r: REST for r in found if r.id in named and got.levels.get(r, HINT) == HINT}
     return got

@@ -64,7 +64,7 @@ class Record:
     full: str  # with everything known about it
     where: str = ""
     repos: tuple[str, ...] = ()
-    always: bool = False  # it binds this task
+    always: bool = False  # it binds this task: the whole product's does before any component is known
     group: str = ""  # an API operation's repo: its operations share a line
     withheld: bool = False  # a decision not in force: its body is never shown
     owner: str = ""  # who keeps a rule or a decision (ADR 0021)
@@ -110,7 +110,7 @@ def _rules(pack: dict, scope: set[str], role: str) -> Iterator[Record]:
         yield _record("rule", r["id"], r["statement"], business.note(r),
                       "".join(f"\n  {s}" for s in said) if binds else "", repos=repos, withheld=not binds, where=where,
                       owner=r.get("owner") or "",
-                      always=binds and bool(scope) and reach.covers(r.get("owner") or "", repos, scope))
+                      always=binds and reach.covers(r.get("owner") or "", repos, scope))
     for t in business.terms(pack).values():
         yield _record("term", _one_line(t["term"]), t["meaning"], where=f"{repo}/glossary.yaml".strip("/"))
 
@@ -129,7 +129,7 @@ def _decisions(pack: dict, scope: set[str]) -> Iterator[Record]:
         yield _record("decision", a["id"], a["title"], note, names + said, repos=repos,
                       withheld=not accepted, where=f"{repo}/{a.get('path') or ''}".strip("/"),
                       owner=a.get("owner") or "",
-                      always=accepted and bool(scope) and reach.covers(a.get("owner") or "", repos, scope))
+                      always=accepted and reach.covers(a.get("owner") or "", repos, scope))
 
 
 def _contracts(pack: dict, changing: set[str]) -> Iterator[Record]:
@@ -187,7 +187,7 @@ def _overview(pack: dict) -> Iterator[Record]:
 
 
 def records(pack: dict, task: dict, role: str = "") -> list[Record]:
-    scope = set(task.get("components") or task.get("repos") or ())
+    scope, _ = reach.scope_of(pack, task)
     changing = set(task.get("changing") or ())
     return [*_rules(pack, scope, role), *_decisions(pack, scope), *_contracts(pack, changing), *_capabilities(pack),
             *_roadmap(pack), *_history(pack), *_overview(pack)]

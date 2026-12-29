@@ -153,3 +153,75 @@ def test_a_record_outside_the_reach_can_still_be_what_was_missing(tmp_path, gov_
     outside = {x["id"] for r in svc.knowledge_selections.rows(fid) if r["phase"] == "plan" for x in r["outside"]}
     assert outside and outside <= {r.id for r in missed(svc, state, "plan", "planner")} | {
         x["id"] for r in svc.knowledge_selections.rows(fid) for x in r["shown"]}
+
+
+# --------------------------------------------------------------------------- what may not be guessed (review of #456)
+
+
+def test_an_unknown_operation_needs_the_whole_contract_or_the_work_stops():
+    p = cases.clinic()
+    p["links"][1]["note"] = ""
+    p["contracts"]["apis"][cases.LEDGER]["operations"] = [f"GET /entries/{i}" for i in range(900)]
+    held, roomy = (select(p, TASK, "coder", n) for n in (12000, 40000))
+    assert held.unresolved and not roomy.unresolved
+    assert len([x for x in roomy.shown if x["id"].startswith(f"{cases.LEDGER} ")]) == 900
+    p["links"][1]["note"] = "GET /entries/7"
+    assert not select(p, TASK, "coder", 12000).unresolved  # one known operation needs only itself
+
+
+@pytest.mark.parametrize("links, changing, holds", [(True, [], True), (False, [cases.BILL], True), (False, [], False)])
+def test_no_contract_at_all_stops_only_work_that_uses_one(links, changing, holds):
+    p = {**cases.clinic(), "contracts": {}, "errors": {"contracts": "TimeoutError"}}
+    if not links:
+        p["links"] = []
+    assert select(p, {**TASK, "changing": changing}, "coder", 12000).unresolved is holds
+
+
+@pytest.mark.parametrize("component", ["clinic", "clinic/cor", "clinic/other", f"{REPO}/gone", [BILLING], {"a": 1}])
+def test_a_component_that_isnt_one_of_the_repo_s_opens_nothing(component):
+    p = split()
+    p["architecture"]["rules"].append(cases.rule("BR-9", "clinic/other", "Not ours"))
+    task = {"id": "TASK-1", "repo": REPO, "component": component, "why": "setup"}
+    found = run_checks("plan", f"```json\n{json.dumps({'tasks': [task]})}\n```", {"knowledge": p})
+    assert [f for f in found if "TASK-1: The task's component" in f]
+    sel = select(p, task_of({"title": "x", "knowledge_task": task}), "coder", 12000)
+    assert sel.unresolved and "The task's component" in sel.why and "BR-9" not in ids(sel)
+
+
+def test_a_part_cant_be_trusted_without_the_catalog():
+    p = split()
+    p["architecture"]["components"] = None
+    assert "can't be checked" in select(p, {"title": "x", "components": [BILLING]}, "coder", 12000).why
+
+
+@pytest.mark.parametrize("role, kind", [("architect", "rules"), ("architect", "adrs"), ("spec", "rules"),
+                                        ("spec", "terms")])
+def test_what_the_whole_product_must_keep_is_required_before_a_component_is_known(role, kind):
+    long, p = "detail " * 2500, cases.clinic()
+    p["architecture"][kind] = {
+        "rules": [{**cases.rule("BR-1", "product", "Audit every change"), "why": long}],
+        "adrs": [{"id": "ADR-1", "title": "Audit", "decision": long, "status": "accepted", "owner": "product",
+                  "repos": []}],
+        "terms": [{"term": "KYC", "meaning": long}]}[kind]
+    task = task_of({"title": "Refund"})
+    assert select(p, task, role, 12000).unresolved and not select(p, task, role, 60000).unresolved
+    assert not select(p, task, "discovery", 12000).unresolved
+
+
+def test_no_model_is_called_while_a_caller_s_contract_cant_be_read(tmp_path, gov_root):  # noqa: F811
+    from test_knowledge_selector import spy
+
+    eng, svc = make(tmp_path, gov_root)
+    turn_on(svc)
+    fid = eng.start(product_id="CLN", title="Consent capture at intake")["feature_id"]
+    g4 = until_gate(eng, fid, "g4")
+    inner, prompts = svc.knowledge.collect, spy(svc)
+    svc.knowledge.collect = lambda snap, **kw: {**inner(snap, **kw), "contracts": {},
+                                                "errors": {"contracts": "Timeout"}}
+    eng.decide(fid, g4["interrupt_id"], {"decision": "approve", "approver": "maria"})
+    [stopped] = [p for p in eng.pending(fid) if p["type"] == "escalation"]
+    assert stopped["phase"] == "plan" and "API contracts couldn't be read" in stopped["reason"]
+    assert not [r for _, r, _ in prompts if r in ("planner", "coder", "reviewer")]
+    svc.knowledge.collect = inner
+    eng.decide(fid, stopped["interrupt_id"], {"decision": "retry", "approver": "maria"})
+    assert [r for _, r, _ in prompts if r == "planner"]

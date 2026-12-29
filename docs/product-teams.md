@@ -724,8 +724,8 @@ work needs instead of the first 12,000 characters, and nothing after that:
 | Role | Reads |
 | --- | --- |
 | Discovery | The rules that share a word with the request, the other rules by title; terms, capabilities, features, roadmap |
-| Spec | Every rule in full; terms, capabilities, features |
-| Architect | The whole record, closest first |
+| Spec | Every rule and term in full; capabilities, features |
+| Architect | What the whole product must keep, in full; then the rest of the record, closest first |
 | Planner | The product's rules and those of the components it plans for, their APIs and the ones they call; decisions by title |
 | Coder | The product's rules and decisions and its component's; its API, the operations it calls, its incidents |
 | Reviewer | The same as the coder, and by title the rules of the components that call this one |
