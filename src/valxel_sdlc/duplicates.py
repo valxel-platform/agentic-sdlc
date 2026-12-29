@@ -33,9 +33,14 @@ def terms(text: str) -> set[str]:
     return {stem(w) for w in _WORD.findall((text or "").lower()) if w not in _STOP and len(w) > 2}
 
 
+def spoken(text: str) -> str:
+    """The words in order, whatever their endings, case or punctuation: two names that give the same are one name."""
+    return " ".join(stem(w) for w in _WORD.findall((text or "").lower()))
+
+
 def says(text: str, name: str) -> bool:
-    """The text uses this name: all its words, together and in order, whatever their endings."""
-    said, wanted = (" ".join(stem(w) for w in _WORD.findall((t or "").lower())) for t in (text, name))
+    """The text uses this name: all its words, together and in order."""
+    said, wanted = spoken(text), spoken(name)
     return bool(wanted) and f" {wanted} " in f" {said} "
 
 

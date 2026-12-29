@@ -17,7 +17,7 @@ import textwrap
 import yaml
 
 from ..agents.parse import parse_acs, parse_nfrs, section
-from ..duplicates import says, similarity
+from ..duplicates import says, similarity, spoken
 
 STATUSES = ("in_force", "superseded", "retired")
 _ID = r"BR-[A-Z0-9]+(?:-[A-Z0-9]+)*"
@@ -283,7 +283,7 @@ def means(pack: dict, asked: str) -> list[dict]:
     the wrong one's records."""
     whose: dict[str, list[dict]] = {}
     for t in terms(pack).values():
-        for name in dict.fromkeys(x.casefold() for x in (t["term"], *(t.get("aliases") or ()))):
+        for name in dict.fromkeys(spoken(x) for x in (t["term"], *(t.get("aliases") or ()))):
             whose.setdefault(name, []).append(t)
     found = [ts[0] for name, ts in whose.items() if len(ts) == 1 and says(asked, name)]
     return list({t["term"].casefold(): t for t in found}.values())

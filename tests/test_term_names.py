@@ -41,6 +41,18 @@ def test_a_shared_name_says_neither_term():
     assert [t["term"] for t in rules.means(p, "Return the goods and restock")] == ["Restock"]
 
 
+@pytest.mark.parametrize("theirs", ["returns", "Return!", " return ", "RETURNING"])
+@pytest.mark.parametrize("flip", [False, True])
+def test_a_shared_name_is_shared_however_it_is_written(theirs, flip):
+    """It is compared the way it is matched, or both terms would be found."""
+    both = [{**REFUND, "aliases": ["return", "returns", "money back"]}, {**RESTOCK, "aliases": [theirs]}]
+    p = pack(rule("BR-CLN-1", "Pay the card"), rule("BR-CLN-2", "Fill the shelf"), terms=both[::-1] if flip else both)
+    assert rules.means(p, "Return to the previous page after saving") == []
+    assert [t["term"] for t in rules.means(p, "Returns: give the money back")] == ["Refund"]
+    alone = {**p, "architecture": {**p["architecture"], "terms": both[:1]}}
+    assert [t["term"] for t in rules.means(alone, "Return it")] == ["Refund"]  # its own two spellings don't clash
+
+
 @pytest.mark.parametrize("role", ["discovery", "spec", "architect"])
 def test_a_request_in_other_words_finds_the_record(role):
     p = pack(rule("BR-CLN-1", "A reversed payment goes to the original card", repos=["o/pay"], why="It has to"),
