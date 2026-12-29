@@ -3,11 +3,14 @@
     brief (OPP)   ## Product goal       - GOAL-CLN-1: <how this feature moves it>   (or - None: <why>)
     PRD           ## Instrumentation    - checkin_completed (GOAL-CLN-1): fires when ...; properties: a, b
     HLD           ## Instrumentation    - checkin_completed: acme-clinic/cln-intake-api
-    build         the emitting repo records each event (OpenTelemetry counter valxel.events,
-                  attribute event=<name>) and names it after 'Instrumentation:' in its patch summary
+    build         the emitting repo records each event (OpenTelemetry counter <component>.events,
+                  valxel.events before ADR 0013; attribute event=<name>) and names it after
+                  'Instrumentation:' in its patch summary
     staging       the templates log one summary line a minute, counted here after staging passes:
 
-        valxel.events {"checkin_completed": 12, "checkin_abandoned": 1}
+        product.events {"checkin_completed": 12, "checkin_abandoned": 1}
+
+(The marker was valxel.events before ADR 0013; the readers take both.)
 
 An event that never fired in staging means the goal can't be measured once the feature ships: G6
 shows it, and the people at the gate decide. Properties are for aggregates: none may name or
@@ -20,7 +23,9 @@ import json
 import re
 from datetime import datetime, timedelta, timezone
 
-MARKER = "valxel.events"
+MARKER = "product.events"
+# ADR 0013: components emit one generation; the readers take both until no component is on the old one.
+MARKERS = (MARKER, "valxel.events")
 EVENT_NAME = re.compile(r"^[a-z][a-z0-9_]*(\.[a-z0-9_]+)*$")
 
 # Properties that name or reach a person, in any product.
@@ -86,15 +91,15 @@ def parse_counts(entries) -> dict[str, int]:
     """Sum the summary lines: [(component, line)] -> event -> count."""
     out: dict[str, int] = {}
     for _, text in entries:
-        i = text.find(MARKER)
-        if i < 0:
+        marker = next((m for m in MARKERS if m in text), "")
+        if not marker:
             continue
-        rest = text[i + len(MARKER):].strip()
+        rest = text[text.find(marker) + len(marker):].strip()
         try:
             rec = json.loads(rest)
         except ValueError:
             try:
-                rec = json.loads(json.loads(text).get("message", "").split(MARKER, 1)[1].strip())
+                rec = json.loads(json.loads(text).get("message", "").split(marker, 1)[1].strip())
             except (ValueError, AttributeError, IndexError, TypeError):
                 continue
         if isinstance(rec, dict):
@@ -136,9 +141,11 @@ def staging_check(services, state: dict, events: list[dict], environment: str) -
         return {**base, "why": "no log source to count events (set VALXEL_OPENCHOREO_OBSERVER_URL)"}
     try:
         rt = services.snapshot(state["product_id"]).product.runtime or {}
-        entries = logs.entries(namespace=rt.get("namespace") or "default", project=rt.get("openchoreo_project") or "",
-                               environment=environment, since=_since(state), until=datetime.now(timezone.utc),
-                               phrase=MARKER)
+        until = datetime.now(timezone.utc)
+        entries = [e for m in MARKERS for e in logs.entries(
+            namespace=rt.get("namespace") or "default", project=rt.get("openchoreo_project") or "",
+            environment=environment, since=_since(state), until=until, phrase=m)
+            if next((x for x in MARKERS if x in e[1]), "") == m]  # each line once, under its own marker
     except Exception as exc:
         return {**base, "why": f"couldn't read the logs: {type(exc).__name__}: {exc}"[:200]}
     counts = parse_counts(entries)

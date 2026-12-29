@@ -180,6 +180,12 @@ class ObservabilityChoice(BaseModel):
     latency_ms: int | None = Field(default=None, ge=5, le=10_000,
                                    description="The latency budget its SLO uses: a bucket boundary, "
                                                "5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000 or 10000 ms")
+    smoke_url: str | None = Field(default=None, max_length=2000,
+                                  description="O10: a public, read-only https GET route the production check calls "
+                                              "for a low-volume component (200 or 204 on success)")
+    traffic_floor: float | None = Field(default=None, gt=0, lt=1,
+                                        description="O10: warn when an HTTP component's requests fall under this share "
+                                                    "of the same hour a week before (0.1 is 10%)")
 
 
 class EvalChoice(BaseModel):

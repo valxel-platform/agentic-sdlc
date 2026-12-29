@@ -30,6 +30,7 @@ from .repo_policy import (  # noqa: F401  (re-exported: delivery reads them from
     component_name,
     effective_standards,
     load_standards,
+    metric_prefix,
     naming_policy,
     plan,
     prefix_of,
@@ -43,17 +44,22 @@ IDENTITY_FILE = ".valxel/identity"
 
 
 def give_identity(gh, repo: str, template: str, component: str, branch: str, feature_id: str) -> str:
-    """Replace the template's name with the component's in the files the template lists."""
+    """Replace the template's name with the component's in the files the template lists, and the
+    template's metric prefix (template-job: template_job) with the component's (ADR 0013)."""
     old = template.split("/", 1)[-1]
+    old_prefix = old.replace("-", "_").replace(".", "_")
     listed = gh.get_file(repo=repo, path=IDENTITY_FILE, ref="")
     if listed is None:
         return f"{template} lists no files to name"
     changed = []
     for path in [ln.strip() for ln in listed.splitlines() if ln.strip() and not ln.lstrip().startswith("#")]:
         text = gh.get_file(repo=repo, path=path, ref="")
-        if text is None or old not in text:
+        if text is None or (old not in text and old_prefix not in text):
             continue
-        gh.put_file(repo=repo, branch=branch, path=path, content=text.replace(old, component),
+        named = text.replace(old, component)
+        if old_prefix != old and old_prefix in named:  # raises for a name G4 should have refused
+            named = named.replace(old_prefix, metric_prefix(component))
+        gh.put_file(repo=repo, branch=branch, path=path, content=named,
                     message=f"{feature_id}: name the component {component}")
         changed.append(path)
     return f"named {component} in {', '.join(changed)}" if changed else f"no file names {old}"
@@ -169,7 +175,8 @@ class RepoProvisioner:
                 component=(rt.get("components") or {}).get(repo, repo), project=rt.get("openchoreo_project"),
                 namespace=rt.get("namespace"), component_type=oc["component_type"], workflow=oc.get("workflow"),
                 repo_url=f"https://github.com/{repo}", branch=p["default_branch"],
-                parameters=component_parameters(oc, product.data_class, p["role"])))
+                parameters=component_parameters(oc, product.data_class, p["role"], workspace=product.workspace,
+                                                product=product.product_id)))
         pr = None
         if ok:
             def governance_pr():
@@ -194,13 +201,15 @@ class RepoProvisioner:
                 "status": "provisioned" if ok else "failed"}
 
 
-def component_parameters(oc: dict, data_class: str, role: str = "") -> dict:
+def component_parameters(oc: dict, data_class: str, role: str = "", *, workspace: str = "",
+                         product: str = "") -> dict:
     """The component type's parameters the role sets (platform/openchoreo/component-types.yaml):
     the repo's role, which its pods carry as `valxel.io/role` for the network policies; the
     product's data class, which every span carries so the collectors keep content out of stores it
     may not reach; where the data plane scrapes its metrics (repos.yaml `openchoreo.metrics`:
-    `port`, `path`, `scrape`); and for an agent, how isolated its pods run (repos.yaml `isolation`
-    per data class: gvisor for PHI and payments, standard otherwise)."""
+    `port`, `path`, `scrape`); for an agent, how isolated its pods run (repos.yaml `isolation`
+    per data class: gvisor for PHI and payments, standard otherwise); and for a scheduled job, its
+    workspace and product, which scope each run's run-finished record (ADR 0013)."""
     iso = oc.get("isolation")
     raw = oc.get("metrics")
     metrics: dict = raw if isinstance(raw, dict) else {}
@@ -208,4 +217,7 @@ def component_parameters(oc: dict, data_class: str, role: str = "") -> dict:
     return {**({"role": role} if role else {}),
             **({"dataClass": data_class} if data_class else {}),
             **{keys[k]: v for k, v in metrics.items() if k in keys},
-            **({"isolation": iso.get(data_class, "standard")} if isinstance(iso, dict) else {})}
+            **({"isolation": iso.get(data_class, "standard")} if isinstance(iso, dict) else {}),
+            # Only the scheduled-task type declares these.
+            **({"workspace": workspace, "product": product}
+               if str(oc.get("component_type", "")).startswith("cronjob/") else {})}

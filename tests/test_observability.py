@@ -508,3 +508,30 @@ def test_a_platforms_own_queries_are_used_as_they_are_for_alerts():
     plan = obs.choose(obs.recommend(cat, {"components": {}}, api), [])
     [fast] = [r for r in obs.alert_rules("FARM", plan, cat)["groups"][0]["rules"] if r["alert"].endswith("fast-burn")]
     assert 'my_bad{component="farm-field-api"}[1h]' in fast["expr"] and "valxel_sli" not in fast["expr"]
+
+
+def test_g4_records_a_low_volume_components_production_check_and_traffic_floor():
+    plan = obs.choose(recs(), [{"repo": "acme-farm/farm-field-api", "smoke_url": "https://field.acme.example/health/read",
+                                "traffic_floor": 0.1}])
+    p = plan["components"]["acme-farm/farm-field-api"]
+    assert p["smoke_url"] == "https://field.acme.example/health/read" and p["traffic_floor"] == 0.1
+    assert "smoke_url" not in plan["components"]["acme-farm/farm-sync-worker"]
+    for bad in ("http://field.acme.example/x", "https://u:p@field.acme.example/x", "https://field.acme.example/x?a=1",
+                "https://field.acme.example/x#f", "https:///x", "not a url"):
+        with pytest.raises(obs.ObservabilityError, match="https URL"):
+            obs.choose(recs(), [{"repo": "acme-farm/farm-field-api", "smoke_url": bad}])
+    for floor in (0, 1, 1.5, -0.1):
+        with pytest.raises(obs.ObservabilityError, match="between 0 and 1"):
+            obs.choose(recs(), [{"repo": "acme-farm/farm-field-api", "traffic_floor": floor}])
+    with pytest.raises(obs.ObservabilityError, match="HTTP component"):
+        obs.choose(recs(), [{"repo": "acme-farm/farm-sync-worker", "traffic_floor": 0.1}])
+
+    rules = obs.alert_rules("FARM", plan, CAT)["groups"][0]["rules"]
+    (floor,) = [r for r in rules if r["labels"]["valxel_alert"] == "traffic-floor"]
+    assert floor["for"] == "30m" and floor["labels"]["severity"] == "warning"
+    # Only against a valid baseline: the week-ago hour had at least 100 requests.
+    assert " < 0.1) and (" in floor["expr"] and "offset 1w)) >= 100)" in floor["expr"]
+    assert 'valxel_sli_http_requests_seconds_count{component="farm-field-api"}[1h]' in floor["expr"]
+    # The approved route is in the product's plan, where the platform's production check reads it.
+    stored = obs.load_product(obs.files("FARM", {}, plan, CAT)["runtime/observability.yaml"])["components"]
+    assert stored["acme-farm/farm-field-api"]["smoke_url"] == "https://field.acme.example/health/read"

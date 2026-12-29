@@ -3,8 +3,8 @@
 Schemas prove each event has the right shape; this proves none went missing. Every template logs
 one summary line a minute of the events it counted per dataset (counts only, never content):
 
-    valxel.datasets {"emr.notes":{"published":12}}                      a producer (template-service)
-    valxel.datasets {"emr.notes":{"applied":11,"duplicate":1}}          a consumer (event worker, knowledge)
+    product.datasets {"emr.notes":{"published":12}}                     a producer (template-service)
+    product.datasets {"emr.notes":{"applied":11,"duplicate":1}}         a consumer (event worker, knowledge)
 
 After staging passes, the tool sums these per component since the staging deploy and checks every
 data contract the design names: whatever its owner published, each consumer received (applied,
@@ -39,7 +39,8 @@ import json
 
 from .outcomes.instrumentation import _since
 
-MARKER = "valxel.datasets"
+MARKER = "product.datasets"
+LEGACY = "valxel.datasets"  # ADR 0013: read both generations until no component emits the old one
 PULLS = "valxel.pulls"
 TRANSFORMS = "valxel.transform.run"
 RECEIVED = ("applied", "duplicate", "skipped", "parked")
@@ -48,15 +49,16 @@ RECEIVED = ("applied", "duplicate", "skipped", "parked")
 def parse(entries, marker: str = MARKER) -> dict[str, dict[str, dict[str, int]]]:
     """[(component, line)] -> component -> dataset (or pull source) -> outcome -> count, summed."""
     out: dict[str, dict[str, dict[str, int]]] = {}
+    markers = (MARKER, LEGACY) if marker == MARKER else (marker,)
     for component, text in entries:
-        i = text.find(marker)
-        if i < 0:
+        found = next((m for m in markers if m in text), "")
+        if not found:
             continue
         try:
-            rec = json.loads(text[i + len(marker):].strip())
+            rec = json.loads(text[text.find(found) + len(found):].strip())
         except ValueError:
             try:
-                rec = json.loads(json.loads(text).get("message", "").split(marker, 1)[1].strip())
+                rec = json.loads(json.loads(text).get("message", "").split(found, 1)[1].strip())
             except (ValueError, AttributeError, IndexError, TypeError):
                 continue
         if not isinstance(rec, dict):
@@ -194,7 +196,9 @@ def staging_check(services, state: dict, contracts: list[dict], environment: str
                                 project=rt.get("openchoreo_project") or "", environment=environment,
                                 since=_since(state), until=until, phrase=phrase)
 
-        entries = read(MARKER) if contracts else []
+        # Each line counts once, under the marker it carries, whatever a source returns for a phrase.
+        entries = [e for m in (MARKER, LEGACY) for e in read(m)
+                   if next((x for x in (MARKER, LEGACY) if x in e[1]), "") == m] if contracts else []
         pulled = read(PULLS) if pulls else []
         ran = read(TRANSFORMS) if transforms else []
     except Exception as exc:  # noqa: BLE001 - reported at G6, not a failure of the feature

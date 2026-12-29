@@ -660,7 +660,7 @@ def code_task(ctx: dict, task: dict, passed: bool) -> str:
               else "(applied once, in order)")]
           if ctx.get("events") and task.get("role") in ("provider", "event-worker") else []),
         *([f"Instrumentation: {', '.join(e['event'] for e in ctx['instrumentation'] if e.get('repo') == task['repo'])}"
-           " (valxel.events counter; no personal attributes)"]
+           " (the component's events counter; no personal attributes)"]
           if any(e.get("repo") == task["repo"] for e in ctx.get("instrumentation") or []) else []),
         *([f"Acceptance: {', '.join(task['acs'])} (tagged @{ctx['feature_id']}, covers declared)"]
           if task.get("role") == "acceptance" else []),

@@ -114,8 +114,8 @@ capabilities:
   product-events:
     area: business-metrics
     roles: [provider, event-worker, notifications, knowledge, job, workflow, connector, document-intake, channel, mcp-server, code-sandbox, agent, consumer, mobile, ledger, search, realtime, api-edge, site]
-    says: "the events a feature's goal counts (valxel.events), recorded where they happen"
-    marker: "valxel\\.events|valxel_events_total|ProductEvents"
+    says: "the events a feature's goal counts (<component>_events_total and product.events; valxel.events before ADR 0013), recorded where they happen"
+    marker: "product\\.events|_events_total|valxel\\.events|ProductEvents"
   flags:
     area: business-metrics
     roles: [provider, event-worker, notifications, knowledge, job, workflow, connector, document-intake, channel, mcp-server, code-sandbox, agent, consumer, mobile, ledger, search, realtime, site]
@@ -139,8 +139,8 @@ capabilities:
   dataset-counts:
     area: business-metrics
     roles: [provider, event-worker, knowledge, reporting, connector, document-intake, channel, ledger, search, realtime]
-    says: "events published and received per data contract (valxel.datasets), for staging's reconciliation"
-    marker: "valxel\\.datasets|DatasetCounts"
+    says: "events published and received per data contract (product.datasets; valxel.datasets before ADR 0013), for staging's reconciliation"
+    marker: "product\\.datasets|valxel\\.datasets|DatasetCounts"
 
 # The audit trail's CloudEvents type and its JSON Schema, and every repo that sends or receives it:
 # the audit sink rejects any other type, and any event that breaks the schema, so a producer that
