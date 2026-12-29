@@ -25,7 +25,7 @@ RUBRICS: dict[str, tuple[Item, ...]] = {
         Item("assumptions", "Every assumption the brief relies on is listed under Agent notes as 'Assumed:' "
                             "(none presented as fact)"),
         Item("rules", "Proposed rules names the rules this request needs whose absence would be costly (money, harm, "
-                      "law, private data), each source says what it is cited for and applies here, and common practice "
+                      "law, private data), each source is one that could require it, in this area, and common practice "
                       "or an owner's preference isn't presented as a requirement; or it says why none is needed"),
     ),
     "spec": (

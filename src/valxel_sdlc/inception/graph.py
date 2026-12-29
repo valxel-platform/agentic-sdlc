@@ -180,7 +180,7 @@ def build_inception_graph(services, checkpointer=None):
         preview = state["brief"] + (f"\n\n# The research behind it\n\n_{summary(rep)}_\n\n"
                                     + state["research"].split("\n", 1)[-1] if state.get("research") else "")
         have = record_of(services, Vision(**state["vision"]))
-        asked = proposals.view(state["brief"], have, state.get("rule_answers"))
+        asked = proposals.view(state["brief"], have, state.get("rule_answers"), research=state.get("research", ""))
         d = gate(state, "brief", preview, {"docs": ["brief"], "research": summary(rep), "rule_proposals": asked})
         _label(services, state, ("brief",), d)
         rec = {"gate": "brief", "at": now(), **d}
@@ -196,7 +196,8 @@ def build_inception_graph(services, checkpointer=None):
                                              "events": [event("brief_gate", "dropped", d.get("feedback", ""),
                                                               approver=d.get("approver", ""))]})
         # What the owner answered goes into the brief, so the architecture and the product gate read it.
-        text = proposals.settle(state["brief"], {**(state.get("rule_answers") or {}), **said}, brief=True)
+        text = proposals.settle(state["brief"], {**(state.get("rule_answers") or {}), **said}, brief=True,
+                                research=state.get("research", ""))
         return Command(goto="plan", update={"gate_decisions": [rec], "status": "drafting_plan", "brief": text,
                                             "events": [event("brief_gate", "approved", approver=d.get("approver", ""))]})
 

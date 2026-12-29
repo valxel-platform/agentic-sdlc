@@ -160,7 +160,8 @@ def write(services, vision: Vision, doc: str, ctx: dict, *, parents: dict[str, s
     return res.text, float(res.cost_usd or 0.0)
 
 
-def critique(services, vision: Vision, doc: str, text: str, *, constitution: str, data_class: str) -> tuple[bool, list[dict], list[str], float]:
+def critique(services, vision: Vision, doc: str, text: str, *, constitution: str, data_class: str,
+             research: str = "") -> tuple[bool, list[dict], list[str], float]:
     items = rubrics.for_doc(services.settings.config_dir, doc)
     ask = (f"Check this product {doc} against the checklist below and the constitution. Try to refute it: assume "
            "an item isn't met until the document's own words show it is. For each item, say whether it is met; "
@@ -168,6 +169,11 @@ def critique(services, vision: Vision, doc: str, text: str, *, constitution: str
            "\n\nChecklist:\n" + "\n".join(f"- {i.id}{'' if i.must else ' (should)'}: {i.text}" for i in items)
            + "\n\n" + structured.instruction(structured.CriticReply)
            + "\n\nThe document:\n" + untrusted.wrap(f"{doc}-document", text))
+    if research:  # what the brief cites (E1, S1): whether a source supports a rule can't be judged without it
+        ask += ("\n\nThe research the document cites. A claim supports a rule only when its own words do, for this area; "
+                "a quote of the document repeating the citation doesn't show that:\n"
+                + untrusted.wrap("research", "\n".join(f"## {h}\n{formats.section(research, h)}"
+                                                       for h in ("Evidence", "Sources"))))
     layers = _layers(services, "critic", (), constitution, "", "", ask)
     res = services.runtime_for("critic").run(AgentTask(
         role="critic", phase=f"inception_{doc}", tags=_tags(vision, doc, "critic", data_class), layers=layers,
@@ -229,7 +235,7 @@ def draft(services, vision: Vision, doc: str, *, brief: str = "", architecture: 
         if findings:
             continue
         passed, judged, notes, spent = critique(services, vision, doc, text, constitution=constitution,
-                                                data_class=data_class)
+                                                data_class=data_class, research=ctx["research"])
         cost += spent
         if passed:
             monthly, sized = {}, {}
@@ -270,7 +276,7 @@ def replay(services, case) -> dict:
                           plat=platform(services), research=c.get("research", ""))
         if not checks.run(doc, case.output, ctx):
             passed, _, _, _ = critique(services, v, doc, case.output, constitution=platform(services)["constitution"],
-                                       data_class=d.data_class)
+                                       data_class=d.data_class, research=ctx["research"])
             agrees = passed == expected
     return {"passed": d.status == "passed", "findings": len(d.findings),
             "must_met": round(sum(1 for i in musts if i.get("met")) / len(musts), 4) if musts else None,

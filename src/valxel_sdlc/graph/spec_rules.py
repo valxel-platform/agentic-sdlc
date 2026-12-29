@@ -26,27 +26,42 @@ def rules_record(services, snap) -> dict:
     return kn.collect(snap, only=("architecture", "capabilities", "features")) if kn is not None else {}
 
 
-def settle_brief(services, state, ref, records: list) -> tuple[dict, Any, list[dict]]:
-    """G1 approved the brief: it now says what the owner answered about each proposed rule, and what waits or was
-    dropped is remembered for the product's next features. The state to update, the brief, and its events."""
+def asks(state, gate: str, text: str, settled: str, pack: dict | None) -> dict | None:
+    """The rules this gate asks the owner about: at G1 those `text` proposes; where the spec is approved, those still
+    open in the `settled` brief."""
+    before = state.get("rule_answers")
+    if gate == "g1":
+        return proposals.view(text, pack or {}, before)
+    return proposals.view(settled, {}, before, heading=proposals.OPEN) if settled else None
+
+
+def settle_brief(services, state, ref, records: list, gate: str = "g1") -> tuple[dict, Any, list[dict]]:
+    """The brief now says what the owner answered about each proposed rule, at G1 or of the open ones later, and what
+    waits or was dropped is remembered for the product's next features. The state to update, the brief, its events."""
     if not ref:
         return {}, ref, []
     text, said = services.artifacts.load(ref), answers_in(state, records)
-    done = proposals.settle(text, said, brief=False)
+    done = proposals.settle(text, said, heading=proposals.HEADING if gate == "g1" else proposals.OPEN)
     if done == text:
         return {}, ref, []
     from .routing import human_artifact
 
     update = human_artifact(services, state, "discovery", done)
     fid, left = state["feature_id"], proposals.outcome(done, state["feature_id"])
-    if left:
+    if left or gate != "g1":  # later, an empty one takes the place of what was open
         services.catalog.register({"id": f"ASKED-{fid}", "product_id": state["product_id"], "name": state["title"],
                                    "status": "rules", "feature": fid, "rules": [], "terms": [], "asked": left})
     agreed = [r["statement"] for r in proposals.results(done, proposals.AGREED)]
     counts = ", ".join(f"{sum(1 for a in left if a['state'] == s)} {s}" for s in ("open", "dropped"))
     who = ", ".join(dict.fromkeys(a["by"] for a in said.values() if a.get("by")))
-    return update, update["artifacts"]["OPP"], [event("g1", "rules_answered", "; ".join(
+    return update, update["artifacts"]["OPP"], [event(gate, "rules_answered", "; ".join(
         [f"{len(agreed)} agreed, {counts}", *agreed])[:1000], approver=who)]
+
+
+def merged(a: dict, b: dict) -> dict:
+    """Two documents' updates in one: neither takes the other's place."""
+    return {**a, **b, "artifacts": {**a.get("artifacts", {}), **b.get("artifacts", {})},
+            "trace_links": [*a.get("trace_links", []), *b.get("trace_links", [])]} if b else a
 
 
 def answers_in(state, records: list) -> dict:
@@ -101,6 +116,13 @@ def approve_rules(services, state, pack: dict, ref: dict, gate: str, approvers: 
         problems.append(f"Approved without {', '.join(missing)}: it couldn't be read, and nobody accepted that")
     if "rules" in (pack.get("architecture") or {}):
         problems += business.problems(prd, pack, state["feature_id"])
+    opp = (state.get("artifacts") or {}).get("OPP")
+    brief = services.artifacts.load(opp) if opp else ""
+    problems += proposals.unkept(prd, brief)
+    areas = {proposals.same_words(a["statement"]): a["area"] for a in proposals.results(brief, proposals.AGREED)}
+    for r in said["rules"]:
+        if area := areas.get(proposals.same_words(r["statement"])):
+            r["area"] = area
     approved = {"rules": said["rules"], "terms": said["terms"], "by": approvers, "at": now()[:10], "gate": gate,
                 # What the writer and critic read; a rule the approver added is as it is now.
                 "basis": {**business.basis(prd, pack), **(was.get("basis") or {})},

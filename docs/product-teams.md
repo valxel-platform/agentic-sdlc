@@ -722,12 +722,17 @@ has to give a link or the research that found it.
   say it isn't a rule here, or name who should decide. Nothing is chosen for them. Approving needs an answer to every
   one marked costly; any other left out stays open.
 - **The tool writes the answers into the document**, in exactly those words, with no agent in between. A spec has to
-  state each agreed rule word for word, and can't use an open or a dropped one. They still become rules only at the product gate or
-  G2, like any other.
+  state each agreed rule word for word, and can't use an open or a dropped one, even while the product's record can't
+  be read. They still become rules only at the product gate or G2, like any other.
+- **What is still open is asked again at the gate that approves the spec.** To go ahead without a costly one, the
+  approver names who still decides it. To keep one, they send the spec back with that answer.
 - **Open and dropped ones are remembered.** Later gates list what is still open, and agents don't propose a dropped one
-  again. An answer given before the document was sent back stands while the proposal keeps its words, reason and source.
-- A link is checked to be there, not to be right: the critic judges whether it supports the rule, and a rule from a
-  regulation is recorded as needing a compliance check.
+  again. An answer given before the document was sent back stands only while the proposal is the same: its words, area,
+  cost, reason, source, and what the research said.
+- **A source is a claim until somebody checks it.** In a brief, a cited claim has to be in the research with a link, and
+  to be about the rule; the critic reads it too. The tool can't read a bare link, so the rule is recorded as not verified
+  unless the owner says they read the source and it says this. A rule from a regulation always needs a compliance check.
+- The express profile skips discovery, so nobody looks for missing rules; the gate says so.
 
 **What agents get.** Every design and build agent's prompt carries the business rules and
 terms, the accepted decisions, the current API versions and operations, live and in-flight capabilities, and the overview, bounded

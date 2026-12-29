@@ -860,6 +860,12 @@ export interface RuleProposal {
   kind: string;
   ask: string;
   conflicts: { id: string; statement: string }[];
+  /** Somebody else requires it (a regulation, a network), so its source has to be checked. */
+  outside: boolean;
+  /** The research passages it cites. Empty: the tool couldn't read what it says. */
+  support: { id: string; claim: string; confidence: string; url: string }[];
+  /** Still open: who was asked. */
+  who: string;
   answered: { answer: RuleAnswer["answer"]; by: string; statement?: string; who?: string } | null;
 }
 export interface RuleProposals {
@@ -867,6 +873,8 @@ export interface RuleProposals {
   open: { statement: string; from: string; who: string }[];
   /** Costly ones nobody has answered: approving needs an answer to each. */
   must_answer: string[];
+  /** The spec's gate, asking about what G1 left open. */
+  late: boolean;
 }
 export interface RuleAnswer {
   id: string;
@@ -875,10 +883,12 @@ export interface RuleAnswer {
   statement?: string;
   /** unsure: who should decide it. */
   who?: string;
+  /** keep or change: the person read the source, and it says this. */
+  checked?: boolean;
 }
 export interface SpecRules {
-  /** What the owner left open at G1: it binds nobody yet. */
-  waiting?: { statement: string; who: string }[];
+  /** Discovery was skipped, so nobody looked for the rules nobody had said. */
+  not_proposed?: boolean;
   new: { id: string; statement: string; why: string; criteria: string[]; supersedes: RuleRef[] }[];
   relies_on: RuleRef[];
   terms: { term: string; meaning: string }[];

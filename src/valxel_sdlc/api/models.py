@@ -211,6 +211,7 @@ class RuleAnswer(BaseModel):
     answer: str = Field(pattern="^(keep|change|drop|unsure)$")
     statement: str = Field("", max_length=600, description="change: the rule in the owner's words")
     who: str = Field("", max_length=200, description="unsure: who should decide it")
+    checked: bool = Field(False, description="keep or change: the owner read the source and it says this")
 
 
 class DecisionIn(BaseModel):

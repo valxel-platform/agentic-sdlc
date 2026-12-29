@@ -15,6 +15,9 @@ const row = (n: number, more: Partial<RuleProposal> = {}): RuleProposal => ({
   ask: "",
   conflicts: [],
   answered: null,
+  outside: false,
+  support: [],
+  who: "",
   ...more,
 });
 
@@ -31,6 +34,7 @@ const four: RuleProposals = {
   rows: [row(1, { impact: "high" }), row(2), row(3), row(4, { impact: "high" })],
   open: [{ statement: "Late fees are capped", from: "CLN-FEAT-1", who: "Ana" }],
   must_answer: ["R1", "R4"],
+  late: false,
 };
 
 describe("RuleProposalsPanel", () => {
@@ -73,10 +77,12 @@ describe("RuleProposalsPanel", () => {
           answered: { answer: "drop" as const, by: "maria" },
           source: "regulation: https://example.org/rule",
           kind: "regulation",
+          outside: true,
         }),
       ],
       open: [],
       must_answer: [],
+      late: false,
     };
     render(<Harness p={p} />);
     expect(screen.getByText(/replaces BR-CLN-1: Old/)).toBeInTheDocument();
@@ -85,5 +91,32 @@ describe("RuleProposalsPanel", () => {
       "href",
       "https://example.org/rule",
     );
+  });
+
+  it("says a source isn't verified until the person says they read it, and again after changing the words", () => {
+    const p = { rows: [row(1, { outside: true, kind: "network" })], open: [], must_answer: [], late: false };
+    render(<Harness p={p} />);
+    expect(screen.getByText("Not verified")).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText("Change the words"));
+    fireEvent.click(screen.getByRole("checkbox"));
+    expect(screen.getByRole("checkbox")).toBeChecked();
+    fireEvent.change(screen.getByLabelText("The rule, in your words"), { target: { value: "The opposite" } });
+    expect(screen.getByRole("checkbox")).not.toBeChecked();
+  });
+
+  it("shows what the research says, and what was left open before", () => {
+    const support = [{ id: "E1", claim: "Notes stay", confidence: "high", url: "https://example.org/act" }];
+    const p = {
+      rows: [row(1, { outside: true, support, who: "Ana" })],
+      open: [],
+      must_answer: ["R1"],
+      late: true,
+    };
+    render(<Harness p={p} />);
+    expect(screen.getByText(/The research says: Notes stay/)).toBeInTheDocument();
+    expect(screen.queryByText("Not verified")).not.toBeInTheDocument();
+    expect(screen.getByText("Rules still open")).toBeInTheDocument();
+    expect(screen.getByText(/waiting for Ana/)).toBeInTheDocument();
   });
 });

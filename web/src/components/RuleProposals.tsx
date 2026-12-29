@@ -92,7 +92,22 @@ function Question({
           <span className="chip stop">Conflicts</span> Keeping this replaces {c.id}: {c.statement}
         </p>
       ))}
+      {row.support.map((p) => (
+        <p key={p.id} className="small">
+          The research says: {p.claim} ({p.confidence} confidence,{" "}
+          <a href={p.url} target="_blank" rel="noreferrer">
+            source
+          </a>
+          )
+        </p>
+      ))}
+      {row.outside && row.support.length === 0 && (
+        <p className="small">
+          <span className="chip wait">Not verified</span> Nobody has checked that the source says this.
+        </p>
+      )}
       {row.ask && <p>{row.ask}</p>}
+      {row.who && <p className="small">Left open earlier, waiting for {row.who}.</p>}
       {row.answered && !said && (
         <p className="small">
           Answered before by {row.answered.by}: {CHOICES.find(([k]) => k === row.answered?.answer)?.[1]}
@@ -126,8 +141,18 @@ function Question({
           <input
             value={said.statement ?? ""}
             maxLength={300}
-            onChange={(e) => onAnswer({ ...said, statement: e.target.value })}
+            onChange={(e) => onAnswer({ ...said, statement: e.target.value, checked: false })}
           />
+        </label>
+      )}
+      {row.outside && (said?.answer === "keep" || said?.answer === "change") && (
+        <label className="radio">
+          <input
+            type="checkbox"
+            checked={!!said.checked}
+            onChange={(e) => onAnswer({ ...said, checked: e.target.checked })}
+          />
+          <span>I read the source, and it says this. Otherwise it is recorded as not verified.</span>
         </label>
       )}
       {said?.answer === "unsure" && (
@@ -161,10 +186,12 @@ export function RuleProposalsPanel({
   const shown = p.rows.slice(page * AT_ONCE, (page + 1) * AT_ONCE);
   return (
     <div>
-      <h3>Rules you may need</h3>
+      <h3>{p.late ? "Rules still open" : "Rules you may need"}</h3>
       {p.rows.length > 0 && (
         <p className="small">
-          Nobody has said these yet. None becomes a rule unless you keep it.
+          {p.late
+            ? "The spec doesn't follow these yet. To go ahead without one, say who still decides it. If you keep one, send the spec back so that it states it."
+            : "Nobody has said these yet. None becomes a rule unless you keep it."}
           {pages > 1 && ` Showing ${shown.length} of ${p.rows.length}, the costliest first.`}
         </p>
       )}

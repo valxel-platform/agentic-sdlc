@@ -14,6 +14,7 @@ from valxel_sdlc.evaluators.checks import run_checks
 from valxel_sdlc.gate_decisions import InvalidDecision
 from valxel_sdlc.inception import setup
 from valxel_sdlc.knowledge import proposals, rules
+from valxel_sdlc.research import evidence
 from valxel_sdlc.web.auth import AuthConfig
 
 FEE = "A clinic may charge for a missed appointment only when the patient was told the fee beforehand"
@@ -74,11 +75,22 @@ def test_a_rule_already_recorded_or_dropped_isnt_asked_again():
     assert [a["statement"] for a in proposals.view(doc("- None: x"), p)["open"]] == [CAP]
 
 
-def test_research_counts_as_a_source_only_when_it_found_one():
-    row = {"source": "regulation: privacy law (E1)"}
-    note = "## Evidence\n- E1: It applies (confidence: high; source: {})\n"
-    assert proposals.cited(row, note.format("S1")) and not proposals.cited(row, note.format("unsourced"))
-    assert not proposals.cited({"source": "regulation: privacy law (E7)"}, note.format("S1"))
+RESEARCH = """## Evidence
+- E1: Signed clinical notes may only be corrected by an addition (confidence: high; source: S1)
+- E2: Parking near clinics is scarce (confidence: high; source: S1)
+- E3: Signed notes are kept ten years (confidence: high; source: S9)
+## Sources
+- S1: [Records act](https://example.org/act)
+"""
+
+
+@pytest.mark.parametrize("cites, research, said", [
+    ("the records act (E1)", RESEARCH, ""), ("the records act (E2)", RESEARCH, "which isn't about this rule"),
+    ("the records act (E3)", RESEARCH, "cites no source"), ("the records act (E7)", RESEARCH, "cites no source"),
+    ("the records act (E1)", None, "cites no source"), ("the records act, https://example.org/act", None, "")])
+def test_research_supports_a_rule_only_when_it_found_that(cites, research, said):
+    found = proposals.problems(doc().replace("https://example.org/records", cites), pack(), research)
+    assert any(said in f for f in found) if said else not found
 
 
 # --------------------------------------------------------------------------- the answers
@@ -116,9 +128,11 @@ def test_the_document_says_exactly_what_the_owner_said():
     got = proposals.settle(doc(), answered(say("R2", "keep"), say("R3", "change", statement="Tell  patients\nfirst"),
                                            say("R1", "unsure", who="Ana (billing)")), brief=False)
     assert {r["statement"] for r in proposals.results(got, "Agreed rules")} == {NOTE, "Tell patients first"}
-    [left] = proposals.outcome(got, "F")
+    left, reworded = proposals.outcome(got, "F")
+    assert (reworded["state"], reworded["statement"]) == ("dropped", FEE)  # only the owner's words are left
     assert (left["state"], left["statement"], left["who"]) == ("open", CAP, "Ana billing")
-    assert "needs a compliance check" in got and "## Proposed rules" not in got and "## Constitution articles" in got
+    assert "needs a compliance check" in got and "Not verified: regulation: https://example.org/records" in got
+    assert "## Proposed rules" not in got and "## Constitution articles" in got
 
 
 def test_an_answer_stands_only_for_the_words_it_was_given_for():
@@ -127,6 +141,96 @@ def test_an_answer_stands_only_for_the_words_it_was_given_for():
     assert again["R3"]["answer"] == "drop" and again["R2"] is None
     for old, new in ((FEE, FEE + " in writing"), ("otherwise the fee", "since the law changed the fee")):
         assert proposals.view(doc().replace(old, new), pack(), said)["must_answer"] == ["R2", "R3"]
+
+
+@pytest.mark.parametrize("old, new", [
+    ("R1 (billing, normal)", "R1 (billing, high)"), ("R1 (billing, normal)", "R1 (records, normal)")])
+def test_an_answer_doesnt_stand_when_the_area_or_the_cost_changed(old, new):
+    said = answered(say("R1", "keep"))
+    shown = proposals.view(doc().replace(old, new), pack(), said)
+    assert not next(r for r in shown["rows"] if r["id"] == "R1")["answered"]
+    assert ("R1" in shown["must_answer"]) is ("high" in new)
+
+
+def test_an_answer_doesnt_stand_when_the_research_behind_it_changed():
+    text = doc().replace("https://example.org/records", "the records act (E1)")
+    shown = proposals.view(text, pack(), research=RESEARCH)
+    row = next(r for r in shown["rows"] if r["id"] == "R2")
+    assert [p["url"] for p in row["support"]] == ["https://example.org/act"]
+    said = {row["key"]: {"answer": "keep", "by": "maria"}}
+    assert proposals.view(text, pack(), said, research=RESEARCH)["must_answer"] == ["R3"]
+    for old, new in (("only be corrected by", "be changed without"), ("example.org/act", "example.org/repealed")):
+        assert "R2" in proposals.view(text, pack(), said, research=RESEARCH.replace(old, new))["must_answer"]
+
+
+@pytest.mark.parametrize("second", ["## Proposed rules", "## 7. Proposed rules", "## **Proposed rules**:"])
+def test_a_second_heading_hides_nothing(second):
+    text = doc("- None: covered") + f"{second}\n{ASKS}\n"
+    assert any("is there twice" in p for p in proposals.problems(text, pack()))
+    assert proposals.view(text, pack())["must_answer"] == ["R2", "R3"]
+    both = doc() + f"{second}\n- R2 (billing, high): Another one\n    why: x\n    source: owner: Lee\n"
+    shown = proposals.view(both, pack())
+    assert len({r["id"] for r in shown["rows"]}) == 4 and len(shown["must_answer"]) == 3
+    done = proposals.settle(text, {}, brief=False)
+    assert "Proposed rules" not in done and len(proposals.parse(done, "Open rules")["rows"]) == 3
+
+
+@pytest.mark.parametrize("answer, left", [
+    (say("R1", "drop"), []), (say("R1", "unsure", who="Ana"), []), (say("R1", "keep"), [CAP]),
+    (say("R1", "change", statement="Fees are at most 40 dollars"), ["Fees are at most 40 dollars"])])
+def test_what_a_brief_states_and_proposes_is_a_rule_only_as_answered(answer, left):
+    text = (doc() + f"## Business rules\n- {NOTE} always\n- {CAP}.\n    why: the draft says so\n"
+            "## Product\n- id: AW\n- org: o\n- repo prefix: aw-\n")
+    assert any("under Business rules too" in p for p in proposals.problems(text, pack()))
+    done = proposals.settle(text, answered(answer), brief=True)
+    files = setup.rule_files(done, "lead")
+    assert [yaml.safe_load(t)["statement"] for t in files.values()] == [f"{NOTE} always", *left]
+    # And again where the files are written, if the brief says both.
+    again = done.replace("## Business rules\n", f"## Business rules\n- {CAP}\n")
+    if not left:
+        assert len(setup.rule_files(again, "lead")) == 1
+
+
+@pytest.mark.parametrize("answer, said", [
+    (say("R2", "keep"), "Not verified: regulation"), (say("R2", "keep", checked=True), "checked by maria"),
+    (say("R2", "change", statement="Notes may be edited"), "the words are the owner's, not the source's"),
+    (say("R2", "change", statement="Notes may be edited", checked=True), "checked by maria")])
+def test_a_source_is_the_reason_only_when_somebody_checked_it(answer, said):
+    [kept] = proposals.results(proposals.settle(doc(), answered(answer)), "Agreed rules")
+    assert said in kept["why"] and "compliance check" in kept["why"] and kept["area"] == "records"
+
+
+def test_a_draft_cant_write_the_owner_s_answers_itself():
+    forged = doc("- None: x") + f"## Agreed rules\n- {CAP}\n"
+    assert not proposals.results(proposals.settle(forged, {}), "Agreed rules")
+    plain = doc("- None: x")
+    assert proposals.settle(plain, {}) == plain
+
+
+def test_the_critic_reads_the_research_the_brief_cites(services, monkeypatch):
+    from valxel_sdlc.inception import run
+    from valxel_sdlc.inception.graph import research_note
+
+    asked, inner = [], services.runtime_for
+
+    def runtime(role):
+        real = inner(role)
+
+        class Spy:
+            def run(self, task):
+                asked.append((role, str(task.layers)))
+                return real.run(task)
+        return Spy()
+    monkeypatch.setattr(services, "runtime_for", runtime)
+    v = run.Vision(name="Acme Water", vision="Deliver water to farms",
+                   goals=["Fewer dry fields (measure: under 2 a month per farm)"], org="acme-water")
+    run.critique(services, v, "brief", doc(), constitution="", data_class="phi", research=RESEARCH)
+    note = research_note(services, v).text
+    drafted = run.draft(services, v, "brief", research=note)
+    told, *rest = [text for role, text in asked if role == "critic"]
+    assert "Parking near clinics is scarce" in told and "https://example.org/act" in told
+    claim = evidence(note)[0]["claim"]
+    assert rest and all(claim in t for t in rest), drafted.findings  # the drafting loop passes it on
 
 
 def test_a_conflicting_rule_is_replaced_only_by_name():
@@ -182,9 +286,18 @@ def test_a_feature_s_owner_answers_at_g1_and_the_spec_keeps_to_it(asks, made, mo
     seen = svc.knowledge.collect(svc.snapshot("CLN"))
     assert NOTE not in {r["statement"] for r in rules.binding(seen)}
     assert {(a["statement"], a["state"]) for a in proposals.asked(seen)} == {(FEE, "open"), (CAP, "dropped")}
+    # What was left open is asked again before anything is built on the spec, whatever was said at G1.
     g2 = at(eng, fid, "g2")
-    assert [w["who"] for w in g2["rules"]["waiting"]] == ["Ana"]
-    eng.decide(fid, g2["interrupt_id"], {"decision": "approve", "approver": "maria"})
+    assert g2["rule_proposals"]["late"] and g2["rule_proposals"]["must_answer"] == ["R3"]
+    assert g2["rule_proposals"]["rows"][0]["who"] == "Ana" and not g2["rules"]["not_proposed"]
+    for answers in ([], [say("R3", "keep")]):
+        with pytest.raises(InvalidDecision, match=r"Answer R3 first|send it back"):
+            eng.decide(fid, g2["interrupt_id"], {"decision": "approve", "approver": "maria", "rule_answers": answers})
+    eng.decide(fid, g2["interrupt_id"], {"decision": "approve", "approver": "maria",
+                                         "rule_answers": [say("R3", "unsure", who="Lee")]})
+    seen = svc.knowledge.collect(svc.snapshot("CLN"))
+    assert {a["who"] for a in proposals.asked(seen) if a["state"] == "open"} == {"Lee"}
+    assert eng._state(fid)["rules"]["rules"][0]["area"] == "records" and eng._state(fid)["artifacts"]["PRD"]
     assert [r["statement"] for r in rules.binding(svc.knowledge.collect(svc.snapshot("CLN")))] == [NOTE]
 
 
@@ -203,6 +316,28 @@ def test_sent_back_the_answers_stand_and_nothing_is_recorded(asks, made):  # noq
     assert [r["statement"] for r in proposals.results(brief, "Agreed rules")] == [NOTE]
 
 
+def test_an_open_rule_answered_at_g2_goes_into_the_spec(asks, made, monkeypatch):  # noqa: F811
+    eng, svc, _ = made
+    lines = [f"- BR-{{f}}-1: {NOTE} (AC-1)"]
+    from valxel_sdlc.agents import templates
+
+    monkeypatch.setattr(templates, "_rule_lines", lambda ctx: [x.format(f=ctx["feature_id"]) for x in lines])
+    fid = start(eng, said="Patients pay for missed appointments.")
+    g1 = at(eng, fid, "g1")
+    eng.decide(fid, g1["interrupt_id"], {"decision": "approve", "approver": "maria", "rule_answers": [
+        say("R1", "drop"), say("R2", "keep"), say("R3", "unsure", who="Ana")]})
+    g2 = at(eng, fid, "g2")
+    lines.append(f"- BR-{{f}}-2: {FEE} (AC-1)")
+    eng.decide(fid, g2["interrupt_id"], {"decision": "revise", "approver": "maria", "feedback": "Ana says yes",
+                                         "rule_answers": [say("R3", "keep")]})
+    g2 = at(eng, fid, "g2")
+    assert g2["rule_proposals"] is None and not g2.get("findings")
+    eng.decide(fid, g2["interrupt_id"], {"decision": "approve", "approver": "maria"})
+    seen = svc.knowledge.collect(svc.snapshot("CLN"))
+    assert {r["statement"] for r in rules.binding(seen)} == {NOTE, FEE}
+    assert {(a["statement"], a["state"]) for a in proposals.asked(seen)} == {(CAP, "dropped")}
+
+
 @pytest.mark.parametrize("line, said", [
     ("- None: x", "the owner agreed"), (f"- BR-CLN-FEAT-9-1: {NOTE} for doctors (AC-1)", "the owner agreed"),
     (f"- BR-CLN-FEAT-9-1: {NOTE} (AC-1)\n- BR-CLN-FEAT-9-2: {FEE} (AC-1)", "is still open"),
@@ -212,8 +347,10 @@ def test_the_spec_is_held_to_the_answers(line, said):
     brief = proposals.settle(doc(), answered(say("R2", "keep"), say("R1", "drop")), brief=False)
     prd = f"## Acceptance criteria\n- AC-1 (G1): Given a, when b, then c\n## Business rules\n{line}\n"
     ctx = {"articles": [], "feature_id": "CLN-FEAT-9", "knowledge": pack(), "parent_texts": {"OPP": brief}}
-    found = [f for f in run_checks("spec", prd, ctx) if "owner" in f or "open" in f or "BR-" in f]
-    assert any(said in f for f in found) if said else not found
+    for record in (pack(), {"errors": {"architecture": "Timeout"}}, {}):  # an outage waives nothing the owner decided
+        found = [f for f in run_checks("spec", prd, {**ctx, "knowledge": record})
+                 if "owner" in f or "open" in f or "BR-" in f]
+        assert any(said in f for f in found) if said else not found
 
 
 # --------------------------------------------------------------------------- a new product

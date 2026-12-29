@@ -300,7 +300,8 @@ def render_rule(r: dict, *, feature_id: str, capabilities: list[str], repos: lis
     """`repos`: with an owner, the others that must keep it too."""
     applies = {k: v for k, v in (("owner", owner), ("capabilities", capabilities), ("repos", repos)) if v}
     return _yaml({"id": r["id"], "status": "in_force", "statement": r["statement"],
-                  **({"why": r["why"]} if r.get("why") else {}), **({"applies_to": applies} if applies else {}),
+                  **({"why": r["why"]} if r.get("why") else {}), **({"area": r["area"]} if r.get("area") else {}),
+                  **({"applies_to": applies} if applies else {}),
                   **({"verified_by": [f"{feature_id}/{c}" for c in r["criteria"]]} if r.get("criteria") else {}),
                   **({"motivated_by": r["motivated_by"]} if r.get("motivated_by") else {}),
                   **({"feature": feature_id} if feature_id else {}), "approved": approved,

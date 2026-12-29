@@ -247,10 +247,11 @@ def rule_files(brief: str, approved_by: str, have: dict[str, dict] | None = None
     pid, have = ids(brief)["product_id"], have or {}
     stated = {" ".join(r["statement"].split()).rstrip(".") for r in have.values()}
     n = max((int(m[1]) for i in have if (m := re.fullmatch(rf"BR-{pid}-(\d+)", i))), default=0)
+    refused = {proposals.same_words(a["statement"]) for a in proposals.outcome(brief, "")}  # dropped, or still open
     new = {r["statement"].rstrip("."): r for r in proposals.results(brief, "Business rules")
-           if not r["statement"].lower().startswith("none")}
+           if not r["statement"].lower().startswith("none") and proposals.same_words(r["statement"]) not in refused}
     files = {f"rules/BR-{pid}-{k}.yaml": render_rule(
-        {"id": f"BR-{pid}-{k}", "statement": b, "why": new[b]["why"], "supersedes": new[b]["replaces"]}, feature_id="",
+        {"id": f"BR-{pid}-{k}", "statement": b, "why": new[b]["why"], "area": new[b]["area"], "supersedes": new[b]["replaces"]}, feature_id="",
         capabilities=[], repos=[], owner="product", approved={"by": approved_by, "at": _today(), "gate": "product"})
         for k, b in enumerate([b for b in new if b not in stated], n + 1)}
     for path, text in list(files.items()):  # the owner said it replaces one: that one stops holding

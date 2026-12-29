@@ -220,11 +220,12 @@ def make_gate(gate: str, services):
                 "design_review": review,
                 "rules": ({**business.view(human if human is not None and kind == "PRD" else
                                            services.artifacts.load(prd), rules_pack, state),
-                           "waiting": proposals.results(settled, proposals.OPEN)}
+                           # Express has no discovery, so nobody looked for the rules nobody had said.
+                           "not_proposed": not proposals.proposed(settled)}
                           if rules_pack and lane_id == state["product_id"] else None),
-                "rule_proposals": (proposals.view(human if human is not None else services.artifacts.load(ref),
-                                                  asked_pack, state.get("rule_answers"))
-                                   if asked_pack is not None and lane_id == state["product_id"] else None),
+                "rule_proposals": (spec_rules.asks(state, gate, human if human is not None else
+                                                   services.artifacts.load(ref) if ref else "", settled, asked_pack)
+                                   if lane_id == state["product_id"] else None),
                 # What the phase's agents had in front of them, and what was left out (ADR 0019).
                 "knowledge": at_gate(services, state, phase, PHASE_SPECS[phase].role),
                 # G6 sees each screen built in staging beside the mockup G3 approved (valxel_sdlc.screens).
@@ -352,7 +353,7 @@ def make_gate(gate: str, services):
                             **packet, "rewritten_by": hb["approver"], "preview": mine[:2000],
                             **({"rules": business.view(mine, rules_pack, state)}
                                if rules_pack and kind == "PRD" else {}),
-                            **({"rule_proposals": proposals.view(mine, asked_pack or {}, state.get("rule_answers"))}
+                            **({"rule_proposals": spec_rules.asks(state, gate, mine, settled, asked_pack)}
                                if packet["rule_proposals"] else {}),
                             "allowed": ["approve", "abort"],
                             "separation": f"{hb['approver']} rewrote this document: another approver approves it.",
@@ -389,7 +390,10 @@ def make_gate(gate: str, services):
                                     + "\n".join(f"- {f}" for f in earlier) if earlier else "")
             if answered := {k: a for r in records for k, a in (r.get("rule_answers") or {}).items()}:
                 human_update["rule_answers"] = answered  # they stand while a proposal keeps its words
-                said += "\n\n" + proposals.KEEP
+                said += "\n\n" + (proposals.KEEP if gate == "g1" else proposals.ANSWERED)
+                if settled:
+                    with_answers, _, _ = spec_rules.settle_brief(services, state, state["artifacts"]["OPP"], records, gate)
+                    human_update = spec_rules.merged(human_update, with_answers)
             return Command(goto=phase, update=human_update | {
                 "gate_decisions": records, "feedback": {phase: said}, "approvals": {gate: False},
                 "events": [event(gate, "revise", d["feedback"], approver=d["approver"], round=sent_back + 1)] + learned,
@@ -409,6 +413,10 @@ def make_gate(gate: str, services):
         if gate == "g1":
             with_answers, ref, settled_rules = spec_rules.settle_brief(services, state, ref, records)
             human_update |= with_answers
+        elif settled:  # the ones G1 left open, answered here
+            with_answers, _, settled_rules = spec_rules.settle_brief(services, state, state["artifacts"]["OPP"],
+                                                                     records, gate)
+            human_update = spec_rules.merged(human_update, with_answers)
         update: dict = human_update | {"gate_decisions": records, "approvals": {gate: True},
                                        "events": [event(gate, "approved", d["feedback"], approver=approvers,
                                                         lanes=approving), *settled_rules]}

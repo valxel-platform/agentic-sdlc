@@ -448,7 +448,8 @@ def build(app: Any, signer: SessionSigner, verifier: PersonVerifier, resource: s
 
         Ask the person first and pass their words as feedback: the decision is recorded as theirs. Where the gate has
         rule_proposals, ask about each, at most three at a time, and pass what they said in rule_answers:
-        [{id, answer: keep|change|drop|unsure, statement (change), who (unsure)}]. Never answer one for them."""
+        [{id, answer: keep|change|drop|unsure, statement (change), who (unsure), checked (true only if they say they
+        read the source and it says this)}]. Never answer one for them."""
         return await call("POST", f"/features/{feature_id}/decisions/{interrupt_id}",
                           {"decision": decision, "feedback": feedback,
                            **({"rule_answers": rule_answers} if rule_answers else {})})
