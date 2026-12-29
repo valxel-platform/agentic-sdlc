@@ -33,6 +33,10 @@ def _discovery(text: str, ctx: dict) -> list[str]:
     cap = section(text, "Capability")
     if "Extends:" not in cap and "New capability:" not in cap:
         out.append("Brief must declare 'Extends: CAP-x' or 'New capability: <why>' (VX-6)")
+    if "rules" in ((ctx.get("knowledge") or {}).get("architecture") or {}):
+        from ..knowledge.proposals import problems
+
+        out += problems(text, ctx["knowledge"])
     return out + _product_goal(text, ctx)
 
 
@@ -83,9 +87,11 @@ def _spec(text: str, ctx: dict) -> list[str]:
     out += _nfrs(text, goals)
     out += _instrumentation(text, ctx)
     if "rules" in ((ctx.get("knowledge") or {}).get("architecture") or {}):
+        from ..knowledge.proposals import unkept
         from ..knowledge.rules import problems
 
         out += problems(text, ctx["knowledge"], ctx["feature_id"])
+        out += unkept(text, (ctx.get("parent_texts") or {}).get("OPP", ""))
     return out
 
 

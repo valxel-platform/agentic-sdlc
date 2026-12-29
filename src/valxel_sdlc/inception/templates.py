@@ -55,6 +55,7 @@ def brief(v: Vision, ctx: dict) -> str:
         "", "## Business rules", *([f"- {c}" for c in v.constraints if c not in {x.removeprefix("- ") for x in comp}
                                     and re.search(r"\b(must|only|at most|never)\b", c, re.I)]
                                    or ["- None: the vision states none"]),
+        "", "## Proposed rules", "- None: nothing here needs a rule beyond the ones the vision states",
         "", "## Scope", "- The first year covers the goals above, for the users above",
         "", "## Scale", "- launch: 50 customers", "- year one: 500 customers",
         "- busy hour: 3 times the daily average, over a 10-hour day", "- where: the country the vision names",

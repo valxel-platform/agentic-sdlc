@@ -713,6 +713,22 @@ to; one that names no repo applies to the whole product.
   recorded until it is fixed.
 - A hotfix sets no rules. A new product's first ones come from its brief.
 
+**Rules nobody has said yet.** An owner rarely knows every rule a product needs. So the brief of a new product, and each
+feature's discovery, propose them under `## Proposed rules`: the rule, what goes wrong without it, and where it comes
+from (a regulation, a network or partner, common practice, or the owner's own words). One that somebody else requires
+has to give a link or the research that found it.
+
+- **The owner answers at the brief gate, or at G1**, three at a time, the costliest first: keep it, change its words,
+  say it isn't a rule here, or name who should decide. Nothing is chosen for them. Approving needs an answer to every
+  one marked costly; any other left out stays open.
+- **The tool writes the answers into the document**, in exactly those words, with no agent in between. A spec has to
+  state each agreed rule word for word, and can't use an open or a dropped one. They still become rules only at the product gate or
+  G2, like any other.
+- **Open and dropped ones are remembered.** Later gates list what is still open, and agents don't propose a dropped one
+  again. An answer given before the document was sent back stands while the proposal keeps its words, reason and source.
+- A link is checked to be there, not to be right: the critic judges whether it supports the rule, and a rule from a
+  regulation is recorded as needing a compliance check.
+
 **What agents get.** Every design and build agent's prompt carries the business rules and
 terms, the accepted decisions, the current API versions and operations, live and in-flight capabilities, and the overview, bounded
 in size with rules first. Design knowledge is read at the governance repo's current head, not

@@ -17,6 +17,7 @@ from ..agents import structured, untrusted
 from ..agents.context import load_skill, persona
 from ..evaluators.critic import judge, stub_verdict
 from ..gateway import CallTags, PromptLayers
+from ..knowledge import proposals
 from ..resources import load_catalog, read_catalog, summary
 from ..runtime import AgentTask
 from . import DOCS, ENVIRONMENTS, KIND, ROLE, SKILLS, STRICTEST, Vision, checks, formats, rubrics, templates
@@ -57,6 +58,14 @@ def platform(services) -> dict:
     return {"constitution": constitution, "catalog": catalog, "sha": sha, "capacity": sizing}
 
 
+def record_of(services, vision: Vision) -> dict:
+    """An existing product's rules, and what its owner was asked about before; {} for a new one."""
+    kn = getattr(services, "knowledge", None)
+    if not (vision.existing and vision.product_id) or kn is None:
+        return {}
+    return kn.collect(services.snapshot(vision.product_id), only=("architecture", "capabilities", "features"))
+
+
 def existing_context(services, vision: Vision) -> str:
     """For an existing product: what it is today, its repos and the decisions already made."""
     from ..knowledge import design_knowledge, selector
@@ -86,6 +95,8 @@ def context_for(services, vision: Vision, doc: str, *, brief: str = "", architec
            "brief": brief if doc == "architecture" else "", "capacity_platform": plat.get("capacity")}
     if vision.existing and vision.product_id:
         ctx["product_id"] = vision.product_id
+        if doc == "brief":
+            ctx["knowledge"] = record_of(services, vision)
         if doc == "architecture":  # outside the try: an unreadable record must never pass for an empty one
             from .setup import recorded_decisions
 
@@ -134,6 +145,8 @@ def write(services, vision: Vision, doc: str, ctx: dict, *, parents: dict[str, s
         tail.append("The first initiative is the thin working version: sign-in, one end-to-end path through the "
                     "components, and the deployment pipeline, deployed to dev.")
     tail.append(formats.contract(doc))
+    if doc == "brief" and (before := proposals.guide(ctx.get("knowledge") or {})):
+        tail.append(before)
     if feedback:
         tail.append("Fix these findings from the checks and the critic:\n" + "\n".join(f"- {f}" for f in feedback))
     if previous:

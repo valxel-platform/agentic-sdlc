@@ -3,10 +3,12 @@ for the product's other features, and recorded in the product's repo after relea
 
 from __future__ import annotations
 
+from typing import Any
+
 from .. import profiles
 from ..agents.parse import parse_affected_repos
 from ..graph_events import event, now
-from ..knowledge import owners
+from ..knowledge import owners, proposals
 from ..knowledge import rules as business
 from ..knowledge.writeback import record_rules
 from ..records import merge_now
@@ -22,6 +24,37 @@ def rules_gate(state) -> str:
 def rules_record(services, snap) -> dict:
     kn = getattr(services, "knowledge", None)
     return kn.collect(snap, only=("architecture", "capabilities", "features")) if kn is not None else {}
+
+
+def settle_brief(services, state, ref, records: list) -> tuple[dict, Any, list[dict]]:
+    """G1 approved the brief: it now says what the owner answered about each proposed rule, and what waits or was
+    dropped is remembered for the product's next features. The state to update, the brief, and its events."""
+    if not ref:
+        return {}, ref, []
+    text, said = services.artifacts.load(ref), answers_in(state, records)
+    done = proposals.settle(text, said, brief=False)
+    if done == text:
+        return {}, ref, []
+    from .routing import human_artifact
+
+    update = human_artifact(services, state, "discovery", done)
+    fid, left = state["feature_id"], proposals.outcome(done, state["feature_id"])
+    if left:
+        services.catalog.register({"id": f"ASKED-{fid}", "product_id": state["product_id"], "name": state["title"],
+                                   "status": "rules", "feature": fid, "rules": [], "terms": [], "asked": left})
+    agreed = [r["statement"] for r in proposals.results(done, proposals.AGREED)]
+    counts = ", ".join(f"{sum(1 for a in left if a['state'] == s)} {s}" for s in ("open", "dropped"))
+    who = ", ".join(dict.fromkeys(a["by"] for a in said.values() if a.get("by")))
+    return update, update["artifacts"]["OPP"], [event("g1", "rules_answered", "; ".join(
+        [f"{len(agreed)} agreed, {counts}", *agreed])[:1000], approver=who)]
+
+
+def answers_in(state, records: list) -> dict:
+    """The owner's answers so far: earlier rounds', then this one's."""
+    out = dict(state.get("rule_answers") or {})
+    for r in records:
+        out |= r.get("rule_answers") or {}
+    return out
 
 
 def for_gate(services, state, pack: dict, gate: str, records: list, ref) -> tuple[dict, list[dict]]:
@@ -79,7 +112,7 @@ def approve_rules(services, state, pack: dict, ref: dict, gate: str, approvers: 
 def carry_rules(services, state, approved: dict, hld: str = "") -> None:
     """In the catalog as approved, or withdrawn when nothing is. A feature that never had any gets no entry."""
     fid, some = state["feature_id"], bool(approved.get("rules") or approved.get("terms"))
-    if not some and not any(e["feature"] == fid for e in services.catalog.rules(state["product_id"])):
+    if not some and not any(e["id"] == f"RULES-{fid}" for e in services.catalog.rules(state["product_id"])):
         return
     repos = [r["name"] for r in parse_affected_repos(hld)]
     kept = approved.get("owners") or {}

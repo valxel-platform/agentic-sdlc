@@ -24,6 +24,7 @@ from datetime import datetime, timezone
 
 import yaml
 
+from ..knowledge import proposals
 from ..outcomes import stub_from_measure
 from ..roadmap.record import render_initiative
 from . import Vision, formats
@@ -209,8 +210,9 @@ def recorded_rules(services, product_id: str) -> dict[str, dict]:
 
     gov, src = services.settings.entry(product_id).governance, services.governance.source
     sha = src.resolve(gov.org, gov.repo, gov.ref)
-    return {r["id"]: r for path in src.list(gov.org, gov.repo, "rules", sha) if path.endswith((".yaml", ".yml"))
-            for r in [parse_rule(src.read(gov.org, gov.repo, path, sha) or "", path)]}
+    texts = {path: src.read(gov.org, gov.repo, path, sha) or ""
+             for path in src.list(gov.org, gov.repo, "rules", sha) if path.endswith((".yaml", ".yml"))}
+    return {r["id"]: {**r, "text": text} for path, text in texts.items() for r in [parse_rule(text, path)]}
 
 
 def decision_clashes(services, vision: Vision, architecture: str) -> list[str]:
@@ -240,16 +242,21 @@ def decision_files(architecture: str) -> dict[str, str]:
 
 def rule_files(brief: str, approved_by: str, have: dict[str, dict] | None = None) -> dict[str, str]:
     """The rules the brief states, as BR-<product id>-<n>, numbered after the ones the product has (`have`)."""
-    from ..knowledge.rules import render_rule
+    from ..knowledge.rules import mark_superseded, parse_rule, render_rule
 
     pid, have = ids(brief)["product_id"], have or {}
     stated = {" ".join(r["statement"].split()).rstrip(".") for r in have.values()}
     n = max((int(m[1]) for i in have if (m := re.fullmatch(rf"BR-{pid}-(\d+)", i))), default=0)
-    new = [b.rstrip(".") for b in formats.bullets(brief, "Business rules") if not b.lower().startswith("none")]
-    return {f"rules/BR-{pid}-{k}.yaml": render_rule(
-        {"id": f"BR-{pid}-{k}", "statement": b}, feature_id="", capabilities=[], repos=[],
-        approved={"by": approved_by, "at": _today(), "gate": "product"})
-        for k, b in enumerate([b for b in dict.fromkeys(new) if b not in stated], n + 1)}
+    new = {r["statement"].rstrip("."): r for r in proposals.results(brief, "Business rules")
+           if not r["statement"].lower().startswith("none")}
+    files = {f"rules/BR-{pid}-{k}.yaml": render_rule(
+        {"id": f"BR-{pid}-{k}", "statement": b, "why": new[b]["why"], "supersedes": new[b]["replaces"]}, feature_id="",
+        capabilities=[], repos=[], owner="product", approved={"by": approved_by, "at": _today(), "gate": "product"})
+        for k, b in enumerate([b for b in new if b not in stated], n + 1)}
+    for path, text in list(files.items()):  # the owner said it replaces one: that one stops holding
+        for old in (have[i] for i in parse_rule(text, path)["supersedes"] if i in have):
+            files[old["path"]] = mark_superseded(old["text"], path.rsplit("/", 1)[-1].removesuffix(".yaml"))
+    return files
 
 
 def overview_md(vision: Vision, architecture: str) -> str:

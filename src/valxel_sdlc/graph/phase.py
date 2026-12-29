@@ -457,6 +457,10 @@ def document_tail(phase: str, ctx: dict, previous: str = "") -> str:
                         + (f"\nThe feature's initiative serves {ctx['initiative_goal']}." if ctx.get("initiative_goal") else ""))
         else:
             tail.append("The product has no goals in roadmap/goals.yaml yet: write '- None: <why>' under Product goal.")
+    if phase == "discovery":
+        from ..knowledge.proposals import guide
+
+        tail.append(guide(ctx.get("knowledge") or {}))
     if ctx.get("feedback"):
         tail.append(f"Human feedback to address: {ctx['feedback']}")
     if ctx.get("prior_findings"):
