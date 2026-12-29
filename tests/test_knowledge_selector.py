@@ -55,13 +55,16 @@ def test_what_the_request_is_about_is_shown_however_large_the_record_gets(n):
         assert f"Left out for space ({len(sel.left_out)}" in sel.text
 
 
-@pytest.mark.parametrize("budget", [2500, 4000, 12000])
-def test_decisions_that_bind_the_repos_keep_at_least_their_title(budget):
+@pytest.mark.parametrize(("budget", "fits"), [(2500, False), (4000, False), (12000, True)])
+def test_what_binds_is_given_in_full_or_the_work_stops(budget, fits):
     bound = [{**a, "title": f"Bound {a['id']}"} for a in noise(20, repos=(API,))]
     p = pack(noise(300)[20:] + bound, {API: {"title": "Intake", "version": "1.0.0", "operations": ["GET /a"]}})
     sel = select(p, {**REFUNDS, "repos": [API], "changing": [API]}, "coder", budget)
     assert {a["id"] for a in bound} | {API} <= ids(sel)
-    assert all(a["title"] in sel.text for a in bound) and len(sel.text) <= budget and not sel.unresolved
+    assert all(a["title"] in sel.text for a in bound) and len(sel.text) <= budget
+    assert sel.unresolved is not fits  # a title isn't enough to follow a decision by
+    assert not fits or {a["id"] for a in bound} <= ids(sel, full=True)
+    assert not {x["id"] for x in sel.shown} & {a["id"] for a in noise(300)[20:]}  # with room left or not
 
 
 def test_when_even_the_titles_do_not_fit_it_says_so():
@@ -69,7 +72,7 @@ def test_when_even_the_titles_do_not_fit_it_says_so():
     assert sel.unresolved and len(sel.shown) == 200  # never part of them
     # A decision that names no repo is the whole product's, and an old, superseded one binds nobody.
     whole = select(pack([adr("ADR-1", repos=()), adr("ADR-2", status="superseded", superseded_by="ADR-1")]),
-                   {**REFUNDS, "repos": [API]}, "coder", 400)
+                   {**REFUNDS, "repos": [API]}, "coder", 600)
     assert whole.unresolved is False and "ADR-1" in ids(whole) and "ADR-2" not in ids(whole, full=True)
 
 
@@ -244,7 +247,7 @@ def test_the_prompt_the_store_and_the_gate_agree_under_a_long_product_context(tm
         given = [p for ph, r, p in prompts if (ph, r) == (row["phase"], row["role"])]
         for s in row["shown"]:
             if s["kind"] in ("decision", "feature", "incident", "capability"):
-                assert given and all(f"- {s['id']} (" in p for p in given), (row["role"], s)
+                assert any(f"- {s['id']} (" in p for p in given), (row["role"], s)  # each task has its own
     assert g4["knowledge"]["shown"] == len(next(r for r in rows if r["role"] == "architect")["shown"])
     cap = svc.settings.context_caps["L4"]
     selected = [p for _, r, p in prompts if "# Existing design" in p]
@@ -321,7 +324,7 @@ def test_ops_sees_the_component_s_record(tmp_path, gov_root):  # noqa: F811
 
 ROW = {"product_id": "CLN", "feature_id": "CLN-FEAT-1", "phase": "plan", "role": "planner", "task": "", "commit": "abc",
        "shown": [{"id": "ADR-1", "kind": "decision", "full": False}], "left_out": [{"id": "F-1", "kind": "feature"}],
-       "unread": ["incidents"]}
+       "unread": ["incidents"], "outside": [{"id": "BR-1", "kind": "rule"}]}
 
 
 def test_the_gate_counts_only_the_runs_whose_work_stands():
@@ -330,11 +333,13 @@ def test_the_gate_counts_only_the_runs_whose_work_stands():
     store = InMemorySelectionStore()
     store.add({**ROW, "budget": {"run": "one"}})
     store.add({**ROW, "shown": [{"id": "ADR-1", "kind": "decision", "full": True}], "left_out": [],
+               "outside": [{"id": "BR-1", "kind": "rule"}, {"id": "ADR-1", "kind": "decision"}],
                "budget": {"run": "two"}})
     svc = SimpleNamespace(knowledge_selections=store)
     state = {"feature_id": "CLN-FEAT-1", "knowledge_read": {"plan": {"runs": ["two"], "unread": []}, "spec": {}}}
     assert ks.at_gate(svc, state, "plan", "planner") == {
-        "shown": 1, "left_out": [], "titles_only": [], "unread": [], "must_accept": []}
+        "shown": 1, "left_out": [], "outside": [{"kind": "rule", "id": "BR-1"}],
+        "titles_only": [], "unread": [], "must_accept": []}
     assert ks.at_gate(svc, state, "spec", "spec") is None  # the selector was off
 
 

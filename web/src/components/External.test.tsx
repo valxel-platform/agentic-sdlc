@@ -410,6 +410,7 @@ describe("KnowledgePanel", () => {
           shown: 12,
           titles_only: ["ADR-7"],
           left_out: [{ kind: "feature", id: "FEAT-3" }],
+          outside: [{ kind: "rule", id: "BR-9" }],
           unread: ["incidents"],
           must_accept: ["incidents"],
         }}
@@ -418,6 +419,7 @@ describe("KnowledgePanel", () => {
     expect(screen.getByText(/shown 12 records from this product; 1 left out/)).toBeInTheDocument();
     expect(screen.getByText(/By title only: ADR-7/)).toBeInTheDocument();
     expect(screen.getByText(/FEAT-3/)).toBeInTheDocument();
+    expect(screen.getByText(/About other components.*BR-9/)).toBeInTheDocument();
     expect(
       screen.getByText(/worked without: incidents\. Approving needs you to accept that/),
     ).toBeInTheDocument();

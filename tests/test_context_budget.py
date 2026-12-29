@@ -25,7 +25,7 @@ def adaptive(svc, *, window=1_000_000, share=0.05, roles=ROLES):
     s.prices = {**s.prices, "qwen3-coder": (0, 0, 0), "gpt-5.4-2026-03-05": (2, 10, 0.2)}
 
 
-def big_record(svc, n=400, repos=()):
+def big_record(svc, n=400, repos=("acme-clinic/cln-archive",)):
     """More decisions than any budget here holds."""
     inner = svc.knowledge.collect
 
@@ -177,13 +177,15 @@ def test_the_prompt_the_row_the_critic_and_the_gate_agree(ready):
     assert set(row["budget"]) == {"l4", "initial", "effective", "used", "extra", "window", "held_by", "run"}
 
 
-def test_what_binds_may_take_the_role_s_whole_limit_and_no_more(ready):
-    _, svc = ready
+def test_what_binds_may_take_the_role_s_whole_limit_and_no_more(tmp_path, gov_root):  # noqa: F811
+    _, svc = make(tmp_path, gov_root)
+    turn_on(svc)
+    big_record(svc, n=60, repos=())
     ctx = ctx_of(svc, knowledge_task={"id": "T-1", "repo": "acme-clinic/cln-intake-api", "title": "x"})
-    assert for_agent(svc, ctx, "coder").unresolved  # 12,000 characters don't hold 400 titles
+    assert for_agent(svc, ctx, "coder").unresolved  # 12,000 characters don't hold 60 decisions
     adaptive(svc, roles={"coder": RoleLimit(l4=16000, knowledge=9000)})
     sel = for_agent(svc, ctx, "coder")
-    assert not sel.unresolved and len([s for s in sel.shown if s["kind"] == "decision"]) >= 400
+    assert not sel.unresolved and len([s for s in sel.shown if s["kind"] == "decision" and s["full"]]) >= 60
     adaptive(svc, roles={"coder": RoleLimit(l4=16000, knowledge=3500)})
     assert for_agent(svc, ctx, "coder").unresolved
 
@@ -302,10 +304,12 @@ def test_work_that_stands_keeps_what_it_was_done_without():
     assert read_by(svc, {"knowledge": UNREAD}) == {}
 
 
-def test_the_row_says_what_was_allocated_at_first_and_in_the_end(ready):
+def test_the_row_says_what_was_allocated_at_first_and_in_the_end(tmp_path, gov_root):  # noqa: F811
     from valxel_sdlc.agent_calls import call_agent
 
-    _, svc = ready
+    _, svc = make(tmp_path, gov_root)
+    turn_on(svc)
+    big_record(svc, n=60, repos=("acme-clinic/cln-intake-api",))
     adaptive(svc)
     long_context(svc, "x" * 120000)
     kw = {"budget_remaining_usd": 50.0, "governance": None}
@@ -331,7 +335,7 @@ def until_gate_accepting(eng, fid, gate):
 def test_sending_it_back_needs_no_acceptance(ready):
     eng, svc = ready
     inner = svc.knowledge.collect
-    svc.knowledge.collect = lambda snap, **only: {**inner(snap), "architecture": {}, "errors": {"architecture": "x"}}
+    svc.knowledge.collect = lambda snap, **only: {**inner(snap), "contracts": {}, "errors": {"contracts": "x"}}
     fid = eng.start(product_id="CLN", title="Consent capture at intake")["feature_id"]
     p = next(x for x in eng.pending(fid) if x["type"] == "gate")
     while not (p.get("knowledge") or {}).get("must_accept"):

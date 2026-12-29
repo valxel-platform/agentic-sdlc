@@ -300,6 +300,11 @@ export function KnowledgePanel({ knowledge: k }: { knowledge: KnowledgeShown }) 
             ))}
           </ul>
         )}
+        {(k.outside ?? []).length > 0 && (
+          <p className="small">
+            About other components, or not for these agents: {(k.outside ?? []).map((r) => r.id).join(", ")}
+          </p>
+        )}
       </details>
     </div>
   );
