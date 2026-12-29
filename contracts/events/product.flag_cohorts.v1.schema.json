@@ -1,9 +1,9 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.valxel.dev/events/valxel.flag_cohorts.v1.schema.json",
+  "$id": "https://schemas.valxel.dev/events/product.flag_cohorts.v1.schema.json",
   "x-version": "1.0.0",
-  "title": "valxel.flag_cohorts v1",
-  "description": "A flag-cohort summary line's JSON, after the `valxel.flag_cohorts ` marker: for one flag, the requests that evaluated it with the flag on and with it off, how many failed, how many were slow, and the goal events each side recorded. The Valxel SDLC (ops/cohorts.py) sums these to stop a gradual release that hurts the users who have the feature. Counts only. `source` is set when the BFF relays a web or mobile app's counts. The Valxel SDLC owns this file (agentic-sdlc standard_files/contracts) and keeps every repo's copy at contracts/events/ in step with it; a change a producer could fail is v2.",
+  "title": "product.flag_cohorts v1",
+  "description": "A flag-cohort summary line's JSON, after the `product.flag_cohorts ` marker: for one flag, the requests that evaluated it with the flag on and with it off, how many failed, how many were slow, and the goal events each side recorded. The Valxel SDLC (ops/cohorts.py) sums these to stop a gradual release that hurts the users who have the feature. Counts only. `source` is set when the BFF relays a web or mobile app's counts. The Valxel SDLC owns this file (agentic-sdlc standard_files/contracts) and keeps every repo's copy at contracts/events/ in step with it; a change a producer could fail is v2.",
   "type": "object",
   "additionalProperties": false,
   "required": ["flag", "on", "off"],

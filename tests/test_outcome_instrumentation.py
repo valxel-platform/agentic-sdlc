@@ -127,7 +127,7 @@ def test_the_coder_is_told_and_held_to_it():
 def test_summary_lines_are_counted():
     entries = [("cln-intake-api", ins.line({"checkin_completed": 3})),
                ("cln-intake-api", '{"message": "' + ins.line({"checkin_completed": 2}).replace('"', '\\"') + '"}'),
-               ("cln-intake-api", "valxel.flag_cohorts {\"flag\": \"x\"}")]
+               ("cln-intake-api", "product.flag_cohorts {\"flag\": \"x\"}")]
     assert ins.parse_counts(entries) == {"checkin_completed": 5}
 
 

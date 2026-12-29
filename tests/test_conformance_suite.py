@@ -22,7 +22,8 @@ def post(url, body):
                            headers={"content-type": "application/json"}), timeout=5).read()
 class H(BaseHTTPRequestHandler):
     def do_GET(self):
-        out = b"ok" if self.path == "/healthz" else (b"# TYPE valxel_events_total counter\n" if GOOD else b"")
+        good = b'emr_api_events_total{event="checkin_completed"} 1\n'
+        out = b"ok" if self.path == "/healthz" else (good if GOOD else b"")
         self.send_response(200); self.end_headers(); self.wfile.write(out)
     def do_POST(self):
         auth = self.headers.get("authorization", "")

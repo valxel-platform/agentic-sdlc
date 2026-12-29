@@ -8,7 +8,7 @@ from valxel_sdlc import reconcile
 
 from test_datasets import notes
 
-LINE = "valxel.datasets"
+LINE = "product.datasets"
 
 
 def entries(*rows):
@@ -125,7 +125,7 @@ def test_the_staging_check_reads_pull_runs_for_the_designs_pull_sources():
     assert reconcile.describe(ok) == "All 1 datasets and 1 pull sources reconcile in staging"
 
 
-TRANSFORM_LINE = "valxel.transform.run"
+TRANSFORM_LINE = "product.transform.run"
 
 
 def run_line(component, **rec):

@@ -207,8 +207,8 @@ from valxel_sdlc.ops import paging  # noqa: E402
 def test_the_summary_lines_add_up_and_the_test_is_conservative():
     f = "cln.f"
     lines = [cohorts.line(f, (100, 1), (900, 4)), cohorts.line(f, (120, 0), (880, 5)), cohorts.line("other", (5, 5), (5, 0)),
-             '{"message": "valxel.flag_cohorts {\\"flag\\": \\"cln.f\\", \\"on\\": {\\"requests\\": 10, \\"errors\\": 0}, '
-             '\\"off\\": {\\"requests\\": 10, \\"errors\\": 0}}"}', "unrelated", "valxel.flag_cohorts {not json"]
+             '{"message": "product.flag_cohorts {\\"flag\\": \\"cln.f\\", \\"on\\": {\\"requests\\": 10, \\"errors\\": 0}, '
+             '\\"off\\": {\\"requests\\": 10, \\"errors\\": 0}}"}', "unrelated", "product.flag_cohorts {not json"]
     got = cohorts.parse(lines, [f])[f]
     assert got == {"on": {"requests": 230, "errors": 1, "slow": 0, "events": {}},
                    "off": {"requests": 1790, "errors": 9, "slow": 0, "events": {}}, "lines": 3, "timed": 0}

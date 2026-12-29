@@ -142,7 +142,8 @@ def test_the_files_hold_the_plan_the_dashboard_and_the_rules():
     assert any(f'http_server_requests_seconds_count{{{sel}, outcome="SERVER_ERROR"}}' in e for e in exprs)
     assert any('spring_kafka_listener_seconds_count{component="farm-sync-worker", environment="$environment", '
                'error!="none"}' in e for e in exprs)
-    assert any("valxel_events_total" in e for e in exprs) and any("worker_dead_lettered_total" in e for e in exprs)
+    assert any("farm_field_api_events_total" in e for e in exprs)
+    assert any("worker_dead_lettered_total" in e for e in exprs)
     gone = ("http_server_request_duration", "messaging_process", "kube_", "job=")
     assert not any(n in e for e in exprs for n in gone)
     # Every panel reads the plane chosen at the top: the platform refuses any other data source.

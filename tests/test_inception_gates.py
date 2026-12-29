@@ -79,7 +79,7 @@ def test_two_gates_then_setup_opens_the_pull_requests(client, engine, services, 
     assert {"product.yaml", "constitution.md", "roadmap/goals.yaml", "roadmap/initiatives/AW-INI-1.md",
             "architecture/product-architecture.md", "runtime/capacity.yaml"} <= files
     # Its own contracts, starting from the platform's: the product changes them from here on.
-    assert {"contracts/events/valxel.events.v1.schema.json", "contracts/events/valxel.flag_cohorts.v1.schema.json"} <= files
+    assert {"contracts/events/product.events.v1.schema.json", "contracts/events/product.flag_cohorts.v1.schema.json"} <= files
     registry = gh.files[("valxel-platform/sdlc-register", "valxel/register-aw", "registry.yaml")]
     assert "AW: { kind: product, org: acme-water, repo: aw-governance" in registry
     assert [st["step"] for st in s["steps"]] == ["governance_repo", "security_repo", "governance_pr", "registry_pr",

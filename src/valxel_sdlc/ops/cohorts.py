@@ -5,7 +5,7 @@ errors are a small share of the component's. So the backend templates count, per
 requests that evaluated it and how many of them failed (a 5xx or an unhandled exception), apart
 for users who got it on and users who got it off, and log one line per flag a minute:
 
-    valxel.flag_cohorts {"flag": "cln.cln-feat-3.kiosk", "on": {"requests": 40, "errors": 0},
+    product.flag_cohorts {"flag": "cln.cln-feat-3.kiosk", "on": {"requests": 40, "errors": 0},
                          "off": {"requests": 760, "errors": 2}}
 
 The tool sums those lines (OpenChoreo's log query, across the product's whole project, so a
@@ -24,7 +24,7 @@ can: each line also says how many requests were slow, slower than the component'
 being slow more often, by the same test and bar, stops the release too. A share of slow requests
 over 5% means the 95th percentile is over the budget; the step's history says so.
 
-    valxel.flag_cohorts {"flag": "...", "on": {"requests": 40, "errors": 0, "slow": 3}, ...}
+    product.flag_cohorts {"flag": "...", "on": {"requests": 40, "errors": 0, "slow": 3}, ...}
 
 A feature with no such lines (UI only, or a component on an older template) falls back to time
 alone, and the step's history says so.
@@ -33,7 +33,7 @@ The feature's goal events (outcome loop, step 4) ride on the same lines, per sid
 also say whether users with it on do the things its goal counts more or less often. That is
 reported on each step and never stops the release: a flat goal is a person's call.
 
-    valxel.flag_cohorts {"flag": "...", "on": {"requests": 40, "errors": 0, "events": {"checkin_completed": 9}},
+    product.flag_cohorts {"flag": "...", "on": {"requests": 40, "errors": 0, "events": {"checkin_completed": 9}},
                          "off": {"requests": 760, "errors": 2, "events": {"checkin_completed": 120}}}
 """
 
@@ -44,7 +44,7 @@ import math
 from datetime import datetime, timedelta, timezone
 from typing import Callable
 
-MARKER = "valxel.flag_cohorts"
+MARKER = "product.flag_cohorts"
 DEFAULTS = {"min_requests": 200, "z": 3.0, "min_increase": 0.005, "relative": 1.25}
 
 

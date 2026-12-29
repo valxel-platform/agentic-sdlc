@@ -151,13 +151,10 @@ PANELS = {
                       "sum by (outcome) (rate(worker_events_total{{{sel}}}[5m]))", "ops"),
     "dead-letters": ("Events parked on the dead-letter topic",
                      "sum by (topic) (increase(worker_dead_lettered_total{{{sel}}}[1h]))", "short"),
-    # ADR 0013: a component's own names, and the legacy ones for a component not yet upgraded.
     "dataset-events": ("Events read, by dataset and outcome",
-                       "sum by (dataset, outcome) (rate({{__name__=~\"{prefix}_dataset_events_total|"
-                       "reporting_dataset_events_total|valxel_dataset_events_total\", {sel}}}[5m]))", "ops"),
+                       "sum by (dataset, outcome) (rate({prefix}_dataset_events_total{{{sel}}}[5m]))", "ops"),
     "product-events": ("Product events (the goals' counts)",
-                       "sum by (event) (increase({{__name__=~\"{prefix}_events_total|valxel_events_total\", "
-                       "{sel}}}[1h]))", "short"),
+                       "sum by (event) (increase({prefix}_events_total{{{sel}}}[1h]))", "short"),
 }
 _COUNT_METRIC = {"http": "http_server_requests_seconds_count", "messaging": "spring_kafka_listener_seconds_count"}
 
@@ -436,14 +433,6 @@ def _sli(q: dict, *, sel: str, component: str, window: str, budget_ms: int, nati
     return {"total": q["total"].format(**args), "bad": q["bad"].format(**args), "fast": fast.format(**args)}
 
 
-def _prefix(component: str) -> str:
-    """The component's metric prefix; for one approved before the rule, its legacy names only."""
-    try:
-        return metric_prefix(component)
-    except ValueError:
-        return "valxel"
-
-
 def _template(catalog: dict, p: dict) -> dict:
     return p.get("draft_template") or (catalog.get("templates") or {}).get(p["template"]) or {}
 
@@ -461,7 +450,7 @@ def dashboard(product_id: str, plan: dict, catalog: dict, *, native: bool = Fals
         panels.append({"type": "row", "title": f"{comp} ({p['template']} v{p['version']})", "id": pid,
                        "gridPos": {"h": 1, "w": 24, "x": 0, "y": y}, "collapsed": False})
         pid, y = pid + 1, y + 1
-        fill = {"component": comp, "sel": sel, "prefix": _prefix(comp),
+        fill = {"component": comp, "sel": sel, "prefix": metric_prefix(comp),
                 "budget": f"{1 - p['availability_pct'] / 100:.6g}",
                 "count_metric": _COUNT_METRIC.get(t.get("sli", ""), "")}
         if q:

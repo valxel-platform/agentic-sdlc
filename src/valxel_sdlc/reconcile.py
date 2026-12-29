@@ -21,11 +21,11 @@ went (counts only):
 For each source the HLD's Integrations line approves: a record parked (it broke its contract or
 its handler) or a source that ran in staging and never succeeded holds the release. A source that
 didn't run in staging isn't exercised, as for a dataset nobody published. What a pull published
-reaches the valxel.datasets reconciliation above like any producer's events.
+reaches the product.datasets reconciliation above like any producer's events.
 
 Transforms (the HLD's Pipelines section) log one line per run:
 
-    valxel.transform.run {"component":"emr-transform","published":true,"tests":{"passed":9,"failed":0},
+    product.transform.run {"component":"emr-transform","published":true,"tests":{"passed":9,"failed":0},
                           "control_totals":3,"classes_ok":true,...}
 
 A transform that ran in staging and never published, or any run whose data-class check failed (a
@@ -40,25 +40,23 @@ import json
 from .outcomes.instrumentation import _since
 
 MARKER = "product.datasets"
-LEGACY = "valxel.datasets"  # ADR 0013: read both generations until no component emits the old one
 PULLS = "valxel.pulls"
-TRANSFORMS = "valxel.transform.run"
+TRANSFORMS = "product.transform.run"
 RECEIVED = ("applied", "duplicate", "skipped", "parked")
 
 
 def parse(entries, marker: str = MARKER) -> dict[str, dict[str, dict[str, int]]]:
     """[(component, line)] -> component -> dataset (or pull source) -> outcome -> count, summed."""
     out: dict[str, dict[str, dict[str, int]]] = {}
-    markers = (MARKER, LEGACY) if marker == MARKER else (marker,)
     for component, text in entries:
-        found = next((m for m in markers if m in text), "")
-        if not found:
+        i = text.find(marker)
+        if i < 0:
             continue
         try:
-            rec = json.loads(text[text.find(found) + len(found):].strip())
+            rec = json.loads(text[i + len(marker):].strip())
         except ValueError:
             try:
-                rec = json.loads(json.loads(text).get("message", "").split(found, 1)[1].strip())
+                rec = json.loads(json.loads(text).get("message", "").split(marker, 1)[1].strip())
             except (ValueError, AttributeError, IndexError, TypeError):
                 continue
         if not isinstance(rec, dict):
@@ -196,9 +194,7 @@ def staging_check(services, state: dict, contracts: list[dict], environment: str
                                 project=rt.get("openchoreo_project") or "", environment=environment,
                                 since=_since(state), until=until, phrase=phrase)
 
-        # Each line counts once, under the marker it carries, whatever a source returns for a phrase.
-        entries = [e for m in (MARKER, LEGACY) for e in read(m)
-                   if next((x for x in (MARKER, LEGACY) if x in e[1]), "") == m] if contracts else []
+        entries = read(MARKER) if contracts else []
         pulled = read(PULLS) if pulls else []
         ran = read(TRANSFORMS) if transforms else []
     except Exception as exc:  # noqa: BLE001 - reported at G6, not a failure of the feature

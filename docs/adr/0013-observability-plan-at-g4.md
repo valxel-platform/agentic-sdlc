@@ -159,8 +159,7 @@ through this one mapping. A shared query that hard-codes a single metric name wo
 other component's data. The tool writes the prefix into the new repo as a literal: a template
 carries its own prefix (`template_job`) in a file its `.valxel/identity` lists, and provisioning
 replaces it with the component's, as it does the name; the component's code reads that literal and
-never derives one. A component whose id predates the rule and can't be a prefix keeps the legacy
-names until it is renamed. Below, `<c>` stands for the prefix.
+never derives one. Below, `<c>` stands for the prefix.
 
 **Naming rules.** Names are the Prometheus names the queries read; Java templates publish the
 dotted Micrometer name (`<c>.dead_lettered` is `<c>_dead_lettered_total`). Units are seconds and
@@ -275,26 +274,18 @@ read-only production check (O10) is the check: G4 records one public HTTPS GET r
 environment, never from CI (decided 2026-12-28). Its outcomes are metrics in the plane, a missed run
 raises an alert of its own, and a disabled schedule supplies no availability evidence.
 
-**Goal events move to the component prefix.** Today the service, worker and job templates record
-goal events as `valxel_events_total` (and `valxel_dataset_events_total`) and log a minute summary
-under the marker `valxel.events`. The catalog's product-events panel, G6, the template contract's
-marker and the conformance check read those. The compatibility lives in the platform's readers,
-never in customer outputs:
+**Products emit product names only.** The templates recorded goal events as `valxel_events_total`
+(and `valxel_dataset_events_total`) and logged minute summaries under `valxel.events`,
+`valxel.datasets`, `valxel.flag_cohorts` and `valxel.transform.run`. Nothing built with the tool is
+in production yet, so these are replaced outright, with no compatibility period (Sunil, 28 Dec):
 
-1. *Readers first.* The panel, G6, the contract and conformance markers and the summary-log reader
-   accept both generations: `<c>_events_total` and `<c>_dataset_events_total`, plus the legacy
-   names for a component that still emits them; the neutral log markers `product.events` and
-   `product.datasets`, plus the legacy `valxel.events` and `valxel.datasets`.
-2. *New outputs carry no alias.* A newly generated or upgraded component emits only the component
-   names and the `product.events` marker, from its first release. A component emits one
-   generation, never both, so an event counts once.
-3. *Existing deployments* keep emitting the legacy names until they're upgraded. The tool lists
-   each product's components still on them. When none are left in any product, a platform-update
-   track removes the legacy names from the readers.
-
-The implementing pull requests test a mixed deployment: one component on each generation. Each
-event counts once, G6 sees both components' events, and the upgraded component's outputs contain
-no `valxel` name or marker.
+- A component records goal events as `<c>_events_total` (label `event`) and dataset counts as
+  `<c>_dataset_events_total`, and logs its summaries under `product.events`, `product.datasets`,
+  `product.flag_cohorts` and `product.transform.run`. The shared contracts are
+  `product.events.v1` and `product.flag_cohorts.v1`.
+- The platform's readers (the catalog panels, G6, reconciliation, flag cohorts, the template
+  contract and conformance) read only these. A `valxel.*` line or `valxel_*` series from a product
+  is not evidence; `valxel_` stays the platform's own.
 
 **G6 evidence (OBS-03, O14).** Each component's staging evidence follows its SLI:
 
