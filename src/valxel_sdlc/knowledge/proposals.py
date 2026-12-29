@@ -34,7 +34,7 @@ _BR = re.compile(business._ID)
 KEEP = ("The owner has answered some of the proposed rules. Leave those exactly as they are, with their reason and "
         "source, unless this feedback changes them: a changed one is asked again.")
 
-CONTRACT = """## Proposed rules             (rules the business may need that nobody has said yet, costliest to miss first.
+CONTRACT = """## Proposed rules             (rules the business may need that nobody has said, costliest to miss first.
                               They bind nobody: the owner answers each one when this document is approved)
 - R1 (<area>, <high | normal>): <one rule, in one sentence, as you would record it>
     why: <what goes wrong without it, and why it applies here>
