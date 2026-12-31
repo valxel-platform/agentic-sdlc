@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import logging
 from types import SimpleNamespace
 
@@ -33,7 +34,7 @@ def build(ctx: SimpleNamespace) -> APIRouter:
 
     # --- intake chat ---
     def agent(user: User) -> IntakeAgent:
-        return IntakeAgent(eng().services, lambda p: sees(user, p))
+        return IntakeAgent(eng().services, functools.cache(lambda p: sees(user, p)))
 
     def intake_session(sid: str, user: User):
         try:  # without what the person may no longer see
@@ -62,7 +63,8 @@ def build(ctx: SimpleNamespace) -> APIRouter:
 
     @api.get("/intake")
     def intake_list(user: User = Depends(current_user)) -> list[dict]:
-        return [agent(user).current(s).to_dict() for s in stores["intakes"].list(user.login)]
+        mine = agent(user)
+        return [mine.current(s).to_dict() for s in stores["intakes"].list(user.login)]
 
     @api.get("/intake/{sid}")
     def intake_get(sid: str, user: User = Depends(current_user)) -> dict:
@@ -76,7 +78,8 @@ def build(ctx: SimpleNamespace) -> APIRouter:
         except PolicyViolation as exc:
             raise HTTPException(403, str(exc)) from exc
         finally:
-            stores["intakes"].save(s)
+            if not s.feature_id:  # a submitted one isn't changed, and may be a copy with parts left out
+                stores["intakes"].save(s)
         return s.to_dict()
 
     @api.patch("/intake/{sid}/draft")

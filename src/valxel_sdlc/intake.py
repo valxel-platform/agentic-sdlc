@@ -20,6 +20,7 @@ through the model gateway that returns JSON, merged with the same validation.
 
 from __future__ import annotations
 
+import copy
 import json
 import re
 import threading
@@ -442,13 +443,30 @@ class IntakeAgent:
             s.awaiting, s.options = "stale", []
 
     def current(self, s: IntakeSession) -> IntakeSession:
-        """The session without a comparison that no longer holds: the request changed, or it names a product the person
-        can't see any more. Every read and every step starts here."""
-        d = s.draft
-        if s.compared and not s.feature_id and (s.compared != self._request(d) or not all(
-                self.sees(p) for p in {d.product_id, *(m.get("product_id") or d.product_id for m in d.similar)})):
+        """The session as the person may have it now. Every read and every step starts here. A submitted one is never
+        changed: what comes back is a copy when something had to be left out."""
+        if lost := {p for p in s.lanes if not self.sees(p)}:
+            s = copy.deepcopy(s) if s.feature_id else s
+            self._without(s, lost)
+        if s.compared and not s.feature_id and s.compared != self._request(s.draft):
             self._forget(s)
         return s
+
+    def _without(self, s: IntakeSession, lost: set[str]) -> None:
+        """Leave out all that was written or compared while the person saw these products. The model had every product
+        in view each time, so any reply may tell of any of them. What the person wrote, and the draft, stay."""
+        d, why = s.draft, s.draft.not_duplicate_reason
+        s.lanes = [p for p in s.lanes if p not in lost]
+        self._forget(s)
+        s.options, d.size_why = [], ""
+        d.product_id = "" if d.product_id in lost else d.product_id
+        if s.feature_id:
+            d.not_duplicate_reason = why  # their own words, and no longer an answer to anything
+        chosen = {o.lower() for m in s.messages for o in m.get("options") or () if o.startswith("Enhance ")}
+        s.messages = [m for m in s.messages if m["role"] == "user" and m["text"].strip().lower() not in chosen]
+        s.messages.append({"role": "agent", "at": now(), "text": (
+            "You no longer have access to a product this chat was written with, so my earlier replies were removed. "
+            "Your own messages and the draft are still here.")})
 
     def recheck(self, s: IntakeSession) -> str:
         """Compare the request with what exists, unless that was done for exactly this request. The question the
@@ -471,8 +489,7 @@ class IntakeAgent:
         d.related_capability = self._overlap(d)
         if self.services.settings.mode != "live" or not self.sees(d.product_id):
             return
-        got = matching.find(self.services, d.title, d.problem, d.product_id, [p for p in s.lanes if self.sees(p)],
-                            f"intake-{s.id}")
+        got = matching.find(self.services, d.title, d.problem, d.product_id, s.lanes, f"intake-{s.id}")
         offers, words = got.pop("offers"), {identity(m): m for m in d.similar}
         for m in offers:  # both signals count: engine.create still goes by the words
             if (w := words.pop(identity(m), None)) and w["duplicate"]:
@@ -691,9 +708,9 @@ class IntakeAgent:
     def respond(self, s: IntakeSession, text: str) -> str:
         if s.feature_id:
             return f"This intent was submitted as {s.feature_id}. Start a new conversation for another one."
+        self.current(s)
         s.messages.append({"role": "user", "text": text, "at": now()})
         s.options = []
-        self.current(s)
         if s.awaiting in ("enhance", "not_duplicate_reason", "stale"):
             if s.awaiting == "enhance":
                 reply = self._answer_offer(s, text)

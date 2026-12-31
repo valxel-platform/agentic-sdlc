@@ -232,21 +232,60 @@ def test_nothing_is_read_of_the_chosen_product_once_the_person_lost_it(shop):
     assert not s.draft.similar and not embedder.seen and not any("card payment" in p for p in model.prompts)
 
 
-@pytest.mark.parametrize("before", [[], ["It's something new"], ["It's something new", "It is store credit instead"],
-                                    ["Enhance CAP-3"]])
-def test_what_came_from_a_product_the_person_lost_is_dropped_with_the_answer(shop, before):
-    svc, *_ = shop({"bank disputes": "extends"})
-    s, _ = talk(svc, ASKED, *before)
-    assert s.draft.offers
+LOST_RISK = ["RISK", "CAP-3", "bank disputes"]
+
+
+def told(value):
+    return [x for x in LOST_RISK if x.lower() in json.dumps(value, ensure_ascii=False, default=str).lower()]
+
+
+@pytest.mark.parametrize("says", [{"bank disputes": "extends"}, {"card payment": "extends"}, {}])
+@pytest.mark.parametrize("answers", [[], ["It's something new"], ["It's something new", "It is store credit instead"],
+                                     ["Enhance CAP-3"], ["Enhance CAP-1"]])
+def test_nothing_of_a_product_the_person_lost_is_shown_or_sent_again(shop, says, answers):
+    """Offered or only read, answered or not, and wherever the chat had put it."""
+    svc, model, _ = shop(says)
+    s, _ = talk(svc, ASKED, *answers)
+    assert "CAP-3" in s.draft.match["retrieved"] or answers == ["Enhance CAP-3"]
     agent = IntakeAgent(svc, lambda pid: pid != "RISK")
-    agent.current(s)
-    d = s.draft
-    assert not d.similar and not d.enhances and not d.not_duplicate_reason and not d.match and not s.compared
-    if before != ["Enhance CAP-3"]:  # the request is still in a product they have
-        agent.respond(s, "Enhance CAP-3")
-        assert not d.enhances
-        assert len(before) == 2 or "compared again" in s.messages[-1]["text"]  # it was waiting for an answer
-        assert "bank disputes" not in s.messages[-1]["text"] + d.description()
+    d = agent.current(s).draft
+    said = [m["text"] for m in s.messages if m["role"] == "user"]
+    assert said[0] == ASKED and ("It is store credit instead" in said) is ("It is store credit instead" in answers)
+    if answers != ["Enhance CAP-3"] or says == {"bank disputes": "extends"}:  # else they typed the id themselves
+        assert not told(s.to_dict())
+    assert not d.similar and not d.match and not d.enhances and not d.not_duplicate_reason and not s.compared
+    assert d.problem == ASKED and d.title == "Money back"
+    sent = len(model.prompts)
+    agent.respond(s, "Please continue")
+    assert not s.draft.match or s.draft.match["available"] == 12  # and only what is left is compared
+    if answers != ["Enhance CAP-3"] or says == {"bank disputes": "extends"}:
+        assert len(model.prompts) > sent and not told(model.prompts[sent:]) and not told(s.to_dict())
+        assert not told(s.draft.description())
+
+
+def test_an_answer_to_what_was_removed_is_asked_again(shop):
+    s, _ = talk(shop({"bank disputes": "extends"})[0], ASKED)
+    IntakeAgent(shop({})[0], lambda pid: pid != "RISK").respond(s, "yes")
+    assert not s.draft.enhances and "compared again" in s.messages[-1]["text"]
+
+
+def test_losing_the_product_it_was_for_asks_which_one(shop):
+    s, _ = talk(shop()[0], ASKED, "Enhance CAP-1")
+    d = IntakeAgent(shop()[0], lambda pid: pid != "SHOP").current(s).draft
+    assert not d.product_id and "product_id" in d.missing() and s.lanes == ["RISK"]
+
+
+def test_a_submitted_request_is_shown_without_it_and_never_changed(shop):
+    s, _ = talk(shop({"bank disputes": "extends"})[0], ASKED, "It's something new", "It is store credit instead")
+    s.feature_id = "SHOP-FEAT-1"
+    before = json.dumps(s.to_dict())
+    agent = IntakeAgent(shop()[0], lambda pid: pid != "RISK")
+    seen = agent.current(s).to_dict()
+    assert not told(seen) and seen["feature_id"] == "SHOP-FEAT-1"
+    assert seen["draft"]["not_duplicate_reason"] == "It is store credit instead"
+    agent.respond(s, "hello")
+    assert json.dumps(s.to_dict()) == before
+    assert IntakeAgent(shop()[0]).current(s) is s  # and it's all there for whoever still sees both
 
 
 def test_the_approver_is_told_nothing_of_another_product(shop):
@@ -386,3 +425,19 @@ def test_the_tool_starts_without_the_embedder_s_provider(shop, monkeypatch):
     assert "embedder" in models.optional_roles(s)
     s.context_windows["selfhosted/embed"] = 512  # given names, never the capped prompt layers
     assert not fit_problems(s, {"embedder"})
+
+
+def test_every_way_to_read_a_chat_leaves_out_what_the_person_lost(engine):
+    app = create_app(engine, auth=AuthConfig(mode="dev", secret=SECRET), web_dist=None)
+    with TestClient(app) as c:
+        sign_in(c, "priya", orgs=["acme-farm", "acme-clinic"])
+        s = c.post("/api/intake", json={}).json()
+        sid = s["id"]
+        assert {"FARM", "CLN"} <= set(s["lanes"])
+        s = c.post(f"/api/intake/{sid}/messages", json={"text": "People need a nightly export of their data"}).json()
+        assert "CLN" in json.dumps(s["messages"])  # it asked which product
+        sign_in(c, "priya", orgs=["acme-farm"])
+        mine = next(x for x in c.get("/api/intake").json() if x["id"] == sid)
+        for got in (mine, c.get(f"/api/intake/{sid}").json(),
+                    c.post(f"/api/intake/{sid}/messages", json={"text": "For data teams"}).json()):
+            assert "CLN" not in json.dumps(got) and "nightly export" in json.dumps(got["messages"])

@@ -815,8 +815,12 @@ An enhancement starts in the product that has what it extends, and names it, so 
 approver sees it. "Something new" needs a reason, and the G1 approver sees that reason and what was suggested from the
 same product. Nothing from the person's other products is shown there, as its readers may not see them.
 
-An answer holds only for that request. Changing the product, title or problem, in the chat or the draft, or losing access
-to a product it came from, drops the answer and compares again; submitting checks this too.
+An answer holds only for that request. Changing the product, title or problem, in the chat or the draft, drops the
+answer and compares again; submitting checks this too.
+
+If the person loses access to a product they had when the chat began, the agent's earlier replies are removed with the
+comparison, since each was written with all their products in view. Their own messages and the draft stay. A submitted
+chat isn't changed, only shown without those replies.
 
 The embedding model is optional: add a role named `embedder` to `sdlc-config/config/models.yaml`, with a price. Its
 provider needs an OpenAI-compatible `/embeddings` API and must be allowed `phi`, as everything typed at intake is held
