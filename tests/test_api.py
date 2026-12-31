@@ -225,7 +225,7 @@ class FakeGitHub:
             return FakeResp(json.dumps({"access_token": "gho_abc"}).encode())
         assert req.headers["Authorization"] == "Bearer gho_abc"
         if url.endswith("/user"):
-            return FakeResp(json.dumps({"login": "maria", "name": "Maria", "avatar_url": "a"}).encode())
+            return FakeResp(json.dumps({"id": 583, "login": "maria", "name": "Maria", "avatar_url": "a"}).encode())
         if "/user/orgs" in url:
             return FakeResp(json.dumps([{"login": "acme-clinic"}]).encode())
         if "/user/teams" in url:

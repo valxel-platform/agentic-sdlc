@@ -56,6 +56,13 @@ class Identity:
     groups: tuple[str, ...] = ()  # the identity provider's groups, when it sends them (OIDCProvider)
 
 
+def subject_of(claims: dict) -> str:
+    """The provider's stable id for the person. Entra ID's `sub` differs for each app, so the web app
+    and an assistant would see two people; its `oid` is the same everywhere in the tenant."""
+    entra = str(claims.get("iss") or "").startswith("https://login.microsoftonline.com/")
+    return str((claims.get("oid") if entra else "") or claims["sub"])
+
+
 class IdentityProvider(Protocol):
     name: str
 
@@ -174,7 +181,7 @@ class CognitoProvider:
         federated = "fed" in amr or bool(claims.get("identities"))
         method = ("passkey" if amr & {"swk", "hwk"} else "google" if federated else
                   "email" if "email_otp" in amr else "")
-        return Identity(subject=str(claims["sub"]), email=email, name=str(claims.get("name") or ""),
+        return Identity(subject=subject_of(claims), email=email, name=str(claims.get("name") or ""),
                         picture=str(claims.get("picture") or ""), method=method,
                         strong=bool(amr & STRONG_AMR) or level >= 3)
 
@@ -337,5 +344,5 @@ class OIDCProvider:
         raw = claims.get(self.groups_claim) if self.groups_claim else None
         groups = tuple(sorted({str(g).strip() for g in (raw if isinstance(raw, list) else [])
                                if str(g).strip()}))[:200]
-        return Identity(subject=str(claims["sub"]), email=email, name=str(claims.get("name") or ""),
+        return Identity(subject=subject_of(claims), email=email, name=str(claims.get("name") or ""),
                         picture=str(claims.get("picture") or ""), method="oidc", strong=strong, groups=groups)

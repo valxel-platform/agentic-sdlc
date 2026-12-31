@@ -27,6 +27,7 @@ from typing import Any
 from urllib.request import Request, build_opener
 
 from ..web.auth import SESSION_COOKIE, AuthConfig, SessionSigner
+from ..web.identity import subject_of
 
 USERINFO_TTL = 300  # seconds a token's verified email is reused for
 
@@ -192,7 +193,8 @@ class PersonVerifier:
             raise NotAPerson("the person's email address isn't verified")
         if str(info.get("sub") or "") != str(claims["sub"]):
             raise NotAPerson("the user pool answered for someone else")
-        person = {"login": email, "email": email, "name": str(info.get("name") or email.split("@", 1)[0]),
+        person = {"login": email, "email": email, "issuer": self.issuer, "subject": subject_of(claims),
+                  "name": str(info.get("name") or email.split("@", 1)[0]),
                   # Approvers sign in again every four hours: counted from this token's sign-in.
                   "signed_in_at": int(claims.get("auth_time") or claims["iat"]),
                   # An access token carries no proof of a passkey: never two factors here.
