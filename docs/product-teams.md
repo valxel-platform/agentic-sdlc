@@ -809,15 +809,19 @@ person can see:
 1. An embedding model picks the five closest. It only chooses what is read next: a score can't tell a refund from a
    bank dispute.
 2. A small model (the `router` role) says which of them the request is the same as, or extends, and why.
-3. The person chooses: enhance it, or it's something new. Nothing is chosen for them.
+3. The person chooses: enhance it, or it's something new. Only a plain choice counts: anything else is asked again.
 
-An enhancement names what it extends in its description, so the agents start from it, and it starts in the product
-that has it. "Something new" needs a reason, and the G1 approver sees that reason and what was suggested.
+An enhancement starts in the product that has what it extends, and names it, so the agents start from it and the G1
+approver sees it. "Something new" needs a reason, and the G1 approver sees that reason and what was suggested from the
+same product. Nothing from the person's other products is shown there, as its readers may not see them.
+
+An answer holds only for that request. Changing the product, title or problem, in the chat or the draft, or losing access
+to a product it came from, drops the answer and compares again; submitting checks this too.
 
 The embedding model is optional: add a role named `embedder` to `sdlc-config/config/models.yaml`, with a price. Its
 provider needs an OpenAI-compatible `/embeddings` API and must be allowed `phi`, as everything typed at intake is held
 to the strictest class. Without one, the small model reads the names of everything itself (the closest 200 by words when
-there are more, and the chat says so). If that fails too, the chat says it compared by words only.
+there are more), and the draft says so. If that fails too, the chat says it compared by words only.
 
 **After release.** The capability goes live in the catalog with its decisions and API changes, and
 the pipeline opens a pull request in the governance repo that adds the feature's ADRs (accepted),

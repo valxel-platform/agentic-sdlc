@@ -6,12 +6,16 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+from fastapi.testclient import TestClient
+from test_api import SECRET, sign_in, wait_idle
 
 from valxel_sdlc import matching, models
+from valxel_sdlc.api.app import create_app
 from valxel_sdlc.context import fit_problems
 from valxel_sdlc.duplicates import DuplicateIntent
 from valxel_sdlc.gateway import CallTags, InMemoryLedger, ModelGateway, OpenAICompatibleProvider, PolicyViolation
-from valxel_sdlc.intake import IntakeAgent, IntakeSession
+from valxel_sdlc.intake import Draft, IntakeAgent, IntakeSession, eval_case
+from valxel_sdlc.web.auth import AuthConfig
 
 CAPS = {"SHOP": [("CAP-1", "Reverse a settled card payment"), ("CAP-2", "Show stock on hand"),
                  *[(f"CAP-{n}", f"Unrelated thing {n}") for n in range(10, 20)]],
@@ -39,14 +43,14 @@ class Model:
     """The chat and the judge. `says`: words in an item's name -> its relation; a string is sent as it is."""
 
     def __init__(self, says):
-        self.says, self.prompts = says, []
+        self.says, self.prompts, self.draft = says, [], {}
 
     def complete(self, req):
         self.prompts.append(req.layers.tail)
         if "decide" not in req.layers.tail or "numbered" not in req.layers.tail:
             text = json.dumps({"reply": "ok", "size": "feature", "draft": {
                 "product_id": "SHOP", "title": "Money back", "problem": "Give shoppers their money back",
-                "users": "Shoppers", "success_metric": "Fewer calls"}})
+                "users": "Shoppers", "success_metric": "Fewer calls", **self.draft}})
         elif isinstance(self.says, str):
             text = self.says
         else:
@@ -126,7 +130,8 @@ def test_without_an_embedding_model_the_small_model_reads_the_names(shop, why):
         del svc.gateway.providers["selfhosted"]
     got = find(svc)
     assert got["mode"] == "names" and len(got["retrieved"]) == 13 and [o["id"] for o in got["offers"]] == ["CAP-1"]
-    assert not embedder.seen
+    assert not embedder.seen and got["available"] == 13
+    assert "the names of all 13" in got["note"] and ("couldn't be looked up" in got["note"]) is (why == "down")
 
 
 @pytest.mark.parametrize("said", ["", "no idea", "[]", "{}", '{"matches": [{"item": "x", "relation": "same"}]}'])
@@ -153,7 +158,7 @@ def test_the_request_is_data_to_the_model(shop):
 def test_many_names_are_cut_to_the_closest_and_it_says_so(shop, monkeypatch):
     monkeypatch.setattr(matching, "MOST_NAMES", 5)
     svc, *_ = shop(embedder=False)
-    assert "Compared with 5 of 13" in find(svc)["note"]
+    assert "the names of 5 of 13" in find(svc)["note"]
 
 
 # --------------------------------------------------------------------------- the conversation
@@ -194,7 +199,7 @@ def test_the_same_thing_waits_for_an_answer(shop):
     assert s.duplicate and not s.ready
     assert talk(svc, "Give shoppers their money back", "yes")[0].ready
     s, _ = talk(svc, "Give shoppers their money back", "No, this is for gift cards")  # a reason in one go
-    assert s.ready and s.draft.not_duplicate_reason == "No, this is for gift cards"
+    assert s.ready and s.draft.not_duplicate_reason == "this is for gift cards"
 
 
 def test_two_offers_need_one_named_and_the_work_goes_where_the_thing_is(shop):
@@ -202,7 +207,7 @@ def test_two_offers_need_one_named_and_the_work_goes_where_the_thing_is(shop):
     s, agent = talk(svc, "Give shoppers their money back", "yes")
     assert s.awaiting == "enhance" and not s.draft.enhances and "in RISK" in s.messages[-1]["text"]
     agent.respond(s, "Enhance CAP-3")
-    assert s.draft.product_id == "RISK" and s.draft.enhances.startswith("CAP-3")
+    assert s.draft.product_id == "RISK" and s.draft.enhances["id"] == "CAP-3" and s.ready
 
 
 def test_a_product_the_person_lost_since_isnt_read(shop):
@@ -216,6 +221,136 @@ def test_changing_the_request_asks_again(shop):
     s, agent = talk(svc, "Give shoppers their money back", "Enhance CAP-1")
     agent.update_draft(s, {"title": "Refund by post"})
     assert not s.draft.enhances and s.awaiting == "enhance" and s.messages[-1]["options"][0] == "Enhance CAP-1"
+
+
+ASKED = "Give shoppers their money back"
+
+
+def test_nothing_is_read_of_the_chosen_product_once_the_person_lost_it(shop):
+    svc, model, embedder = shop()
+    s, _ = talk(svc, ASKED, sees=lambda pid: pid != "SHOP")
+    assert not s.draft.similar and not embedder.seen and not any("card payment" in p for p in model.prompts)
+
+
+@pytest.mark.parametrize("before", [[], ["It's something new"], ["It's something new", "It is store credit instead"],
+                                    ["Enhance CAP-3"]])
+def test_what_came_from_a_product_the_person_lost_is_dropped_with_the_answer(shop, before):
+    svc, *_ = shop({"bank disputes": "extends"})
+    s, _ = talk(svc, ASKED, *before)
+    assert s.draft.offers
+    agent = IntakeAgent(svc, lambda pid: pid != "RISK")
+    agent.current(s)
+    d = s.draft
+    assert not d.similar and not d.enhances and not d.not_duplicate_reason and not d.match and not s.compared
+    if before != ["Enhance CAP-3"]:  # the request is still in a product they have
+        agent.respond(s, "Enhance CAP-3")
+        assert not d.enhances
+        assert len(before) == 2 or "compared again" in s.messages[-1]["text"]  # it was waiting for an answer
+        assert "bank disputes" not in s.messages[-1]["text"] + d.description()
+
+
+def test_the_approver_is_told_nothing_of_another_product(shop):
+    """G1's readers may not see it, even where the person who asked does."""
+    svc, *_ = shop({"bank disputes": "extends", "card payment": "extends"})
+    s, _ = talk(svc, ASKED, "It's something new", "It is store credit instead")
+    text = s.draft.description()
+    assert "had suggested enhancing: CAP-1" in text and "CAP-3" not in text and "bank disputes" not in text
+    assert "It adds a button" not in text  # the model wrote its reasons with the other products in view
+    assert [o["id"] for o in eval_case(svc, s).label["offered"]] == ["CAP-1"]
+
+
+@pytest.mark.parametrize("said", ["Enhance CAP-999", "yes, but this is new", "Which one is this?", "No, enhance CAP-1",
+                                  "no?", "Enhance CAP-1 or something new", "new, which one?", "maybe", "CAP-10"])
+def test_only_a_plain_choice_counts(shop, said):
+    s, agent = talk(shop({"card payment": "same"})[0], ASKED, said)
+    assert s.awaiting == "enhance" and s.duplicate and not s.ready and not s.draft.enhances
+    assert not s.draft.not_duplicate_reason and s.messages[-1]["options"][0] == "Enhance CAP-1"
+    agent.respond(s, " enhance cap-1. ")
+    assert s.ready and s.draft.enhances["id"] == "CAP-1"
+
+
+@pytest.mark.parametrize("said", ["Which one is this?", "yes", "new", "Enhance CAP-999"])
+def test_a_reason_is_a_reason(shop, said):
+    s, agent = talk(shop({"card payment": "same"})[0], ASKED, "It's something new", said)
+    assert not s.ready and s.awaiting == "not_duplicate_reason" and not s.draft.not_duplicate_reason
+    agent.respond(s, "Enhance CAP-1")  # a change of mind is still a choice
+    assert s.ready and s.draft.enhances["id"] == "CAP-1"
+
+
+def test_one_id_in_two_products_is_chosen_by_its_whole_name(shop, monkeypatch):
+    monkeypatch.setitem(CAPS, "RISK", [("CAP-1", "Track bank disputes")])
+    s, agent = talk(shop({"bank disputes": "extends", "card payment": "extends"})[0], ASKED, "Enhance CAP-1")
+    assert not s.draft.enhances and "Enhance CAP-1 (RISK, capability)" in s.options
+    agent.respond(s, "Enhance CAP-1 (RISK, capability)")
+    assert s.draft.enhances["product_id"] == s.draft.product_id == "RISK"
+
+
+@pytest.mark.parametrize("answer", [["Enhance CAP-1"], ["It's something new", "It is store credit instead"]])
+def test_another_request_in_the_chat_drops_the_answer_and_compares_again(shop, answer):
+    svc, model, _ = shop()
+    s, agent = talk(svc, ASKED, *answer)
+    assert s.ready
+    agent.respond(s, "Thanks, looks good")  # the same request: the answer stands
+    assert s.ready and (s.draft.enhances or s.draft.not_duplicate_reason)
+    model.says, model.draft = {}, {"title": "Print labels", "problem": "Warehouse labels are printed by hand"}
+    asked = len(model.prompts)
+    agent.respond(s, "Actually, print warehouse labels")
+    assert not s.draft.enhances and not s.draft.not_duplicate_reason and not s.draft.offers
+    assert len(model.prompts) == asked + 2 and "Enhances" not in s.draft.description()  # the chat, then the judge
+
+
+def test_a_repeat_by_words_still_counts_beside_what_the_model_says(shop, monkeypatch):
+    monkeypatch.setitem(CAPS, "SHOP", [("CAP-1", "Money back"), ("CAP-2", "Money back")])
+    svc = shop({"Money back": "extends"})[0]
+    s = IntakeSession(id="1", owner="o", lanes=["SHOP"])
+    s.draft = Draft(product_id="SHOP", title="Money back", problem="Money back", users="u", success_metric="m",
+                    size="feature")
+    agent = IntakeAgent(svc)
+    assert agent.recheck(s) and all(m["relation"] == "extends" and m["duplicate"] for m in s.draft.offers)
+    agent.respond(s, "Enhance CAP-1")
+    assert not s.ready and "CAP-2" in s.messages[-1]["text"]  # the other repeat still needs an answer
+
+
+def test_kept_vectors_hold_no_text_and_are_bounded_scoped_and_expire(shop, monkeypatch):
+    monkeypatch.setattr(matching, "MOST_VECTORS", 4)
+    svc, _, embedder = shop()
+    assert find(svc)["mode"] == "embeddings"  # more names than are kept
+    assert len(matching._vectors) == 4 and "Unrelated" not in repr(list(matching._vectors))
+    assert {k[0] for k in matching._vectors} <= {"SHOP", "RISK"}
+    monkeypatch.setattr(matching, "MOST_VECTORS", 5000)
+    find(svc)
+    seen = len(embedder.seen)
+    monkeypatch.setattr(matching, "KEEP_S", -1)
+    find(svc)
+    assert len(embedder.seen) == seen + 14
+
+
+def test_submitting_checks_again_and_the_parent_reaches_the_approver(engine, monkeypatch):
+    app = create_app(engine, auth=AuthConfig(mode="dev", secret=SECRET), web_dist=None)
+    offer = {"kind": "capability", "id": "CAP-1", "title": "Alerts", "status": "live", "stage": "",
+             "relation": "extends", "reason": "It adds one.", "score": 1.0, "duplicate": False}
+
+    def compare(self, s):
+        s.draft.similar = [{**offer, "product_id": s.draft.product_id}]
+
+    with TestClient(app) as c:
+        sign_in(c, "priya", orgs=["acme-farm"])
+        sid = c.post("/api/intake", json={}).json()["id"]
+        for text in ("Farm teams need a nightly export of readings to the data lake.", "Data team", "Under 5 minutes"):
+            s = c.post(f"/api/intake/{sid}/messages", json={"text": text}).json()
+        assert s["ready"]
+        monkeypatch.setattr(IntakeAgent, "_compare", compare)
+        monkeypatch.setattr(IntakeAgent, "_request", staticmethod(lambda d: "another"))  # as if it had changed since
+        r = c.post(f"/api/intake/{sid}/submit", json={})
+        assert r.status_code == 409 and "Answer in the chat" in r.json()["detail"]["message"]
+        s = c.post(f"/api/intake/{sid}/messages", json={"text": "Enhance CAP-1"}).json()
+        assert s["ready"] and s["draft"]["enhances"]["id"] == "CAP-1"
+        fid = c.post(f"/api/intake/{sid}/submit", json={}).json()["feature_id"]
+        wait_idle(engine, fid)
+        assert engine._state(fid)["enhances"]["product_id"] == "FARM"
+        assert next(g for g in engine.pending(fid) if g["gate"] == "g1")["enhances"]["id"] == "CAP-1"
+    with pytest.raises(ValueError, match="isn't in CLN"):
+        engine.create(product_id="CLN", title="Other", enhances={"id": "CAP-1", "product_id": "FARM"})
 
 
 def test_an_enhancement_is_accepted_where_a_repeat_is_refused(engine):

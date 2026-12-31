@@ -291,8 +291,10 @@ export function Intake({ me }: { me: Me }) {
   const last = s.messages[s.messages.length - 1];
   const options = !submitted && !busy && last?.role === "agent" ? (last.options ?? []) : [];
   const fresh = s.messages.filter((m) => m.role === "user").length === 0;
+  const parent = s.draft.enhances?.id ? s.draft.enhances : undefined;
   const dup =
-    (s.draft.similar ?? []).some((m) => m.duplicate) && !s.draft.not_duplicate_reason && !s.draft.enhances;
+    !s.draft.not_duplicate_reason &&
+    (s.draft.similar ?? []).some((m) => m.duplicate && !(m.id === parent?.id && m.kind === parent.kind));
   const offered = (s.draft.similar ?? []).some((m) => m.relation);
   const chosen = s.draft.product_id ? profiles[s.draft.product_id] : undefined;
 
@@ -889,8 +891,8 @@ export function Intake({ me }: { me: Me }) {
             {(s.draft.similar ?? []).length > 0 && (
               <div className={`related ${dup ? "dup" : ""}`}>
                 <p>
-                  {s.draft.enhances
-                    ? `Enhances ${s.draft.enhances}`
+                  {parent && !dup
+                    ? `Enhances ${parent.id} “${parent.title}”`
                     : (s.draft.similar ?? []).some((m) => m.duplicate) || offered
                       ? s.draft.not_duplicate_reason
                         ? `Looks like existing work. You said why it's different: ${s.draft.not_duplicate_reason}`

@@ -179,6 +179,18 @@ _UI_WORDS = re.compile(r"\b(screens?|pages?|forms?|buttons?|dashboards?|views?|d
 UI_ROLES = ("consumer", "bff", "mobile")
 
 
+NEW = "It's something new"
+_YES = re.compile(r"yes( please)?|yes,? enhance it|enhance it")
+_NEW = re.compile(r"(it'?s |it is )?(something |a )?(new|different)( feature)?|no")
+_NEW_BECAUSE = re.compile(r"\s*(no|(it'?s |it is )?(something |a )?(new|different)( feature)?)\s*[,.:;]?\s+"
+                          r"(because\s+)?(?P<why>.+)", re.I | re.S)
+
+
+def identity(m: dict) -> tuple[str, str, str]:
+    """Which existing thing this is: an id alone isn't unique across products and kinds."""
+    return m.get("product_id") or "", m["kind"], m["id"]
+
+
 def now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -193,7 +205,7 @@ class Draft:
     related_capability: str = ""  # the closest related feature or capability, noted in the description
     similar: list = field(default_factory=list)  # matches from valxel_sdlc.duplicates
     not_duplicate_reason: str = ""
-    enhances: str = ""  # the existing work the person said this enhances, as duplicates.describe puts it
+    enhances: dict = field(default_factory=dict)  # the offer the person chose: id, kind, product_id, title, relation
     match: dict = field(default_factory=dict)  # how it was compared with what exists (matching.find)
     ui: bool = False  # the intent changes what people see: the experience round applies
     experience: dict = field(default_factory=dict)  # EXPERIENCE keys -> the person's answer, or DELEGATED
@@ -250,18 +262,19 @@ class Draft:
         return "\n".join(lines)
 
     def description(self) -> str:
+        from .duplicates import describe
+
         parts = [self.problem.strip(), "", f"Users: {self.users.strip()}", f"Success measure: {self.success_metric.strip()}"]
         if self.enhances:
-            parts.append(f"Enhances: {self.enhances}. Build on it: its rules, decisions and tests still hold.")
+            parts.append(f"Enhances: {describe(self.enhances)}. Build on it: its rules, decisions and tests still hold.")
         elif self.related_capability:
             parts.append(f"Related: {self.related_capability}")
         if self.not_duplicate_reason:
-            from .duplicates import describe
-
             parts.append(f"Not a duplicate because: {self.not_duplicate_reason}")
-            if self.offers:
-                parts.append("Valxel had suggested enhancing: " + "; ".join(
-                    f"{describe(m)}: {m['reason']}" for m in self.offers))
+            # Only this product's: its readers may not see the person's other products. Not the model's reason either,
+            # which was written with those in view.
+            if ours := [describe(m) for m in self.offers if m["product_id"] == self.product_id]:
+                parts.append("Valxel had suggested enhancing: " + "; ".join(ours))
         if self.brief():
             parts += ["", self.brief()]
         return "\n".join(parts).strip()
@@ -276,7 +289,7 @@ class IntakeSession:
     draft: Draft = field(default_factory=Draft)
     awaiting: str = ""
     options: list = field(default_factory=list)  # quick replies offered with the agent's last question
-    overlap_checked: bool = False
+    compared: str = ""  # the request the comparison in the draft was made for (IntakeAgent.recheck)
     ui_checked: bool = False  # whether the experience round applies has been decided (people can change it)
     feature_id: str = ""
     created_at: str = field(default_factory=now)
@@ -287,9 +300,14 @@ class IntakeSession:
 
     @property
     def duplicate(self) -> bool:
-        """Looks like an existing feature, and the person hasn't said that it enhances it or how it is different."""
-        return any(m["duplicate"] for m in self.draft.similar) and not (
-            self.draft.not_duplicate_reason or self.draft.enhances)
+        """Looks like something that exists, and the person hasn't said that it enhances it or how it is different."""
+        return bool(self.unanswered)
+
+    @property
+    def unanswered(self) -> list[dict]:
+        d = self.draft
+        parent = identity(d.enhances) if d.enhances else None
+        return [] if d.not_duplicate_reason else [m for m in d.similar if m["duplicate"] and identity(m) != parent]
 
     @property
     def ready(self) -> bool:
@@ -306,7 +324,7 @@ class IntakeSession:
 
 
 def session_from(d: dict) -> IntakeSession:
-    d = {k: v for k, v in d.items() if k not in ("ready", "missing", "cloud")}
+    d = {k: v for k, v in d.items() if k not in ("ready", "missing", "cloud", "overlap_checked")}
     d["draft"] = Draft(**(d.get("draft") or {}))
     return IntakeSession(**d)
 
@@ -410,27 +428,76 @@ class IntakeAgent:
         hits = [lane for lane in lanes if words & self._lane_words(lane)]
         return hits[0] if len(hits) == 1 else ""
 
+    @staticmethod
+    def _request(d: Draft) -> str:
+        """What a comparison and the person's answer to it are for: any other words or product need another."""
+        return json.dumps([d.product_id, *(" ".join(x.lower().split()) for x in (d.title, d.problem))])
+
+    def _forget(self, s: IntakeSession) -> None:
+        """Drop the comparison and everything the person answered because of it."""
+        d = s.draft
+        d.similar, d.match, d.enhances, d.related_capability, d.not_duplicate_reason = [], {}, {}, "", ""
+        s.compared = ""
+        if s.awaiting in ("enhance", "not_duplicate_reason"):
+            s.awaiting, s.options = "stale", []
+
+    def current(self, s: IntakeSession) -> IntakeSession:
+        """The session without a comparison that no longer holds: the request changed, or it names a product the person
+        can't see any more. Every read and every step starts here."""
+        d = s.draft
+        if s.compared and not s.feature_id and (s.compared != self._request(d) or not all(
+                self.sees(p) for p in {d.product_id, *(m.get("product_id") or d.product_id for m in d.similar)})):
+            self._forget(s)
+        return s
+
+    def recheck(self, s: IntakeSession) -> str:
+        """Compare the request with what exists, unless that was done for exactly this request. The question the
+        person has to answer about it, or ""."""
+        d = self.current(s).draft
+        if d.missing() or d.size in SIZED_QUESTIONS:
+            return ""
+        if not s.compared:
+            self._compare(s)
+            s.compared = self._request(d)
+            if d.offers:
+                return self._offer(s)
+        return self._duplicate_question(s) if s.duplicate else ""
+
     def _compare(self, s: IntakeSession) -> None:
         """What exists that this is about: by words, then by meaning where a model can be asked."""
         from . import matching
 
         d = s.draft
-        d.enhances, d.match = "", {}
         d.related_capability = self._overlap(d)
-        if self.services.settings.mode != "live" or not d.product_id or d.size in SIZED_QUESTIONS:
+        if self.services.settings.mode != "live" or not self.sees(d.product_id):
             return
         got = matching.find(self.services, d.title, d.problem, d.product_id, [p for p in s.lanes if self.sees(p)],
                             f"intake-{s.id}")
-        offers = got.pop("offers")
-        d.match, d.similar = got, offers + [m for m in d.similar if m["id"] not in {o["id"] for o in offers}]
+        offers, words = got.pop("offers"), {identity(m): m for m in d.similar}
+        for m in offers:  # both signals count: engine.create still goes by the words
+            if (w := words.pop(identity(m), None)) and w["duplicate"]:
+                m["duplicate"] = True
+        d.match, d.similar = got, offers + list(words.values())
+
+    def _choices(self, s: IntakeSession) -> dict[str, dict]:
+        """What the person can say to choose each offer: its id alone only when no other offer has it."""
+        out: dict[str, dict] = {}
+        ids = [m["id"].lower() for m in s.draft.offers]
+        for m in s.draft.offers:
+            full = f"{m['id']} ({m['product_id']}, {m['kind']})"
+            short = m["id"] if ids.count(m["id"].lower()) == 1 else full
+            for said in (f"enhance {short}", short, f"enhance {full}"):
+                out[said.lower()] = m
+        return out
 
     def _offer(self, s: IntakeSession) -> str:
         """Enhance what exists, or say it's something new: the person decides."""
         from .duplicates import describe
 
         s.awaiting = "enhance"
-        offers = s.draft.offers
-        s.options = [f"Enhance {m['id']}" for m in offers] + ["It's something new"]
+        offers, said = s.draft.offers, self._choices(s)
+        s.options = [f"Enhance {m['id']}" + ("" if m["id"].lower() in said else f" ({m['product_id']}, {m['kind']})")
+                     for m in offers] + [NEW]
         names = self.lane_names(list({m["product_id"] for m in offers}))
         found = "\n".join(f"- {describe(m)}" + (f" in {names[m['product_id']]}" if m["product_id"] != s.draft.product_id
                                                  else "") + f": {m['reason']}" for m in offers)
@@ -438,37 +505,53 @@ class IntakeAgent:
             "it" if len(offers) == 1 else "one of them") + ", or something new?")
 
     def _answer_offer(self, s: IntakeSession, text: str) -> str:
-        from .duplicates import describe
-
-        d, offers = s.draft, s.draft.offers
-        s.awaiting = ""
-        if re.match(r"\s*(enhance|extend|yes)\b", text, re.I):
-            named = [m for m in offers if re.search(rf"(?<![\w-]){re.escape(m['id'])}(?![\w-])", text, re.I)]
-            if len(named or offers) != 1:
-                return self._offer(s)
-            [m] = named or offers
-            d.enhances, d.not_duplicate_reason = describe(m), ""
-            if m["product_id"] != d.product_id:  # the work belongs where the thing is
-                d.product_id = m["product_id"]
-                d.ui = self.touches_ui(d)
-            return self._next_question(s) or self._summary(s)
-        if re.fullmatch(r"\W*(it'?s |it is )?(something |a )?(new|different)( feature)?\W*|\W*no\W*", text, re.I):
+        """Only an offer named exactly, a plain yes to the only one, or a plain no counts. The rest is asked again."""
+        offers = s.draft.offers
+        said = " ".join(text.lower().split()).strip(" .!")
+        chosen = self._choices(s).get(said) or (offers[0] if len(offers) == 1 and _YES.fullmatch(said) else None)
+        if chosen:
+            return self._enhance(s, chosen)
+        if _NEW.fullmatch(said):
             s.awaiting = "not_duplicate_reason"
             return "How is it different? I'll note it for the G1 approver."
-        d.not_duplicate_reason = text.strip()
-        return self._summary(s)
+        why = _NEW_BECAUSE.match(text)
+        if why and self._reason(s, why["why"]):
+            return self._summary(s)
+        return ("I didn't take that as an answer. Choose one below, or change the title or the problem if the request "
+                "is different.\n\n" + self._offer(s))
+
+    def _reason(self, s: IntakeSession, text: str) -> bool:
+        """Note why it's different, when the text can be a reason: not a question, a yes, or a choice of an offer."""
+        said = " ".join(text.split())
+        if len(said.split()) < 2 or said.endswith("?") or re.match(r"(yes|enhance|extend)\b", said, re.I):
+            return False
+        s.draft.not_duplicate_reason, s.awaiting = said, ""
+        return True
+
+    def _enhance(self, s: IntakeSession, m: dict) -> str:
+        d, s.awaiting = s.draft, ""
+        d.enhances = {k: m[k] for k in ("id", "kind", "product_id", "title", "status", "stage", "relation")}
+        d.not_duplicate_reason = ""
+        if m["product_id"] != d.product_id:  # the work belongs where the thing is
+            d.product_id = m["product_id"]
+            d.ui = self.touches_ui(d)
+            d.related_capability = self._overlap(d)  # and that product may have something like it too
+            d.similar = [m, *(x for x in d.similar if identity(x) != identity(m))]
+        s.compared = self._request(d)
+        return self._duplicate_question(s) if s.duplicate else self._next_question(s) or self._summary(s)
 
     def _overlap(self, d: Draft) -> str:
         """Find what the product already has that looks like this draft; returns the closest
         related item for the description (duplicates are handled by the caller)."""
         from .duplicates import describe, find_similar
 
-        if not d.product_id:
+        if not d.product_id or not self.sees(d.product_id):
             d.similar = []
             return ""
         lookup = getattr(self.services, "features", None)
         features = lookup(d.product_id) if callable(lookup) else []
-        d.similar = find_similar(d.title, d.problem, features, self.services.catalog.lookup(d.product_id))
+        d.similar = [{**m, "product_id": d.product_id} for m in find_similar(
+            d.title, d.problem, features, self.services.catalog.lookup(d.product_id))]
         related = [m for m in d.similar if not m["duplicate"]]
         return describe(related[0]) if related else ""
 
@@ -476,7 +559,7 @@ class IntakeAgent:
         from .duplicates import describe
 
         s.awaiting = "not_duplicate_reason"
-        dups = [m for m in s.draft.similar if m["duplicate"]]
+        dups = s.unanswered
         return ("This looks like " + "; ".join(describe(m) for m in dups) + ". If it's the same need, add to that "
                 "feature instead of starting a new one. If it's different, tell me how, and I'll note it for the "
                 "G1 approver.")
@@ -564,6 +647,8 @@ class IntakeAgent:
         s.draft.experience = exp
 
     def _summary(self, s: IntakeSession) -> str:
+        from .duplicates import describe
+
         d = s.draft
         if d.size == "initiative":
             name = self.lane_names([d.product_id]).get(d.product_id, d.product_id)
@@ -591,7 +676,7 @@ class IntakeAgent:
         name = self.lane_names([d.product_id]).get(d.product_id, d.product_id)
         lines = [f"Here's the intent for {name}:", f"“{d.title}”"]
         if d.enhances:
-            lines.append(f"It enhances {d.enhances}, so the agents start from that.")
+            lines.append(f"It enhances {describe(d.enhances)}, so the agents start from that.")
         elif d.related_capability:
             lines.append(f"It looks related to {d.related_capability}; I've noted that so the agents build on it.")
         if d.not_duplicate_reason:
@@ -608,14 +693,18 @@ class IntakeAgent:
             return f"This intent was submitted as {s.feature_id}. Start a new conversation for another one."
         s.messages.append({"role": "user", "text": text, "at": now()})
         s.options = []
-        if s.awaiting == "not_duplicate_reason":  # the creator's answer to "this looks like X"
-            s.draft.not_duplicate_reason = text.strip()
-            s.awaiting = ""
-            reply = self._summary(s)
-            s.messages.append({"role": "agent", "text": reply, "at": now()})
-            return reply
-        if s.awaiting == "enhance":
-            reply = self._answer_offer(s, text)
+        self.current(s)
+        if s.awaiting in ("enhance", "not_duplicate_reason", "stale"):
+            if s.awaiting == "enhance":
+                reply = self._answer_offer(s, text)
+            elif s.awaiting == "not_duplicate_reason":  # the creator's answer to "this looks like X"
+                chosen = self._choices(s).get(" ".join(text.lower().split()).strip(" .!"))
+                reply = (self._enhance(s, chosen) if chosen else self._summary(s) if self._reason(s, text) else
+                         "Say in a few words how it is different; I'll note it for the G1 approver.")
+            else:  # what they were asked about has changed since
+                s.awaiting = ""
+                reply = ("What I had found has changed, so I compared again. "
+                         + (self.recheck(s) or self._next_question(s) or self._summary(s)))
             s.messages.append({"role": "agent", "text": reply, "at": now(),
                                **({"options": list(s.options)[:4]} if s.options else {})})
             return reply
@@ -643,7 +732,6 @@ class IntakeAgent:
             d.product_id = ""
         elif not d.product_id and len(s.lanes) == 1:
             d.product_id = s.lanes[0]
-        s.overlap_checked = False
 
     def _delegate_rest(self, s: IntakeSession) -> None:
         """'Leave the rest to the agent': what the agent can propose, it proposes."""
@@ -803,21 +891,17 @@ class IntakeAgent:
                 d.size = "feature"
         elif m := _TITLE_EDIT.match(text):
             d.title = m.group(1).strip().rstrip(".")
-            return "Title updated. " + self._summary(s)
+            return "Title updated. " + (self.recheck(s) or self._summary(s))
         else:
             d.problem = f"{d.problem.rstrip()}\n\n{text.strip()}"
-            return "Added that to the problem statement. " + (self._summary(s) if not d.missing() else self._next_question(s))
+            return "Added that to the problem statement. " + (
+                self.recheck(s) or self._next_question(s) or self._summary(s))
 
         if not [f for f in FIELDS if not getattr(d, f)] and not s.ui_checked:
             s.ui_checked = True
             d.ui = self.touches_ui(d)
-        if not d.missing() and not s.overlap_checked:
-            s.overlap_checked = True
-            self._compare(s)
-            if d.offers:
-                return self._offer(s)
-        if not d.missing() and s.duplicate:
-            return self._duplicate_question(s)
+        if asked := self.recheck(s):
+            return asked
         question = self._next_question(s)
         if question:
             lead = ("Got it. " if len([m for m in s.messages if m["role"] == "user"]) > 1 else
@@ -882,14 +966,9 @@ class IntakeAgent:
             s.ui_checked = True
             s.draft.ui = self.touches_ui(s.draft)
         s.options = [str(o)[:80] for o in (data.get("options") or []) if isinstance(o, str) and o.strip()][:4]
-        if not s.draft.missing() and not s.overlap_checked:
-            s.overlap_checked = True
-            self._compare(s)
-            if s.draft.offers:
-                return self._offer(s)
-        if not s.draft.missing() and s.duplicate:
-            s.options = []
-            return self._duplicate_question(s)
+        if asked := self.recheck(s):
+            s.options = s.options if s.awaiting == "enhance" else []
+            return asked
         return str(data.get("reply") or "Could you say a bit more about what you need?")
 
     def update_draft(self, s: IntakeSession, changes: dict) -> None:
@@ -933,18 +1012,16 @@ class IntakeAgent:
             if k == "product_id" and v and v not in s.lanes:
                 raise PermissionError(f"You can't submit intents for {v}")
             setattr(s.draft, k, str(v).strip())
-        if set(changes) & {"product_id", "title", "problem"}:
-            s.draft.not_duplicate_reason = s.draft.enhances = ""  # what it looks like may have changed
-            s.overlap_checked = not s.draft.missing()
-            if not s.overlap_checked:  # compared by meaning once it says enough
-                s.draft.related_capability = self._overlap(s.draft)
-                return
-            self._compare(s)
-            if s.awaiting == "enhance":
-                s.awaiting, s.options = "", []
-            if s.draft.offers:
-                reply = self._offer(s)
-                s.messages.append({"role": "agent", "text": reply, "at": now(), "options": list(s.options)[:4]})
+        self.current(s)
+        if s.awaiting == "stale":
+            s.awaiting = ""
+        had = s.compared
+        asked = self.recheck(s)
+        if not s.compared:  # compared by meaning once it says enough
+            s.draft.related_capability = self._overlap(s.draft)
+        elif asked and s.compared != had:
+            s.messages.append({"role": "agent", "text": asked, "at": now(),
+                               **({"options": list(s.options)[:4]} if s.options else {})})
 
 
 # --------------------------------------------------------------------------- evals
@@ -971,7 +1048,8 @@ def eval_case(services, s: IntakeSession):
                          "size_suggested": d.size_suggested},
                     output=json.dumps(confirmed), status="passed",
                     label={"decision": "submitted", **confirmed, "enhances": d.enhances,
-                           "offered": [{k: m[k] for k in ("id", "relation")} for m in d.offers]})
+                           "offered": [{k: m[k] for k in ("id", "relation")} for m in d.offers
+                                       if m["product_id"] == d.product_id]})
 
 
 def invented_numbers(said: list[str], measure: str) -> list[str]:

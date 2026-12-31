@@ -527,6 +527,7 @@ export function DecisionPanel({
     noTraffic.length > 0;
   const knowing =
     !!item.roadmap_fit ||
+    !!item.enhances?.id ||
     (item.related_features?.length ?? 0) > 0 ||
     !!item.design_review ||
     !!item.rules ||
@@ -1152,10 +1153,15 @@ export function DecisionPanel({
         </div>
       )}
 
+      {item.enhances?.id && (
+        <p>
+          The creator chose to enhance <strong>{item.enhances.id}</strong> “{item.enhances.title}”.
+        </p>
+      )}
       {item.related_features && item.related_features.length > 0 && (
         <div>
           <h3>Already in this product</h3>
-          {item.not_duplicate_reason && (
+          {item.not_duplicate_reason && item.not_duplicate_reason !== `It enhances ${item.enhances?.id}` && (
             <p className="small">The creator says it's different: {item.not_duplicate_reason}</p>
           )}
           <SimilarList items={item.related_features} />

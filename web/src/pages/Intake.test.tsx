@@ -620,7 +620,7 @@ describe("duplicates", () => {
       session({
         draft: draft({
           similar: [{ ...same, score: 1, duplicate: true, relation: "same", reason: "It exports too." }],
-          enhances: "CLN-2 “CSV export v1” (already released)",
+          enhances: { ...same, product_id: "CLN", relation: "same" },
           match: { mode: "words", note: "Compared by words only this time." },
         }),
         missing: [],

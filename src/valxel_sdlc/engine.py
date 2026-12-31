@@ -521,10 +521,12 @@ class FeatureEngine(WatchingMixin, RoadmapMixin, OperationsMixin, CostsMixin, Re
                background: bool = False, not_duplicate_reason: str = "", initiative_id: str = "",
                track: str = "standard", hotfix: dict | None = None, pilot: bool = False,
                profile: str = "", attachments: tuple[str, list[dict]] | None = None, ui: bool | None = None,
-               eval_seed: dict | None = None) -> str:
+               eval_seed: dict | None = None, enhances: dict | None = None) -> str:
         from . import profiles
         from .duplicates import DuplicateIntent
 
+        if enhances and enhances.get("product_id") != product_id:
+            raise ValueError(f"{enhances.get('id')} isn't in {product_id}")
         seeded = _seed(eval_seed)  # an eval install's seeded case only (ADR 0018); the seed node checks again
 
         # Read and validate the product's governance from its own org, and pin the commits.
@@ -558,6 +560,7 @@ class FeatureEngine(WatchingMixin, RoadmapMixin, OperationsMixin, CostsMixin, Re
                # A share of a product's new features pins its merged governance change first (canary_ref).
                "governance_variant": gov_variant,
                "related_features": similar, "not_duplicate_reason": not_duplicate_reason.strip(),
+               "enhances": dict(enhances or {}),
                "initiative_id": initiative_id, "track": track, "hotfix": dict(hotfix or {}), "pilot": bool(pilot),
                "profile": profile, "profile_note": safe_note, "ship": ship,
                # Whether it changes what people see (UX design and G3 run only then); G2 can change it.

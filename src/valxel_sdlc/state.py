@@ -79,6 +79,7 @@ class FeatureState(TypedDict, total=False):
     # {"phase", "artifacts": {kind: {"phase", "content"}}, "gates": [...]} (ADR 0018).
     eval_seed: dict
     related_features: list[dict]  # similar features and capabilities found when it was created
+    enhances: dict  # the existing feature or capability the creator chose to enhance: id, kind, product_id, title
     not_duplicate_reason: str  # why the creator says it isn't a duplicate, when it looked like one
     initiative_id: str  # the approved initiative this feature delivers ('' = unplanned work)
     track: str  # standard | hotfix (an incident's fix: starts at planning, on-call approves G5 and G6)

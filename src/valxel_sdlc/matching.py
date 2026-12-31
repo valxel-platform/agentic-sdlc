@@ -9,11 +9,14 @@ before (duplicates.py), and says so. Only what the person may see is ever read, 
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import math
 import re
+import time
 from array import array
+from collections import OrderedDict
 
 from .agents import untrusted
 from .duplicates import similarity
@@ -28,9 +31,9 @@ RELATIONS = ("same", "extends")
 WORDS_ONLY = "Compared by words only this time, so something described in other words may have been missed."
 
 # shortcut: kept in this process, so each replica embeds the names again after a restart; a table once that costs or
-# takes enough to notice.
-_vectors: dict[tuple[str, str], array] = {}
-MOST_VECTORS = 5000
+# takes enough to notice. By product, model as it is served, and a digest: never the text itself.
+_vectors: OrderedDict[tuple[str, ...], tuple[float, array]] = OrderedDict()
+MOST_VECTORS, KEEP_S = 5000, 24 * 3600
 
 
 def existing(services, product_id: str, products: list[str]) -> list[dict]:
@@ -49,30 +52,34 @@ def existing(services, product_id: str, products: list[str]) -> list[dict]:
 
 
 def find(services, title: str, problem: str, product_id: str, products: list[str], thread: str) -> dict:
-    """{"mode": embeddings | names | words, "retrieved": ids the model was given, "judged": the same once it answered,
-    "offers": existing items the request is the same as or extends, closest first, "note": what to tell the person}."""
+    """{"mode": embeddings | names | words, "available": how many items there were, "retrieved": ids the model was
+    given, "judged": the same once it answered, "offers": items the request is the same as or extends, closest first,
+    "note": what to tell the person, whenever embeddings weren't used}. `product_id` is one the person may see."""
     rows, request = existing(services, product_id, products), f"{title}\n{problem}".strip()
     if not rows:
-        return {"mode": "names", "retrieved": [], "judged": [], "offers": [], "note": ""}
-    mode, near, note = "names", None, ""
+        return {"mode": "names", "available": 0, "retrieved": [], "judged": [], "offers": [], "note": ""}
+    mode, near, note, why = "names", None, "", ""
     if ready(services):
         try:
             mode, near = "embeddings", _closest(services, request, rows, thread)
         except Exception:
             log.warning("%s: embedding failed; the names are compared instead", thread, exc_info=True)
-            mode = "names"
+            mode, why = "names", "The closest matches couldn't be looked up, so "
     if near is None:
         near = sorted(rows, key=lambda r: -similarity(title, problem, r["title"], r["about"]))[:MOST_NAMES]
+        note = f"{why}the names of all {len(rows)} existing features and capabilities were read instead." if why else (
+            f"Compared with the names of all {len(rows)} existing features and capabilities.")
         if len(rows) > len(near):
-            note = (f"Compared with {len(near)} of {len(rows)} existing features and capabilities, the closest by "
-                    "words: something described in other words may have been missed.")
+            note = (f"Compared with the names of {len(near)} of {len(rows)} existing features and capabilities, the "
+                    "closest by words: something described in other words may have been missed.")
     ids = [r["id"] for r in near]
     try:
         offers = _judge(services, request, near, thread)
     except Exception:
         log.warning("%s: matching failed; words are compared instead", thread, exc_info=True)
-        return {"mode": "words", "retrieved": ids, "judged": [], "offers": [], "note": WORDS_ONLY}
-    return {"mode": mode, "retrieved": ids, "judged": ids, "offers": offers, "note": note}
+        return {"mode": "words", "available": len(rows), "retrieved": ids, "judged": [], "offers": [],
+                "note": WORDS_ONLY}
+    return {"mode": mode, "available": len(rows), "retrieved": ids, "judged": ids, "offers": offers, "note": note}
 
 
 def ready(services) -> bool:
@@ -90,16 +97,23 @@ def _tags(thread: str, role: str = EMBEDDER) -> CallTags:
 
 
 def _closest(services, request: str, rows: list[dict], thread: str) -> list[dict]:
-    model = services.settings.role(EMBEDDER).model
+    role = services.settings.role(EMBEDDER)
+    served = services.settings.providers.get(role.provider)
+    model = (role.model, served.url() if served else "", served.pinned if served else "")
     texts = [f"{r['title']}\n{r['about']}".strip() for r in rows]
-    if len(_vectors) > MOST_VECTORS:
-        _vectors.clear()
-    new = [t for t in dict.fromkeys(texts) if (model, t) not in _vectors]
-    got = services.gateway.embed(_tags(thread), [request, *new])
-    _vectors.update({(model, t): _unit(v) for t, v in zip(new, got[1:], strict=True)})
+    keys = [(r["product_id"], *model, hashlib.sha256(t.encode()).hexdigest()) for r, t in zip(rows, texts, strict=True)]
+    at = time.monotonic()
+    have = {k: v[1] for k in keys if (v := _vectors.get(k)) and at - v[0] < KEEP_S}
+    new = {k: t for k, t in zip(keys, texts, strict=True) if k not in have}
+    got = services.gateway.embed(_tags(thread), [request, *new.values()])
+    for k, vector in zip(new, got[1:], strict=True):
+        have[k] = _unit(vector)
+        _vectors[k] = (at, have[k])
+        while len(_vectors) > MOST_VECTORS:
+            _vectors.popitem(last=False)
     asked = _unit(got[0])
-    near = {t: sum(a * b for a, b in zip(asked, _vectors[model, t], strict=True)) for t in set(texts)}
-    return [r for _, r in sorted(zip(texts, rows, strict=True), key=lambda p: -near[p[0]])][:CLOSEST]
+    near = {k: sum(a * b for a, b in zip(asked, v, strict=True)) for k, v in have.items()}
+    return [r for _, r in sorted(zip(keys, rows, strict=True), key=lambda p: -near[p[0]])][:CLOSEST]
 
 
 def _unit(v: list[float]) -> array:
