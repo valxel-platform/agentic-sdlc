@@ -188,6 +188,70 @@ def test_a_threat_waiting_for_an_unrelated_product_opens_once_it_is_read(world, 
     assert world.open() == {"FARM"} and world.engine.unmatched_signals() == []
 
 
+def fails_once(obj, name, monkeypatch, *, after=False):
+    """The next call of obj.name stops the work, before or after it did its part."""
+    real, left = getattr(obj, name), [1]
+
+    def call(*a, **k):
+        if left and not after:
+            raise ConnectionError(f"stopped at {left.pop()}")
+        out = real(*a, **k)
+        if left:
+            raise ConnectionError(f"stopped at {left.pop()}")
+        return out
+
+    monkeypatch.setattr(obj, name, call)
+
+
+@pytest.mark.parametrize("stop", ["storing the signal", "after storing it", "starting the incident", "retiring"])
+def test_a_retry_that_stops_anywhere_loses_nothing_and_opens_one_incident(world, how, stop, monkeypatch):
+    world.unreadable("CLN")
+    world.send(how, threat(severity=9.5, workload=NAME))
+    world.unreadable()
+    store = world.engine.services.signals
+    fails_once(*{"storing the signal": (store, "add"), "after storing it": (store, "add"),
+                 "starting the incident": (world.engine, "_submit"), "retiring": (store, "retire_unmatched")}[stop],
+               monkeypatch, after=stop == "after storing it")
+    if stop == "retiring":  # the incident is open; only the record is left
+        with pytest.raises(ConnectionError):
+            retry_unplaced(world.engine)
+    else:
+        assert retry_unplaced(world.engine) == 0
+    assert len(store.waiting()) == 1
+    assert retry_unplaced(world.engine) == 1
+    [incident] = store.open_incidents("FARM")
+    assert store.waiting() == [] and world.engine.started(incident)
+    assert [r["feature_id"] for r in world.engine.index.all() if r["feature_id"] == incident] == [incident]
+
+
+def test_a_newer_record_of_the_same_finding_outlives_the_older_retry(world, monkeypatch):
+    world.unreadable("CLN")
+    world.send("queue", threat(severity=9.5, workload=NAME))
+    world.unreadable()
+    store, ingest = world.engine.services.signals, world.engine.ingest
+
+    def meanwhile(signals, **k):  # the same finding arrives again, and can't be placed, during the retry
+        out = ingest(signals, **k)
+        store.add_unmatched({**signals[0], "title": "newer", "unread": ["CLN", "FARM"]}, "still away")
+        monkeypatch.setattr(world.engine, "ingest", ingest)
+        return out
+
+    monkeypatch.setattr(world.engine, "ingest", meanwhile)
+    assert retry_unplaced(world.engine) == 1
+    assert [r["title"] for r in store.waiting()] == ["newer"]
+    assert retry_unplaced(world.engine) == 1
+    assert store.waiting() == [] and len(store.open_incidents("FARM")) == 1
+
+
+def test_an_old_finding_is_not_starved_by_newer_ones(world):
+    world.unreadable("CLN")
+    world.send("queue", threat(severity=9.5, workload=NAME))
+    for n in range(600):  # none of these waits for anything
+        world.engine.services.signals.add_unmatched({"fingerprint": f"n{n}", "labels": {}}, "no product")
+    world.unreadable()
+    assert retry_unplaced(world.engine) == 1 and world.open() == {"FARM"}
+
+
 def test_a_waiting_finding_that_is_resolved_isnt_opened_later(world):
     world.unreadable("CLN")
     world.send("queue", threat(severity=9.5, workload=NAME))

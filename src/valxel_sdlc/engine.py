@@ -271,6 +271,10 @@ class FeatureEngine(WatchingMixin, RoadmapMixin, OperationsMixin, CostsMixin, Re
         return (thread_id in self.running or self.cluster.busy(thread_id)
                 or (self.queue is not None and bool(self.queue.queued_among([thread_id]))))
 
+    def started(self, thread_id: str) -> bool:
+        """Whether the thread has a first checkpoint, or is about to: a stop no longer loses it."""
+        return bool(self._state(thread_id)) or self.is_running(thread_id)
+
     def busy_among(self, threads: list[str]) -> set[str]:
         out = (self.running & set(threads)) | self.cluster.busy_among(threads)
         return out | (self.queue.queued_among(threads) if self.queue is not None else set())

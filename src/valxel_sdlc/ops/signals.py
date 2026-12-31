@@ -788,14 +788,24 @@ def place(services, sig: dict) -> Placement:
 
 def retry_unplaced(engine) -> int:
     """The watcher's job: a finding kept because some product couldn't be checked is placed again once
-    fewer are in the way."""
-    store, n = engine.services.signals, 0
-    for row in store.unmatched(500):
-        if not row.get("unread") or list(place(engine.services, row).unread) == row["unread"]:
+    that changed, oldest first. Its record goes only once what replaces it is stored (the incident, or a
+    newer record), so a failure or a stop in between leaves it for the next run."""
+    services, n = engine.services, 0
+    rows = services.signals.waiting()
+    config = _products(services)[1] if rows else []
+    running = running_images(services)[1] if any("vulnerability" in r["labels"] for r in rows) else []
+    for row in rows:
+        if row["unread"] == (running if "vulnerability" in row["labels"] else config):
             continue
-        store.forget_unmatched(row["fingerprint"])
-        engine.ingest([{k: v for k, v in row.items() if k not in ("unread", "reason", "received_at")}], background=True)
-        n += 1
+        sig = {k: v for k, v in row.items() if k not in ("id", "unread", "reason", "received_at")}
+        try:
+            touched = engine.ingest([sig], background=True, replay=row["id"])
+        except Exception:
+            log.exception("%s couldn't be placed again; it stays pending", row["fingerprint"])
+            continue
+        if all(engine.started(i) for i in touched):
+            services.signals.retire_unmatched(row["id"])
+            n += 1
     return n
 
 
@@ -861,9 +871,11 @@ class SignalStore(Protocol):
     def open_incidents(self, product_id: str) -> list[str]: ...
     def move(self, from_incident: str, to_incident: str, fingerprint: str | None = None) -> int: ...
     # Signals that matched no product: kept so a mislabelled alert is seen and fixed, not lost.
-    def add_unmatched(self, signal: dict, reason: str) -> None: ...
+    def add_unmatched(self, signal: dict, reason: str) -> int: ...  # its record's id
     def unmatched(self, limit: int = 100) -> list[dict]: ...
-    def forget_unmatched(self, fingerprint: str) -> None: ...  # placed, or resolved: nothing left to place
+    def waiting(self) -> list[dict]: ...  # those to place again (retry_unplaced), oldest first, with their id
+    def retire_unmatched(self, row_id: int) -> None: ...  # this record only: what replaces it is stored
+    def forget_unmatched(self, fingerprint: str, before: int | None = None) -> None: ...  # resolved since
 
 
 # How long a signal that matched no product is kept.
@@ -898,6 +910,7 @@ class InMemorySignalStore:
         self.rows: list[dict] = []
         self.closed: set[str] = set()
         self.unmatched_rows: list[dict] = []
+        self._last_id = 0
         self._lock = threading.Lock()
 
     def add(self, incident_id, product_id, signal) -> None:
@@ -935,18 +948,29 @@ class InMemorySignalStore:
                     n += 1
             return n
 
-    def add_unmatched(self, signal, reason) -> None:
+    def add_unmatched(self, signal, reason) -> int:
         with self._lock:
-            self.unmatched_rows.append({**signal, "reason": reason, "received_at": now()})
+            self._last_id += 1
+            self.unmatched_rows.append({**signal, "reason": reason, "received_at": now(), "id": self._last_id})
             del self.unmatched_rows[:-1000]
+            return self._last_id
 
     def unmatched(self, limit=100) -> list[dict]:
         with self._lock:
-            return [dict(r) for r in reversed(self.unmatched_rows[-limit:])]
+            return [{k: v for k, v in r.items() if k != "id"} for r in reversed(self.unmatched_rows[-limit:])]
 
-    def forget_unmatched(self, fingerprint) -> None:
+    def waiting(self) -> list[dict]:
         with self._lock:
-            self.unmatched_rows = [r for r in self.unmatched_rows if r.get("fingerprint") != fingerprint]
+            return [dict(r) for r in self.unmatched_rows if r.get("unread")]
+
+    def retire_unmatched(self, row_id) -> None:
+        with self._lock:
+            self.unmatched_rows = [r for r in self.unmatched_rows if r["id"] != row_id]
+
+    def forget_unmatched(self, fingerprint, before=None) -> None:
+        with self._lock:
+            self.unmatched_rows = [r for r in self.unmatched_rows if r.get("fingerprint") != fingerprint
+                                   or (before is not None and r["id"] >= before)]
 
 
 class PostgresSignalStore:
@@ -1007,12 +1031,13 @@ class PostgresSignalStore:
                 (to_incident, from_incident, fingerprint, fingerprint))
             return cur.rowcount
 
-    def add_unmatched(self, signal, reason) -> None:
+    def add_unmatched(self, signal, reason) -> int:
         with self.pool.connection() as conn:
-            conn.execute("INSERT INTO valxel_unmatched_signals (data, reason) VALUES (%s::jsonb, %s)",
-                         (json.dumps(signal, default=str), reason))
+            row = conn.execute("INSERT INTO valxel_unmatched_signals (data, reason) VALUES (%s::jsonb, %s) "
+                               "RETURNING id", (json.dumps(signal, default=str), reason)).fetchone()
             conn.execute("DELETE FROM valxel_unmatched_signals WHERE received_at < now() - make_interval(days => %s)",
                          (UNMATCHED_DAYS,))
+        return row["id"]
 
     def unmatched(self, limit=100) -> list[dict]:
         with self.pool.connection() as conn:
@@ -1020,8 +1045,19 @@ class PostgresSignalStore:
                                 (limit,)).fetchall()
         return [{**dict(r["data"]), "reason": r["reason"], "received_at": r["received_at"].isoformat()} for r in rows]
 
-    def forget_unmatched(self, fingerprint) -> None:
+    def waiting(self) -> list[dict]:
         with self.pool.connection() as conn:
-            conn.execute("DELETE FROM valxel_unmatched_signals WHERE data->>'fingerprint' = %s", (fingerprint,))
+            rows = conn.execute("SELECT id, data FROM valxel_unmatched_signals WHERE data ? 'unread' "
+                                "ORDER BY id").fetchall()
+        return [{**dict(r["data"]), "id": r["id"]} for r in rows]
+
+    def retire_unmatched(self, row_id) -> None:
+        with self.pool.connection() as conn:
+            conn.execute("DELETE FROM valxel_unmatched_signals WHERE id = %s", (row_id,))
+
+    def forget_unmatched(self, fingerprint, before=None) -> None:
+        with self.pool.connection() as conn:
+            conn.execute("DELETE FROM valxel_unmatched_signals WHERE data->>'fingerprint' = %s "
+                         "AND (%s::bigint IS NULL OR id < %s)", (fingerprint, before, before))
 
 
