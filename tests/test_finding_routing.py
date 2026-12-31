@@ -7,6 +7,7 @@ import base64
 import copy
 import hashlib
 import json
+import time
 
 import pytest
 from fastapi.testclient import TestClient
@@ -222,6 +223,44 @@ def test_a_retry_that_stops_anywhere_loses_nothing_and_opens_one_incident(world,
     [incident] = store.open_incidents("FARM")
     assert store.waiting() == [] and world.engine.started(incident)
     assert [r["feature_id"] for r in world.engine.index.all() if r["feature_id"] == incident] == [incident]
+
+
+def test_a_restart_before_the_incident_runs_loses_nothing(world, monkeypatch):
+    """The local pool holds the job and the process stops: the incident is picked up again, once."""
+    engine = world.engine
+    assert engine.queue is None
+    world.unreadable("CLN")
+    world.send("queue", threat(severity=9.5, workload=NAME))
+    world.unreadable()
+    held = []
+    with monkeypatch.context() as m:
+        m.setattr(engine._pool, "submit", held.append)
+        assert retry_unplaced(engine) == 1
+    [incident] = engine.services.signals.open_incidents("FARM")
+    assert len(held) == 1 and engine.services.signals.waiting() == []
+    # The restart: what only this process knew is gone.
+    engine.running.clear()
+    engine.queued.pop(incident, None)
+    assert engine.recover_stranded() == [incident]
+    engine._pool.submit(lambda: None).result(timeout=30)
+    for _ in range(300):
+        if not engine.is_running(incident):
+            break
+        time.sleep(0.1)
+    assert engine.services.signals.open_incidents("FARM") == [incident]
+    assert engine._state(incident)["triage"] and engine.recover_stranded() == []
+
+
+def test_a_record_stays_while_its_incident_is_only_in_memory(world, monkeypatch):
+    engine, store = world.engine, world.engine.services.signals
+    world.unreadable("CLN")
+    world.send("queue", threat(severity=9.5, workload=NAME))
+    world.unreadable()
+    with monkeypatch.context() as m:  # it's on its way, and nothing is saved yet
+        m.setattr(engine, "_submit", lambda thread_id, payload: engine.running.add(thread_id))
+        assert retry_unplaced(engine) == 0
+        assert retry_unplaced(engine) == 0
+    assert len(store.waiting()) == 1 and len(store.open_incidents("FARM")) == 1
 
 
 def test_a_newer_record_of_the_same_finding_outlives_the_older_retry(world, monkeypatch):

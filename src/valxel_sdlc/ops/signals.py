@@ -803,7 +803,7 @@ def retry_unplaced(engine) -> int:
         except Exception:
             log.exception("%s couldn't be placed again; it stays pending", row["fingerprint"])
             continue
-        if all(engine.started(i) for i in touched):
+        if all(engine.saved(i) for i in touched):
             services.signals.retire_unmatched(row["id"])
             n += 1
     return n
