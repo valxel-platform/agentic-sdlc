@@ -23,10 +23,21 @@ import logging
 import threading
 import time
 from collections import Counter
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
 log = logging.getLogger("valxel.authz")
+
+
+def names(approver: str, login: str, teams: Iterable[str], groups: Iterable[str]) -> bool:
+    """An approver entry (a login, a GitHub team, a workspace's or an identity provider's group) names this person."""
+    a = approver.strip().lstrip("@").lower()
+    if a.startswith("group:"):  # a workspace's approver group
+        return a[len("group:"):] in {g.lower() for g in groups}
+    if "/" in a or a.startswith("idp:"):  # a team; or a group in the team's own identity provider, read at sign-in
+        return a in {t.lower() for t in teams}
+    return a == login.lower()
 
 
 @dataclass(frozen=True)
@@ -40,6 +51,10 @@ class Subject:
     signed_in_at: float = 0.0
     scopes: frozenset[str] = frozenset()  # an assistant's (fix 4); empty for people and agents
     idp: str = ""
+    orgs: tuple[str, ...] = ()
+    teams: tuple[str, ...] = ()
+    groups: tuple[str, ...] = ()
+    products: dict[str, list[str]] = field(default_factory=dict)  # workspace -> those they may see ([] = all)
 
     @classmethod
     def of(cls, user: Any, scopes: frozenset[str] | None = None) -> Subject:
@@ -48,10 +63,16 @@ class Subject:
         return cls(login=str(getattr(user, "login", "") or ""), kind="assistant" if idp == "mcp" else "person",
                    roles=dict(getattr(user, "roles", {}) or {}), strong=bool(getattr(user, "strong", False)),
                    signed_in_at=float(getattr(user, "signed_in_at", 0) or 0), scopes=frozenset(scopes or ()),
-                   idp=idp)
+                   idp=idp, orgs=tuple(getattr(user, "orgs", None) or ()),
+                   teams=tuple(getattr(user, "teams", None) or ()),
+                   groups=tuple(getattr(user, "groups", None) or ()),
+                   products=dict(getattr(user, "products", None) or {}))
 
     def role_in(self, workspace: str) -> str:
         return self.roles.get(workspace, "")
+
+    def matches(self, approver: str) -> bool:
+        return names(approver, self.login, self.teams, self.groups)
 
 
 @dataclass(frozen=True)

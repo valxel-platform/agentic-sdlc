@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 
+from ... import authz
 from ...governance import GovernanceError
 from ...intake import IntakeAgent
 from ...web.auth import (
@@ -215,7 +216,8 @@ def build(ctx: SimpleNamespace) -> APIRouter:
         return sorted({x.lower() for x in (user.email, user.login) if x})
 
     def _assistant_call(user: User) -> None:
-        if user.idp == "mcp":  # an assistant can't manage assistants, its own grant included
+        if not ctx.allowed(user, "assistant.manage", authz.Resource("assistant", user.login), None,
+                           user.idp != "mcp"):  # an assistant can't manage assistants, its own grant included
             raise HTTPException(403, "Manage assistants in the web app, not through an assistant")
 
     @api.get("/me/assistants")
@@ -284,4 +286,6 @@ def build(ctx: SimpleNamespace) -> APIRouter:
 
 def tool_owner(user) -> bool:
     owners = {t for t in os.environ.get("VALXEL_EVAL_APPROVERS", "").split(",") if t}
-    return bool(owners & set(user.teams)) or user.login in owners
+    today = bool(owners & set(user.teams)) or user.login in owners
+    authz.shadow("tool.own", authz.Subject.of(user), authz.Resource("tool", "valxel"), {"owners": owners}, today)
+    return today

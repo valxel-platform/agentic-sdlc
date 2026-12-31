@@ -283,7 +283,8 @@ def build(ctx: SimpleNamespace) -> APIRouter:
         member_of(user, product_id)
         product = eng().services.snapshot(product_id).product
         owners = list(product.approvers.get("g1") or []) + list(product.approvers.get("g0") or [])
-        if not any(user.matches(a) for a in owners):
+        if not ctx.allowed(user, "outcome.record", ctx.product_facts(product_id)[0], {"approvers": owners},
+                           any(user.matches(a) for a in owners)):
             raise HTTPException(403, f"Only {product_id}'s product owners enter its numbers")
         try:
             r = outcomes.record_manual(eng().services, product_id, goal_id, value=body.value, n=body.n, k=body.k,
@@ -317,7 +318,9 @@ def build(ctx: SimpleNamespace) -> APIRouter:
         from ...ops import tuning_review
 
         member_of(user, product_id)
-        if not any(user.matches(a) for a in _tuners(product_id)):
+        tuners = _tuners(product_id)
+        if not ctx.allowed(user, "observability.review", ctx.product_facts(product_id)[0], {"approvers": tuners},
+                           any(user.matches(a) for a in tuners)):
             raise HTTPException(403, f"Only {product_id}'s product owners and architects review its targets")
         status = eng().observability_status(product_id)
         if not status["components"]:

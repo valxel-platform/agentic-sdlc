@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response, RedirectResponse
 
+from ... import authz
 from ...web.auth import (
     User,
 )
@@ -92,7 +93,8 @@ def build(ctx: SimpleNamespace) -> APIRouter:
         """Owners move a workspace between the offered paid plans (none are offered by default)."""
         from ...billing import offered
 
-        if role_in(user, workspace) != "owner":
+        if not ctx.allowed(user, "workspace.plan", authz.Resource("workspace", workspace, workspace), None,
+                           role_in(user, workspace) == "owner"):
             raise HTTPException(403, f"Only {workspace}'s owners change its plan")
         if body.plan not in offered():
             raise HTTPException(400, f"The {body.plan} plan isn't offered")
@@ -107,7 +109,6 @@ def build(ctx: SimpleNamespace) -> APIRouter:
         """Stop the tool's agents in the workspace and keep them stopped: no new session, running
         ones end within seconds, gate decisions wait. People keep reading. Any admin, from any
         sign-in (or their assistant with the decide scope): stopping should never be hard."""
-        from ... import authz
         from ...workspaces import rank
 
         today = rank(role_in(user, workspace)) >= rank("admin")
@@ -127,7 +128,6 @@ def build(ctx: SimpleNamespace) -> APIRouter:
         """Let the workspace's agents run again: an admin who signed in within the last hour, with a reason."""
         import time as _time
 
-        from ... import authz
         from ...workspaces import rank
 
         recent = user.idp != "mcp" and _time.time() - (user.signed_in_at or 0) <= RESUME_SIGNIN_S
@@ -159,7 +159,8 @@ def build(ctx: SimpleNamespace) -> APIRouter:
         from ...cloud import onboarding
         from ...intake import installation_cloud
 
-        if workspace not in user.roles:
+        if not ctx.allowed(user, "workspace.see", authz.Resource("workspace", workspace, workspace), None,
+                           workspace in user.roles):
             raise HTTPException(403, f"You're not a member of {workspace}")
         cloud = installation_cloud()
         got = onboarding.shared_accounts(wsx().get(workspace) or {})
