@@ -304,7 +304,8 @@ def test_what_the_person_typed_stays_whoever_wrote_it_first(worded):
     svc, model, s, agent = worded
     agent.update_draft(s, {"title": "Bank disputes for shops", "users": WROTE["users"],  # the second is unchanged
                            "experience": {"where": "My own bank disputes page"}})
-    model.draft = {**WROTE, "title": "Bank disputes for shops", "experience": {}}  # the model sending a typed value back doesn't make it its own
+    # the model sending a typed value back doesn't make it its own
+    model.draft = {**WROTE, "title": "Bank disputes for shops", "experience": {}}
     agent.respond(s, "Go on")
     d = IntakeAgent(svc, lambda pid: pid != "RISK").current(s).draft
     assert d.title == "Bank disputes for shops" and d.experience == {"where": "My own bank disputes page"}
