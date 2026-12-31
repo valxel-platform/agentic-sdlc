@@ -26,8 +26,10 @@ import secrets
 import threading
 import time
 import uuid
+from collections.abc import Mapping
 from dataclasses import replace
 from datetime import UTC, datetime
+from types import MappingProxyType
 from typing import Protocol
 
 from . import append_only
@@ -40,8 +42,15 @@ PAUSE_CACHE_S = 10  # how long a process trusts its answer to "is this workspace
 _paused_cache: dict[str, tuple[float, dict | None]] = {}
 
 
+class IdentityRefused(PermissionError):
+    """Someone signed in with a member's address or login, from an account that isn't theirs."""
+
+
 class WorkspaceError(ValueError):
     pass
+
+
+GITHUB = "https://github.com"
 
 
 def now() -> str:
@@ -428,7 +437,8 @@ class Workspaces:
         self.store.audit(workspace, actor, "member.reinvite", {"member": member_id})
         return token
 
-    def accept(self, workspace: str, token: str, *, login: str, email: str = "") -> dict:
+    def accept(self, workspace: str, token: str, *, login: str, email: str = "", issuer: str = "",
+               subject: str = "") -> dict:
         """The signed-in person accepts: the invitation must be theirs (its GitHub login or email)."""
         for m in self.store.list("member", workspace):
             if m.get("status") == "invited" and m.get("invite_hash") and secrets.compare_digest(m["invite_hash"], _hash(token)):
@@ -436,8 +446,11 @@ class Workspaces:
                     email and m.get("email") == email.lower())
                 if not mine:
                     raise PermissionError("This invitation is for someone else: sign in as them")
+                if not self._vouches(issuer, workspace):
+                    raise PermissionError("This workspace doesn't accept that sign-in: use another one")
                 m = {**{k: v for k, v in m.items() if k != "invite_hash"}, "status": "active", "updated": now(),
-                     "github_login": m.get("github_login") or login}
+                     "github_login": m.get("github_login") or login,
+                     **({"identities": [{"issuer": issuer, "subject": subject}]} if issuer else {})}
                 self.store.put("member", workspace, m["id"], m)
                 self.store.audit(workspace, login, "member.accept", {"member": m["id"]})
                 return m
@@ -494,13 +507,14 @@ class Workspaces:
 
     # ------------------------------------------------------------------ who someone is
 
-    def link_github(self, *, login: str, email: str, github_login: str, github_id: int) -> list[dict]:
+    def link_github(self, *, login: str, email: str, github_login: str, github_id: int, issuer: str = "",
+                    subject: str = "") -> list[dict]:
         """The signed-in person's own GitHub account, as GitHub confirmed it (never typed in), on each
         of their memberships: what lets their approvals in GitHub count (valxel_sdlc.cloud_access).
         Refused when that GitHub account is already another member's in a workspace."""
         if not github_login or not github_id:
             raise WorkspaceError("GitHub didn't say which account this is; link it again")
-        mine = self.memberships(login, email)
+        mine = self.memberships(login, email, issuer, subject)
         if not mine:
             raise WorkspaceError("You aren't a member of a workspace yet")
         for m in mine:
@@ -513,18 +527,91 @@ class Workspaces:
         for m in mine:
             cur = self.store.get("member", m["workspace"], m["id"]) or m
             linked = {**cur, "github_login": github_login, "github_id": int(github_id), "updated": now()}
+            if cur.get("identities"):  # that GitHub account signs them in too, and no other does
+                linked["identities"] = [i for i in cur["identities"] if i["issuer"] != GITHUB] + [
+                    {"issuer": GITHUB, "subject": str(github_id)}]
             self.store.put("member", m["workspace"], m["id"], linked)
             self.store.audit(m["workspace"], login, "member.link_github",
                              {"member": m["id"], "github_login": github_login, "was": cur.get("github_login", "")})
             out.append(self._public(linked))
         return out
 
-    def memberships(self, login: str, email: str = "") -> list[dict]:
-        """The person's active memberships, in every workspace (by GitHub login or verified email)."""
+    # {issuer: the only workspaces it vouches for} (web/auth.py AuthConfig.confined), set by the API.
+    confined: Mapping[str, frozenset[str]] = MappingProxyType({})
+
+    def _vouches(self, issuer: str, workspace: str) -> bool:
+        return issuer not in self.confined or workspace in self.confined[issuer]
+
+    def _whose(self, m: dict, login: str, email: str, issuer: str, subject: str) -> str:
+        """Whether this membership is the signed-in account's: "theirs", "unbound" (their address, and
+        no account bound yet), "another" (their address, someone else's account) or "" (not theirs)."""
+        if issuer and any(i["issuer"] == issuer and i["subject"] == subject for i in m.get("identities") or []):
+            return "theirs" if self._vouches(issuer, m["workspace"]) else "another"
+        if issuer == GITHUB and m.get("github_id") and str(m["github_id"]) == subject:
+            return "theirs"  # linked before memberships were bound
+        if not ((login and m.get("github_login", "").lower() == login) or (email and m.get("email") == email)):
+            return ""
+        if issuer == GITHUB and m.get("github_id"):
+            return "another"
+        if m.get("identities"):
+            # A provider confined to its own workspaces can't take an address from anyone elsewhere.
+            return "another" if any(i["issuer"] == issuer or i["issuer"] not in self.confined
+                                    for i in m["identities"]) else ""
+        return "unbound" if self._vouches(issuer, m["workspace"]) else "another"
+
+    def memberships(self, login: str, email: str = "", issuer: str = "", subject: str = "") -> list[dict]:
+        """The person's active memberships, in every workspace. A membership is found by GitHub login or
+        verified email once, and bound to the account that used it (issuer and subject); from then on
+        only that account, or one linked to it, is the member. Another account with the same address is
+        refused everywhere (IdentityRefused): approver lists name people by address too."""
         login, email = login.lower(), email.lower()
-        return [self._public(m) for m in self.store.list("member")
-                if m.get("status") == "active" and ((login and m.get("github_login", "").lower() == login)
-                                                    or (email and m.get("email") == email))]
+        mine, unbound = [], []
+        for m in self.store.list("member"):
+            if m.get("status") not in ("active", "suspended"):
+                continue
+            whose = self._whose(m, login, email, issuer, subject)
+            if whose == "another":
+                raise IdentityRefused("This address belongs to another account here. Sign in the way you did before "
+                                      "(then this way too, without signing out, to use both). If that account is "
+                                      "gone, ask an admin to remove you and invite you again")
+            if whose and m["status"] == "active":
+                mine.append(m)
+                if whose == "unbound" and issuer:
+                    unbound.append(m)
+        for m in unbound:
+            m.update(self._bind(m, issuer, subject, login or email, "member.identity_bound"))
+        return [self._public(m) for m in mine]
+
+    def _bind(self, m: dict, issuer: str, subject: str, actor: str, action: str) -> dict:
+        m = {**m, "identities": [*(m.get("identities") or []), {"issuer": issuer, "subject": subject}],
+             "updated": now()}
+        self.store.put("member", m["workspace"], m["id"], m)
+        self.store.audit(m["workspace"], actor, action, {"member": m["id"], "issuer": issuer, "subject": subject})
+        return m
+
+    def link_sign_in(self, old: dict, new: dict) -> None:
+        """Someone still signed in as `old` just signed in as `new` ({login, email, issuer, subject}), with
+        the same address: both accounts are theirs (Google and a passkey, say), so both sign them in."""
+        was = ("", "", old["issuer"], old["subject"])
+        now_ = (new["login"].lower(), new["email"].lower(), new["issuer"], new["subject"])
+        for m in self.store.list("member") if old["issuer"] and new["issuer"] else ():
+            other_github = new["issuer"] == GITHUB and m.get("github_id")  # linked by them: that one stands
+            if (m.get("status") == "active" and not other_github and self._vouches(new["issuer"], m["workspace"])
+                    and self._whose(m, *was) == "theirs" and self._whose(m, *now_) == "another"):
+                self._bind(m, new["issuer"], new["subject"], old["login"], "member.identity_linked")
+
+    def unbind(self, workspace: str, address: str, *, actor: str) -> dict:
+        """An operator lets a member's next sign-in bind a new account: theirs is gone, and nobody else
+        can invite them again (a sole owner)."""
+        address = address.strip().lower()
+        m = next((m for m in self.store.list("member", workspace)
+                  if address and address in (m.get("email"), m.get("github_login", "").lower())), None)
+        if m is None:
+            raise WorkspaceError(f"No member {address} in {workspace}")
+        kept = {k: v for k, v in m.items() if k not in ("identities", "github_id")}
+        self.store.put("member", workspace, m["id"], {**kept, "updated": now()})
+        self.store.audit(workspace, actor, "member.identity_unbound", {"member": m["id"]})
+        return self._public(kept)
 
     def groups_of(self, member_ids: set[str], workspaces: set[str]) -> list[str]:
         """"<workspace>/<group>" for each group the members are in."""

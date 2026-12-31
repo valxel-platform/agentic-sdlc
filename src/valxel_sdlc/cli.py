@@ -324,7 +324,8 @@ def _verify_changes(log=None) -> int:
 
 def _workspaces(args, engine=None) -> int:
     """valxel workspaces owner <ws> --github LOGIN | list: bootstrapping, before anyone can sign in as
-    admin. pause <ws> --reason: a Valxel operator stops a workspace's agents (fix 8)."""
+    admin. pause <ws> --reason: a Valxel operator stops a workspace's agents (fix 8). unbind <ws>
+    --email: a member's next sign-in binds a new account."""
     from .workspaces import WorkspaceError
 
     if engine is None:
@@ -345,14 +346,20 @@ def _workspaces(args, engine=None) -> int:
             print(f"{n:<28} products: {', '.join(ws.products(n)) or '-':<20} owners: {', '.join(owners) or 'none'}")
         return 0
     if not args.workspace or not (args.github or args.email):
-        print("Name the workspace and the owner's --github login or --email.", file=sys.stderr)
+        print("Name the workspace and the person's --github login or --email.", file=sys.stderr)
         return 2
     try:
-        m = ws.bootstrap_owner(args.workspace, {"name": args.name, "github_login": args.github, "email": args.email})
+        if args.action == "unbind":
+            m = ws.unbind(args.workspace, args.email or args.github, actor="valxel-cli")
+            done = f"{m['name']}'s next sign-in to {args.workspace} binds the account they use."
+        else:
+            m = ws.bootstrap_owner(args.workspace,
+                                   {"name": args.name, "github_login": args.github, "email": args.email})
+            done = f"{m['name']} owns {args.workspace} and is in every approver group."
     except WorkspaceError as exc:
         print(str(exc), file=sys.stderr)
         return 1
-    print(f"{m['name']} owns {args.workspace} and is in every approver group.")
+    print(done)
     return 0
     
     
@@ -801,7 +808,8 @@ def _main(argv: list[str] | None = None, *, github=None) -> int:
     lc.add_argument("directory", nargs="?", default="lessons")
     wk = sub.add_parser("workspaces", help="Give a workspace its first owner (an existing deployment's), or list them "
                                            "(DATABASE_URL)")
-    wk.add_argument("action", choices=["owner", "list", "pause"])
+    wk.add_argument("action", choices=["owner", "list", "pause", "unbind"],
+                    help="unbind: a member lost the account they signed in with, and nobody can invite them again")
     wk.add_argument("workspace", nargs="?", default="")
     wk.add_argument("--reason", default="",
                     help="pause: why (its people see it); resuming is an admin's, in the web app")

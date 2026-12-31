@@ -126,6 +126,17 @@ a verified email signs anyone in. Entra ID sends no `email_verified`: set
 `VALXEL_OIDC_EMAIL_VERIFIED=issuer` only when the issuer is the team's own single tenant, so every
 address in it is one the team controls.
 
+**Whose account it is.** An invitation finds a person by email or GitHub login. The first sign-in then
+binds the membership to that account (its issuer and permanent ID), and another account with the same
+address is refused. This covers MCP and A2A assistants too.
+
+- **Two ways to sign in** (Google and a passkey, say, can be two Cognito accounts): sign in the first
+  way, then the second way without signing out. That links them, and the workspace's audit log says so.
+- **An account that is gone:** an admin removes the person and invites them again. For a sole owner, run
+  `valxel workspaces unbind <workspace> --email <address>`; their next sign-in binds a new account.
+- **A company's provider beside Cognito:** set `VALXEL_OIDC_WORKSPACES=<workspace>,...`. It signs people
+  in to those only, and to none until it is set, so one company can't assert another's addresses.
+
 **Two factors.** A sign-in counts as two factors when the token's `amr` says `mfa`, `hwk` or `swk`,
 or its `acr` is one listed in `VALXEL_OIDC_STRONG_ACR`. When someone must step up (a group approver
 or admin who signed in with one factor), the tool sends them back to the provider with

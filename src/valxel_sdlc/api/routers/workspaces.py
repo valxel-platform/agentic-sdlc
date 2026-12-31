@@ -206,7 +206,8 @@ def build(ctx: SimpleNamespace) -> APIRouter:
 
     @api.post("/workspaces/{workspace}/join/{token}")
     def join_workspace(workspace: str, token: str, user: User = Depends(current_user)) -> dict:
-        return ws_call(wsx().accept, workspace, token, login=user.login, email=user.email)
+        return ws_call(wsx().accept, workspace, token, login=user.login, email=user.email,
+                       issuer=user.issuer, subject=user.subject)
 
     @api.patch("/workspaces/{workspace}/members/{member_id}")
     def update_member(workspace: str, member_id: str, body: MemberUpdate, user: User = Depends(current_user)) -> dict:
@@ -335,7 +336,8 @@ def build(ctx: SimpleNamespace) -> APIRouter:
             if user.idp == "github" and got["login"].lower() != user.login.lower():
                 raise WorkspaceError(f"You signed in to Valxel as {user.login} on GitHub: link that account, "
                                      f"not {got['login']}")
-            wsx().link_github(login=user.login, email=user.email, github_login=got["login"], github_id=got["id"])
+            wsx().link_github(login=user.login, email=user.email, github_login=got["login"], github_id=got["id"],
+                              issuer=user.issuer, subject=user.subject)
         except (ConnectionError_, WorkspaceError) as exc:
             return RedirectResponse("/workspaces?error=" + q(str(exc)), status_code=302)
         return RedirectResponse("/workspaces?note=" + q(f"Linked your GitHub account {got['login']}"), status_code=302)

@@ -13,6 +13,7 @@ from fastapi import HTTPException, Request
 from .. import authz
 from ..engine import FeatureEngine
 from ..intake import IntakeStore
+from ..workspaces import IdentityRefused
 from ..web.auth import (
     SESSION_COOKIE,
     PRIVILEGED_TTL,
@@ -50,10 +51,14 @@ def make_context(engine: FeatureEngine | None, auth: AuthConfig | None, oauth: G
     def with_memberships(user: User) -> User:
         """The person's workspaces, roles and groups, read now (valxel_sdlc.workspaces): a member
         removed or suspended loses them on their next request, whatever their cookie says."""
-        ws = eng().services.workspaces
+        ws: Any = eng().services.workspaces
         if ws is None:
             return user
-        mine = ws.memberships(user.login, user.email)
+        ws.confined = auth.confined
+        try:
+            mine = ws.memberships(user.login, user.email, user.issuer, user.subject)
+        except IdentityRefused as exc:
+            raise HTTPException(401, str(exc)) from exc
         user.roles = {m["workspace"]: m["role"] for m in mine}
         user.products = {m["workspace"]: list(m.get("products") or []) for m in mine}
         user.groups = ws.groups_of({m["id"] for m in mine}, set(user.roles))
@@ -70,7 +75,10 @@ def make_context(engine: FeatureEngine | None, auth: AuthConfig | None, oauth: G
     def signed_in(request: Request) -> User | None:
         """Who sent this request, with their memberships, or None: no checks beyond the session."""
         user = user_from_payload(session(request))
-        return with_memberships(user) if user is not None else None
+        try:
+            return with_memberships(user) if user is not None else None
+        except HTTPException:  # another account with a member's address: nobody
+            return None
 
     def current_user(request: Request) -> User:
         user = user_from_payload(session(request))

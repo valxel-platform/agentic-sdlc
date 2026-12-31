@@ -253,9 +253,12 @@ def build(ctx: SimpleNamespace) -> APIRouter:
             return None
         with tenancy.bound(tenancy.PLATFORM):
             who = user_from_payload(line.get("identity") or {"login": line["login"]})
-            if who is None or who.login != line["login"]:
+            try:
+                user = ctx.with_memberships(who) if who is not None and who.login == line["login"] else None
+            except HTTPException:  # the address is another account's now
+                user = None
+            if user is None:
                 return None
-            user = ctx.with_memberships(who)
             rt = runtime_of(line["product"])
             a = granted(user, line["product"], rt)
         moved = client.kind == "mlflow" and client.cluster not in support.clusters(line["product"], rt).values()

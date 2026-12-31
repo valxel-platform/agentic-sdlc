@@ -23,6 +23,7 @@ from ...web.auth import (
     User,
     new_state,
     session_payload,
+    user_from_payload,
 )
 from ..models import AssistantIn, DevLoginIn
 
@@ -65,6 +66,21 @@ def build(ctx: SimpleNamespace) -> APIRouter:
         eng().services.audit.record(action, actor=who, resource=("person", [who]), outcome=outcome,
                                     reason=reason, details={"idp": idp})
 
+    def _admit(request: Request, user: User) -> None:
+        """Refuse an account that isn't the one a member's address is bound to, and link it when they are
+        still signed in with the one that is (valxel_sdlc.workspaces)."""
+        ws = eng().services.workspaces
+        old = user_from_payload(ctx.session(request))
+        if ws is not None and old is not None:
+            ws.confined = auth.confined
+            who = ("login", "email", "issuer", "subject")
+            ws.link_sign_in({k: getattr(old, k) for k in who}, {k: getattr(user, k) for k in who})
+        try:
+            ctx.with_memberships(user)
+        except HTTPException:
+            _signin("signin", "denied", user.idp, user.login, reason="the address belongs to another account")
+            raise
+
     def _set_session(resp, user: User) -> None:
         resp.set_cookie(SESSION_COOKIE, signer.dumps(session_payload(user)), max_age=SESSION_TTL,
                         httponly=True, samesite="lax", secure=auth.secure_cookies, path="/")
@@ -98,6 +114,7 @@ def build(ctx: SimpleNamespace) -> APIRouter:
         except PermissionError as exc:
             _signin("signin", "denied", "github", reason="not allowed")
             raise HTTPException(401, str(exc)) from exc
+        _admit(request, user)
         _signin("signin", "success", "github", user.login)
         resp = RedirectResponse(local_path(request.cookies.get(NEXT_COOKIE) or "/"), status_code=302)
         resp.delete_cookie(STATE_COOKIE, path="/api/auth")
@@ -158,12 +175,14 @@ def build(ctx: SimpleNamespace) -> APIRouter:
         except OSError as exc:  # the provider's token endpoint can't be reached
             _signin("signin", "failure", idp, reason=str(exc)[:100])
             raise HTTPException(502, "The identity provider can't be reached; try again shortly") from exc
-        _signin("signin", "success", idp, who.email)
-        # The person is their verified email: invitations, groups and approvals find them by it,
-        # whichever way they signed in (GitHub's verified email links the same way). An identity
-        # provider's groups come as idp:<group>, approvers a gate can name.
+        # Invitations and approver lists find a person by their verified email; a membership, once used,
+        # by the account itself (issuer and subject). An identity provider's groups come as
+        # idp:<group>, approvers a gate can name.
         user = User(login=who.email, name=who.name or who.email.split("@", 1)[0], avatar_url=who.picture,
-                    email=who.email, idp=idp, strong=who.strong, teams=[f"idp:{g}" for g in who.groups])
+                    email=who.email, idp=idp, strong=who.strong, teams=[f"idp:{g}" for g in who.groups],
+                    issuer=provider.issuer, subject=who.subject)
+        _admit(request, user)
+        _signin("signin", "success", idp, who.email)
         resp = RedirectResponse(local_path(saved.get("next") or "/"), status_code=302)
         resp.delete_cookie(OIDC_COOKIE, path="/api/auth")
         _set_session(resp, user)
