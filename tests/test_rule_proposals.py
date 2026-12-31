@@ -12,6 +12,7 @@ from valxel_sdlc import decisions
 from valxel_sdlc.api.app import create_app
 from valxel_sdlc.evaluators.checks import run_checks
 from valxel_sdlc.gate_decisions import InvalidDecision
+from valxel_sdlc.graph import spec_rules
 from valxel_sdlc.inception import setup
 from valxel_sdlc.knowledge import proposals, rules
 from valxel_sdlc.research import evidence
@@ -84,10 +85,18 @@ RESEARCH = """## Evidence
 """
 
 
+TWO = RESEARCH.replace("## Sources\n", "- E4: A clinical note keeps every correction (confidence: high; source: S2)\n"
+                       "## Sources\n- S2: [Code](https://example.org/code)\n")
+
+
 @pytest.mark.parametrize("cites, research, said", [
     ("the records act (E1)", RESEARCH, ""), ("the records act (E2)", RESEARCH, "which isn't about this rule"),
     ("the records act (E3)", RESEARCH, "cites no source"), ("the records act (E7)", RESEARCH, "cites no source"),
-    ("the records act (E1)", None, "cites no source"), ("the records act, https://example.org/act", None, "")])
+    ("the records act (E1, E3)", RESEARCH, "cites E3"), ("the records act (E1, E99)", RESEARCH, "cites E99"),
+    ("the records act (E1, e99)", RESEARCH, "cites E99"), ("the records act (E1, E4)", TWO, ""),
+    ("the records act (E1)", RESEARCH.replace("source: S1)", "source: S1, S9)", 1), "cites E1"),
+    ("the records act (E1, E2)", RESEARCH, "E2 says"), ("the records act (E1)", None, "cites no source"),
+    ("the records act, https://example.org/act", None, "")])
 def test_research_supports_a_rule_only_when_it_found_that(cites, research, said):
     found = proposals.problems(doc().replace("https://example.org/records", cites), pack(), research)
     assert any(said in f for f in found) if said else not found
@@ -161,6 +170,25 @@ def test_an_answer_doesnt_stand_when_the_research_behind_it_changed():
     assert proposals.view(text, pack(), said, research=RESEARCH)["must_answer"] == ["R3"]
     for old, new in (("only be corrected by", "be changed without"), ("example.org/act", "example.org/repealed")):
         assert "R2" in proposals.view(text, pack(), said, research=RESEARCH.replace(old, new))["must_answer"]
+
+
+def test_every_citation_has_to_hold_for_an_answer_to_stand_and_a_source_to_count():
+    text = doc().replace("https://example.org/records", "the records act (E1, E4)")
+    said = {row_of(text, TWO)["key"]: {"answer": "keep", "by": "maria"}}
+    assert {p["url"] for p in row_of(text, TWO)["support"]} == {"https://example.org/act", "https://example.org/code"}
+    assert "Not verified" not in proposals.settle(text, said, research=TWO)
+    for old, new in (("keeps every", "loses every"), ("org/code", "org/draft"), ("source: S2", "source: S9")):
+        assert proposals.view(text, pack(), said, research=TWO.replace(old, new))["must_answer"] == ["R2", "R3"]
+    gone = TWO.replace("source: S2", "source: S9")
+    row = row_of(text, gone)
+    assert row["lost"] == ["E4"] and len(row["support"]) == 1
+    assert "Not verified" in proposals.settle(text, {row["key"]: {"answer": "keep", "by": "maria"}}, research=gone)
+    ours = doc().replace("practice: clinic billing guides", "practice: clinic billing guides (E99)")
+    assert sum("cites E99" in p for p in proposals.problems(ours, pack(), TWO)) == 2  # whatever kind of source it is
+
+
+def row_of(text, research):
+    return next(r for r in proposals.view(text, pack(), research=research)["rows"] if r["id"] == "R2")
 
 
 @pytest.mark.parametrize("second", ["## Proposed rules", "## 7. Proposed rules", "## **Proposed rules**:"])
@@ -351,6 +379,33 @@ def test_the_spec_is_held_to_the_answers(line, said):
         found = [f for f in run_checks("spec", prd, {**ctx, "knowledge": record})
                  if "owner" in f or "open" in f or "BR-" in f]
         assert any(said in f for f in found) if said else not found
+
+
+@pytest.mark.parametrize("answers", [[say("R1", "drop")], [say("R1", "unsure", who="Ana")], []])
+@pytest.mark.parametrize("accepted", [set(), {"architecture"}])
+@pytest.mark.parametrize("down", [False, True])
+def test_a_rule_the_owner_didnt_agree_binds_no_other_feature(made, answers, accepted, down):  # noqa: F811
+    """Whatever the approver accepted: not at G2, when G4 adds the repos, nor for whoever resolves the spec."""
+    _, svc, _ = made
+
+    def save(kind, text):
+        return svc.artifacts.save(feature_id="CLN-FEAT-9", kind=kind, phase="spec", content=text, parents=[],
+                                  constitution_version="1")
+
+    prd = save("PRD", "## Acceptance criteria\n- AC-1 (G1): Given a, when b, then c\n## Business rules\n"
+                      f"- BR-CLN-FEAT-9-1: {CAP} (AC-1)\n- BR-CLN-FEAT-9-2: {NOTE} (AC-1)\n")
+    brief = save("OPP", proposals.settle(doc(), answered(say("R2", "keep"), *answers)))
+    record = {"errors": {"architecture": "TimeoutError"}} if down else pack()
+    state = {"feature_id": "CLN-FEAT-9", "product_id": "CLN", "title": "Fees", "artifacts": {"PRD": prd, "OPP": brief}}
+    got = spec_rules.approve_rules(svc, state, record, prd, "g2", "maria", accepted)
+    assert any("BR-CLN-FEAT-9-1" in p for p in got["problems"]) and list(got["withheld"]) == ["BR-CLN-FEAT-9-1"]
+
+    def others():
+        return {r["statement"] for r in rules.binding(svc.knowledge.collect(svc.snapshot("CLN")), "CLN-FEAT-10")}
+
+    assert others() == {NOTE}
+    spec_rules.carry_rules(svc, {**state, "rules": got}, got, "## Affected repos\n")
+    assert others() == {NOTE}
 
 
 # --------------------------------------------------------------------------- a new product

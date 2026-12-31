@@ -84,17 +84,33 @@ def parse(doc: str, heading: str = HEADING) -> dict:
 
 
 def support(row: dict, research: str) -> list[dict]:
-    """The passages of the research this proposal cites, each with where it was found. Only a claim that names a listed
-    source with a link counts: a label on its own supports nothing."""
+    """The passages of the research this proposal cites, once for each place they were found. Only a claim that names
+    a listed source with a link counts: a label on its own supports nothing."""
+    return _cited(row, research)[0]
+
+
+def _cited(row: dict, research: str) -> tuple[list[dict], list[str]]:
+    """What its citations lead to, and each one that leads nowhere: a good one beside it doesn't make up for it."""
     from ..research import evidence, sources
 
-    claims, listed, out = {e["id"]: e for e in evidence(research) if e["id"]}, sources(research), []
-    for i in dict.fromkeys(re.findall(r"\bE\d+\b", row["source"])):
-        e = claims.get(i) or {"source": "", "claim": "", "confidence": ""}
-        urls = [listed[n]["url"] for n in re.findall(r"\bS\d+\b", e["source"]) if (listed.get(n) or {}).get("url")]
-        if urls:
-            out.append({"id": i, "claim": e["claim"], "confidence": e["confidence"], "url": urls[0]})
-    return out
+    claims, listed = {e["id"]: e for e in evidence(research) if e["id"]}, sources(research)
+    found: list[dict] = []
+    lost: list[str] = []
+    for i in _refs("E", row["source"]):
+        if i not in claims:
+            lost.append(i)
+            continue
+        e = claims[i]
+        named = _refs("S", e["source"])
+        urls = [listed[n]["url"] for n in named if (listed.get(n) or {}).get("url")]
+        found += [{"id": i, "claim": e["claim"], "confidence": e["confidence"], "url": u} for u in urls]
+        if not named or len(urls) < len(named):
+            lost.append(i)
+    return found, lost
+
+
+def _refs(kind: str, text: str) -> list[str]:
+    return list(dict.fromkeys(x.upper() for x in re.findall(rf"\b{kind}\d+\b", text, re.I)))
 
 
 def key(row: dict, research: str = "", heading: str = HEADING) -> str:
@@ -150,21 +166,27 @@ def _row_problems(r: dict, known: dict, research: str | None) -> list[str]:
         out.append(f"start its source with one of {', '.join(SOURCES)}")
     elif _kind(r) in OUTSIDE:
         out += _source_problems(r, research)
+    elif research is not None:
+        out += _lost(r, research)
     out += [f"conflicts with {i}, which isn't a rule of this product" for i in r["conflicts"] if i not in known]
     return out
 
 
 def _source_problems(r: dict, research: str | None) -> list[str]:
-    found, cites = support(r, research or ""), re.findall(r"\bE\d+\b", r["source"])
-    if not cites and _LINK.search(r["source"]):
+    found = support(r, research or "")
+    if not _refs("E", r["source"]) and _LINK.search(r["source"]):
         return []
     if not found:
         return ["cites no source that can be opened: give a link" + (
             " or research (E3) that names a listed source with one" if research is not None else "")
             + ", or call it practice"]
     about = terms(f"{r['statement']} {r['why']}")
-    return [f"{p['id']} says '{p['claim'][:120]}', which isn't about this rule" for p in found
-            if not about & terms(p["claim"])]
+    return _lost(r, research or "") + [f"{i} says '{claim[:120]}', which isn't about this rule" for i, claim in
+                                       {p["id"]: p["claim"] for p in found}.items() if not about & terms(claim)]
+
+
+def _lost(r: dict, research: str) -> list[str]:
+    return [f"cites {i}, which isn't in the research with a source that can be opened" for i in _cited(r, research)[1]]
 
 
 # --------------------------------------------------------------------------- the gate
@@ -181,7 +203,8 @@ def view(doc: str, pack: dict, before: dict | None = None, *, research: str = ""
         return None
     theirs = business.known(pack)
     rows = [{**r, "key": key(r, research, heading), "kind": _kind(r), "outside": _kind(r) in OUTSIDE,
-             "support": support(r, research), "answered": (before or {}).get(key(r, research, heading)),
+             **dict(zip(("support", "lost"), _cited(r, research), strict=True)),
+             "answered": (before or {}).get(key(r, research, heading)),
              "conflicts": [{"id": i, "statement": (theirs.get(i) or {}).get("statement", "")} for i in r["conflicts"]]}
             for r in sorted(said["rows"], key=lambda r: r["impact"] != "high")]
     return {"rows": rows, "open": waiting, "late": late,
@@ -225,12 +248,13 @@ def _reason(row: dict, answer: dict, research: str) -> str:
     """Why the rule is there, as recorded. A source somebody else's rule comes from is called one only when the owner
     said they checked it, or the research shows it for these very words; otherwise it is a claim to check."""
     why, own = row["why"].rstrip("."), answer["answer"] == "change"
-    where = " ".join([row["source"], *(f"[{p['id']}: {p['claim']}, {p['url']}]" for p in support(row, research))])
+    found, lost = _cited(row, research)
+    where = " ".join([row["source"], *(f"[{p['id']}: {p['claim']}, {p['url']}]" for p in found)])
     if _kind(row) not in OUTSIDE:
         said = f"Source: {where}"
     elif answer.get("checked"):
         said = f"Source: {where}; checked by {answer['by']}"
-    elif own or not support(row, research):
+    elif own or lost or not found:
         said = f"Not verified: {where}" + ("; the words are the owner's, not the source's" if own else "")
     else:
         said = f"Source: {where}"
@@ -334,6 +358,15 @@ def guide(pack: dict) -> str:
             "say what:\n" + untrusted.lines("rules-asked", [f"- {a['statement']} ({now[a['state']]})" for a in rows]))
 
 
+def disputed(prd: str, brief: str) -> dict[str, str]:
+    """The spec's rules that the owner left open, dropped or never answered, by id, with which it was."""
+    rules = {same_words(r["statement"]): r["id"] for r in business.parse(prd)["rules"]}
+    return {rules[w]: said for rows, said in (
+        (parse(brief, OPEN)["rows"], "is still open"), (parse(brief)["rows"], "was never answered"),
+        (results(brief, DROPPED), "was dropped, or put in other words, by the owner"))
+        for r in rows if (w := same_words(r["statement"])) in rules}
+
+
 def unkept(prd: str, brief: str) -> list[str]:
     """What the owner settled at G1 that the spec doesn't keep to."""
     rules = {same_words(r["statement"]): r for r in business.parse(prd)["rules"]}
@@ -345,8 +378,4 @@ def unkept(prd: str, brief: str) -> list[str]:
         elif lost := [i for i in a["replaces"] if i not in mine["supersedes"]]:
             out.append(f"{mine['id']} replaces {', '.join(lost)}, as agreed at G1: end it with 'Supersedes "
                        f"{', '.join(lost)}'")
-    for rows, said in ((parse(brief, OPEN)["rows"], "is still open"), (parse(brief)["rows"], "was never answered"),
-                       (results(brief, DROPPED), "was dropped, or put in other words, by the owner")):
-        out += [f"{rules[w]['id']} {said}: it can't be a rule here" for r in rows
-                if (w := same_words(r["statement"])) in rules]
-    return out
+    return out + [f"{i} {said}: it can't be a rule here" for i, said in disputed(prd, brief).items()]

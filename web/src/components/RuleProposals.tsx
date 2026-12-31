@@ -93,7 +93,7 @@ function Question({
         </p>
       ))}
       {row.support.map((p) => (
-        <p key={p.id} className="small">
+        <p key={p.id + p.url} className="small">
           The research says: {p.claim} ({p.confidence} confidence,{" "}
           <a href={p.url} target="_blank" rel="noreferrer">
             source
@@ -101,7 +101,10 @@ function Question({
           )
         </p>
       ))}
-      {row.outside && row.support.length === 0 && (
+      {row.lost.length > 0 && (
+        <p className="small">It cites {row.lost.join(", ")}, which has no source to open.</p>
+      )}
+      {row.outside && (row.support.length === 0 || row.lost.length > 0) && (
         <p className="small">
           <span className="chip wait">Not verified</span> Nobody has checked that the source says this.
         </p>

@@ -83,7 +83,8 @@ def for_gate(services, state, pack: dict, gate: str, records: list, ref) -> tupl
         approved = approve_rules(services, state, pack, prd, gate, approvers, accepted)
         update = {"rules": approved}
         if said := [f"{r['id']}: {r['statement']}" for r in approved["rules"]] + [
-                f"{t['term']}: {t['meaning']}" for t in approved["terms"]]:
+                f"{t['term']}: {t['meaning']}" for t in approved["terms"]] + [
+                f"{i}: not recorded, it {why}" for i, why in approved["withheld"].items()]:
             events = [event(gate, "rules_approved", "; ".join(said)[:1000], approver=approvers,
                             problems=approved["problems"])]
     if gate == "g4" and ref and "at" in (agreed := update.get("rules") or state.get("rules") or {}):
@@ -119,6 +120,9 @@ def approve_rules(services, state, pack: dict, ref: dict, gate: str, approvers: 
     opp = (state.get("artifacts") or {}).get("OPP")
     brief = services.artifacts.load(opp) if opp else ""
     problems += proposals.unkept(prd, brief)
+    # What the owner didn't agree binds nobody, whatever the approver accepted: not here, at G4 or at release.
+    no = proposals.disputed(prd, brief)
+    said["rules"] = [r for r in said["rules"] if r["id"] not in no]
     areas = {proposals.same_words(a["statement"]): a["area"] for a in proposals.results(brief, proposals.AGREED)}
     for r in said["rules"]:
         if area := areas.get(proposals.same_words(r["statement"])):
@@ -126,7 +130,7 @@ def approve_rules(services, state, pack: dict, ref: dict, gate: str, approvers: 
     approved = {"rules": said["rules"], "terms": said["terms"], "by": approvers, "at": now()[:10], "gate": gate,
                 # What the writer and critic read; a rule the approver added is as it is now.
                 "basis": {**business.basis(prd, pack), **(was.get("basis") or {})},
-                "problems": problems}
+                "withheld": no, "problems": problems}
     carry_rules(services, state, approved)
     return approved
 

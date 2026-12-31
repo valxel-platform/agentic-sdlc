@@ -17,6 +17,7 @@ const row = (n: number, more: Partial<RuleProposal> = {}): RuleProposal => ({
   answered: null,
   outside: false,
   support: [],
+  lost: [],
   who: "",
   ...more,
 });
@@ -103,6 +104,19 @@ describe("RuleProposalsPanel", () => {
     expect(screen.getByRole("checkbox")).toBeChecked();
     fireEvent.change(screen.getByLabelText("The rule, in your words"), { target: { value: "The opposite" } });
     expect(screen.getByRole("checkbox")).not.toBeChecked();
+  });
+
+  it("isn't verified while one of its citations leads nowhere", () => {
+    const support = [{ id: "E1", claim: "Notes stay", confidence: "high", url: "https://example.org/act" }];
+    const p = {
+      rows: [row(1, { outside: true, support, lost: ["E99"] })],
+      open: [],
+      must_answer: [],
+      late: false,
+    };
+    render(<Harness p={p} />);
+    expect(screen.getByText(/It cites E99/)).toBeInTheDocument();
+    expect(screen.getByText("Not verified")).toBeInTheDocument();
   });
 
   it("shows what the research says, and what was left open before", () => {

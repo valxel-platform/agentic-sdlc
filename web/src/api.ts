@@ -864,6 +864,8 @@ export interface RuleProposal {
   outside: boolean;
   /** The research passages it cites. Empty: the tool couldn't read what it says. */
   support: { id: string; claim: string; confidence: string; url: string }[];
+  /** Passages it cites that aren't in the research with a source that can be opened. */
+  lost: string[];
   /** Still open: who was asked. */
   who: string;
   answered: { answer: RuleAnswer["answer"]; by: string; statement?: string; who?: string } | null;
