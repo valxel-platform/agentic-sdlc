@@ -381,6 +381,22 @@ describe("SimilarList", () => {
   });
 });
 
+it("says what may be an enhancement, and why", () => {
+  const item = {
+    kind: "capability",
+    id: "CAP-5",
+    title: "Refunds",
+    status: "live",
+    stage: "",
+    score: 1,
+  } as const;
+  renderWithRouter(
+    <SimilarList items={[{ ...item, duplicate: false, relation: "extends", reason: "It adds a reason." }]} />,
+  );
+  expect(screen.getByText("May be an enhancement")).toBeInTheDocument();
+  expect(screen.getByText(/It adds a reason/)).toBeInTheDocument();
+});
+
 it("falls back to in progress for an unknown status with no stage", () => {
   renderWithRouter(
     <SimilarList

@@ -69,7 +69,7 @@ def build(ctx: SimpleNamespace) -> APIRouter:
     def intake_message(sid: str, body: MessageIn, user: User = Depends(current_user)) -> dict:
         s = intake_session(sid, user)
         try:
-            IntakeAgent(eng().services).respond(s, body.text)
+            IntakeAgent(eng().services, lambda p: sees(user, p)).respond(s, body.text)
         except PolicyViolation as exc:
             raise HTTPException(403, str(exc)) from exc
         finally:
@@ -83,7 +83,7 @@ def build(ctx: SimpleNamespace) -> APIRouter:
             resource, facts = ctx.product_facts(body.product_id)
             ctx.allowed(user, "product.see", resource, facts, body.product_id in s.lanes)
         try:
-            IntakeAgent(eng().services).update_draft(s, body.model_dump(exclude_none=True))
+            IntakeAgent(eng().services, lambda p: sees(user, p)).update_draft(s, body.model_dump(exclude_none=True))
         except PermissionError as exc:
             raise HTTPException(403, str(exc)) from exc
         except ValueError as exc:
@@ -242,7 +242,8 @@ def build(ctx: SimpleNamespace) -> APIRouter:
         try:
             s.feature_id = eng().create(product_id=s.draft.product_id, title=s.draft.title,
                                         description=s.draft.description(), created_by=user.login, background=True,
-                                        not_duplicate_reason=s.draft.not_duplicate_reason, pilot=bool(body and body.pilot),
+                                        not_duplicate_reason=s.draft.not_duplicate_reason or (
+                                            s.draft.enhances and f"It enhances {s.draft.enhances}"), pilot=bool(body and body.pilot),
                                         profile=(body.profile if body else ""),
                                         attachments=(s.id, list(s.attachments)),
                                         ui=s.draft.ui if s.ui_checked else None)

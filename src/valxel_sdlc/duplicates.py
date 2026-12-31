@@ -4,8 +4,8 @@ capabilities. Used at intake (so a person is told before submitting), when a fea
 
 Matching is deterministic and explainable: words of the title and description, lower-cased,
 without stop words, reduced to a stem, compared by weighted overlap (title words count double).
-It catches repeats and rewordings that share vocabulary; a request that describes the same thing
-in entirely different words is left to the G1 approver, who sees the closest matches anyway.
+It catches repeats and rewordings that share vocabulary; matching.py finds the same thing in entirely
+different words, for a person to decide at intake.
 """
 
 from __future__ import annotations

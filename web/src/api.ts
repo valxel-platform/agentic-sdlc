@@ -1631,6 +1631,10 @@ export interface SimilarItem {
   stage: string;
   score: number;
   duplicate: boolean;
+  /** Matched by meaning: the request is the same as this, or adds to it, and why. */
+  relation?: "same" | "extends";
+  reason?: string;
+  product_id?: string;
 }
 export interface Draft {
   product_id: string;
@@ -1641,6 +1645,10 @@ export interface Draft {
   related_capability: string;
   similar: SimilarItem[];
   not_duplicate_reason: string;
+  /** The existing work the person said this enhances. */
+  enhances?: string;
+  /** How it was compared with what exists; `note` says when something may have been missed. */
+  match?: { mode?: "embeddings" | "names" | "words"; note?: string };
   // The intent changes what people see: the experience round applies, and its brief.
   ui: boolean;
   experience: Partial<Record<ExperienceKey, string>>;

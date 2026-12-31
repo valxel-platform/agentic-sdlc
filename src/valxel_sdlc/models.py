@@ -24,8 +24,8 @@ BUILT_IN_PROVIDERS = ("anthropic", "stub")
 
 
 def optional_roles(settings: Settings) -> set[str]:
-    """Roles that are only another role's fallback or second opinion."""
-    used = set()
+    """Roles that are only another role's fallback or second opinion, and the embedder: intake manages without it."""
+    used = {"embedder"} & set(settings.roles)
     for role in settings.roles.values():
         used |= set(role.fallback) | set(role.second_opinion)
     return used

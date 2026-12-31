@@ -774,9 +774,25 @@ progress, released or stopped) and every live capability:
 | `POST /api/features` | A likely duplicate is refused (409, with the matches) unless `not_duplicate_reason` is given |
 | G1 | The approver sees the matches and the creator's reason, and decides |
 
-Matching uses shared words (title words weighted double, common words ignored, word endings
-reduced), so it catches repeats and rewordings. A request that describes the same thing in
-entirely different words gets through to G1, where the approver sees the closest matches.
+This check uses shared words (title words weighted double, common words ignored, word endings
+reduced), so it catches repeats and rewordings.
+
+**In other words.** The intake chat also compares by meaning, so "give shoppers their money back" finds
+"Refunds". It looks at the product's features (not stopped ones) and at the live capabilities of every product the
+person can see:
+
+1. An embedding model picks the five closest. It only chooses what is read next: a score can't tell a refund from a
+   bank dispute.
+2. A small model (the `router` role) says which of them the request is the same as, or extends, and why.
+3. The person chooses: enhance it, or it's something new. Nothing is chosen for them.
+
+An enhancement names what it extends in its description, so the agents start from it, and it starts in the product
+that has it. "Something new" needs a reason, and the G1 approver sees that reason and what was suggested.
+
+The embedding model is optional: add a role named `embedder` to `sdlc-config/config/models.yaml`, with a price. Its
+provider needs an OpenAI-compatible `/embeddings` API and must be allowed `phi`, as everything typed at intake is held
+to the strictest class. Without one, the small model reads the names of everything itself (the closest 200 by words when
+there are more, and the chat says so). If that fails too, the chat says it compared by words only.
 
 **After release.** The capability goes live in the catalog with its decisions and API changes, and
 the pipeline opens a pull request in the governance repo that adds the feature's ADRs (accepted),
