@@ -23,10 +23,12 @@ _SUFFIXES = ("ations", "ation", "ings", "ing", "ions", "ion", "ers", "er", "ies"
 
 
 def stem(word: str) -> str:
+    """The same for every form of a word: invoice and invoices, address and addresses, fee and fees."""
     for suf in _SUFFIXES:
-        if word.endswith(suf) and len(word) - len(suf) >= 4:
-            return word[: -len(suf)] + ("y" if suf == "ies" else "")
-    return word
+        if word.endswith(suf) and len(word) - len(suf) >= (3 if suf == "s" else 4) and not word.endswith("ss"):
+            word = word[: -len(suf)] + ("y" if suf == "ies" else "")
+            break
+    return word[:-1] if word.endswith("e") and len(word) > 4 else word
 
 
 def terms(text: str) -> set[str]:

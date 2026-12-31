@@ -53,6 +53,18 @@ def test_a_shared_name_is_shared_however_it_is_written(theirs, flip):
     assert [t["term"] for t in rules.means(alone, "Return it")] == ["Refund"]  # its own two spellings don't clash
 
 
+FORMS = ["address addresses", "process processing processes", "fee fees", "invoice invoices", "note notes",
+         "charge charges charged charging", "policy policies", "access accesses"]
+
+
+@pytest.mark.parametrize("name, asked", [(a, b) for f in FORMS for a in f.split() for b in f.split()])
+def test_every_form_of_a_name_finds_its_term_and_is_shared_with_every_other(name, asked):
+    """"addresses" and "processing" missed even themselves: their endings were taken off twice."""
+    mine, theirs = {**REFUND, "aliases": [name]}, {**RESTOCK, "aliases": [asked]}
+    assert [t["term"] for t in rules.means(pack(terms=[mine]), f"Check {asked} now")] == ["Refund"]
+    assert rules.means(pack(terms=[mine, theirs]), f"Check {asked} now") == []
+
+
 @pytest.mark.parametrize("role", ["discovery", "spec", "architect"])
 def test_a_request_in_other_words_finds_the_record(role):
     p = pack(rule("BR-CLN-1", "A reversed payment goes to the original card", repos=["o/pay"], why="It has to"),

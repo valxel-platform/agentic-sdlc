@@ -281,11 +281,11 @@ def _ids(pack: dict) -> set[str]:
 def means(pack: dict, asked: str) -> list[dict]:
     """The terms a request uses, by any of their names. A name two terms share says neither: guessing would bring in
     the wrong one's records."""
-    whose: dict[str, list[dict]] = {}
+    whose: dict[str, tuple[str, list[dict]]] = {}  # by what each name is compared as: the name itself, and its terms
     for t in terms(pack).values():
-        for name in dict.fromkeys(spoken(x) for x in (t["term"], *(t.get("aliases") or ()))):
-            whose.setdefault(name, []).append(t)
-    found = [ts[0] for name, ts in whose.items() if len(ts) == 1 and says(asked, name)]
+        for same, name in {spoken(x): x for x in (t["term"], *(t.get("aliases") or ()))}.items():
+            whose.setdefault(same, (name, []))[1].append(t)
+    found = [ts[0] for name, ts in whose.values() if len(ts) == 1 and says(asked, name)]
     return list({t["term"].casefold(): t for t in found}.values())
 
 
