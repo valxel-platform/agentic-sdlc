@@ -291,6 +291,7 @@ class IntakeSession:
     awaiting: str = ""
     options: list = field(default_factory=list)  # quick replies offered with the agent's last question
     compared: str = ""  # the request the comparison in the draft was made for (IntakeAgent.recheck)
+    typed: list = field(default_factory=list)  # draft fields holding what the person typed into the draft itself
     ui_checked: bool = False  # whether the experience round applies has been decided (people can change it)
     feature_id: str = ""
     created_at: str = field(default_factory=now)
@@ -454,7 +455,8 @@ class IntakeAgent:
 
     def _without(self, s: IntakeSession, lost: set[str]) -> None:
         """Leave out all that was written or compared while the person saw these products. The model had every product
-        in view each time, so any reply may tell of any of them. What the person wrote, and the draft, stay."""
+        in view each time, so any reply, or draft field it filled in, may tell of any of them. What the person wrote
+        stays, and a field that isn't in their words is asked for again."""
         d, why = s.draft, s.draft.not_duplicate_reason
         s.lanes = [p for p in s.lanes if p not in lost]
         self._forget(s)
@@ -464,9 +466,29 @@ class IntakeAgent:
             d.not_duplicate_reason = why  # their own words, and no longer an answer to anything
         chosen = {o.lower() for m in s.messages for o in m.get("options") or () if o.startswith("Enhance ")}
         s.messages = [m for m in s.messages if m["role"] == "user" and m["text"].strip().lower() not in chosen]
+        self._own_words(s)
         s.messages.append({"role": "agent", "at": now(), "text": (
-            "You no longer have access to a product this chat was written with, so my earlier replies were removed. "
-            "Your own messages and the draft are still here.")})
+            "You no longer have access to a product this chat was written with, so my earlier replies were removed, "
+            "with the parts of the draft that I had worded. What you wrote yourself is still here.")})
+
+    @staticmethod
+    def _own_words(s: IntakeSession) -> None:
+        """Clear each draft field the person neither typed there nor said in a message. A field of unknown origin
+        counts as the model's."""
+        d = s.draft
+        said = [" ".join(m["text"].lower().split()) for m in s.messages if m["role"] == "user"]
+
+        def theirs(name: str, value: str) -> bool:
+            parts = [" ".join(p.lower().split()) for p in value.split("\n\n") if p.strip()]
+            return name in s.typed or value in (AGENT_PROPOSES, DELEGATED) or all(
+                any(p in text for text in said) for p in parts)
+
+        for f in ("problem", "users", "success_metric"):
+            if not theirs(f, getattr(d, f)):
+                setattr(d, f, "")
+        d.experience = {k: v for k, v in d.experience.items() if theirs(f"experience.{k}", v)}
+        if not theirs("title", d.title):
+            d.title = _title_from(d.problem) if d.problem else ""
 
     def recheck(self, s: IntakeSession) -> str:
         """Compare the request with what exists, unless that was done for exactly this request. The question the
@@ -709,6 +731,8 @@ class IntakeAgent:
         if s.feature_id:
             return f"This intent was submitted as {s.feature_id}. Start a new conversation for another one."
         self.current(s)
+        if s.awaiting == "stale" and re.fullmatch(r"\s*Enhance \S+( \([^)]*\))?\s*", text):
+            text = "(chose something that is no longer offered)"  # a click on an option that is gone, not their words
         s.messages.append({"role": "user", "text": text, "at": now()})
         s.options = []
         if s.awaiting in ("enhance", "not_duplicate_reason", "stale"):
@@ -720,8 +744,9 @@ class IntakeAgent:
                          "Say in a few words how it is different; I'll note it for the G1 approver.")
             else:  # what they were asked about has changed since
                 s.awaiting = ""
-                reply = ("What I had found has changed, so I compared again. "
-                         + (self.recheck(s) or self._next_question(s) or self._summary(s)))
+                asked = self.recheck(s)
+                reply = ("What I had found has changed" + (", so I compared again. " if s.compared else ". ")
+                         + (asked or self._next_question(s) or self._summary(s)))
             s.messages.append({"role": "agent", "text": reply, "at": now(),
                                **({"options": list(s.options)[:4]} if s.options else {})})
             return reply
@@ -965,7 +990,11 @@ class IntakeAgent:
             if k == "product_id" and v not in s.lanes:
                 continue
             if k in ("product_id", "title", "problem", "users", "success_metric") and isinstance(v, str) and v.strip():
+                if k in s.typed and v.strip() != getattr(s.draft, k):
+                    s.typed.remove(k)
                 setattr(s.draft, k, v.strip())
+        if s.draft.problem and not s.draft.title:
+            s.draft.title = _title_from(s.draft.problem)
         if not s.draft.size and s.draft.problem:
             size = str(data.get("size") or "").lower()
             s.draft.size_suggested, s.draft.size_why = size_of(s.draft.problem, self._named(s.draft.problem, s.draft.product_id))
@@ -977,8 +1006,11 @@ class IntakeAgent:
             s.draft.size = "feature"
         exp = (data.get("draft") or {}).get("experience")
         if s.draft.ui and isinstance(exp, dict):
-            s.draft.experience = {**s.draft.experience, **{k: str(v).strip()[:500] for k, v in exp.items()
-                                                           if k in dict(EXPERIENCE) and isinstance(v, str) and v.strip()}}
+            new = {k: v.strip()[:500] for k, v in exp.items()
+                   if k in dict(EXPERIENCE) and isinstance(v, str) and v.strip()}
+            s.typed = [t for t in s.typed if (k := t.removeprefix("experience.")) == t or k not in new
+                       or new[k] == s.draft.experience.get(k)]
+            s.draft.experience = {**s.draft.experience, **new}
         if not [f for f in FIELDS if not getattr(s.draft, f)] and not s.ui_checked:
             s.ui_checked = True
             s.draft.ui = self.touches_ui(s.draft)
@@ -988,16 +1020,22 @@ class IntakeAgent:
             return asked
         return str(data.get("reply") or "Could you say a bit more about what you need?")
 
+    @staticmethod
+    def _set_experience(s: IntakeSession, exp: dict) -> None:
+        if not isinstance(exp, dict) or set(exp) - dict(EXPERIENCE).keys():
+            raise ValueError(f"experience takes {', '.join(k for k, _ in EXPERIENCE)}")
+        new = {k: str(v).strip()[:500] for k, v in exp.items()}
+        s.typed += [f"experience.{k}" for k, v in new.items()
+                    if v != s.draft.experience.get(k) and f"experience.{k}" not in s.typed]
+        s.draft.experience = {**s.draft.experience, **new}
+
     def update_draft(self, s: IntakeSession, changes: dict) -> None:
         if s.feature_id:
             raise ValueError("This intent was already submitted")
         if "ui" in changes:
             s.draft.ui, s.ui_checked = bool(changes.pop("ui")), True
         if "experience" in changes:
-            exp = changes.pop("experience") or {}
-            if not isinstance(exp, dict) or set(exp) - dict(EXPERIENCE).keys():
-                raise ValueError(f"experience takes {', '.join(k for k, _ in EXPERIENCE)}")
-            s.draft.experience = {**s.draft.experience, **{k: str(v).strip()[:500] for k, v in exp.items()}}
+            self._set_experience(s, changes.pop("experience") or {})
         if "size" in changes:
             self.set_size(s, str(changes.pop("size")))
             if s.awaiting == "size":
@@ -1028,6 +1066,8 @@ class IntakeAgent:
                 raise ValueError(f"Unknown field {k}")
             if k == "product_id" and v and v not in s.lanes:
                 raise PermissionError(f"You can't submit intents for {v}")
+            if k not in s.typed and str(v).strip() != getattr(s.draft, k):  # sent back unchanged isn't typed
+                s.typed.append(k)
             setattr(s.draft, k, str(v).strip())
         self.current(s)
         if s.awaiting == "stale":

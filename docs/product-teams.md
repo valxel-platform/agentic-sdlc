@@ -819,8 +819,8 @@ An answer holds only for that request. Changing the product, title or problem, i
 answer and compares again; submitting checks this too.
 
 If the person loses access to a product they had when the chat began, the agent's earlier replies are removed with the
-comparison, since each was written with all their products in view. Their own messages and the draft stay. A submitted
-chat isn't changed, only shown without those replies.
+comparison, since each was written with all their products in view. So is any part of the draft the agent had worded: it
+is asked for again. What the person said or typed stays. A submitted chat isn't changed, only shown without those parts.
 
 The embedding model is optional: add a role named `embedder` to `sdlc-config/config/models.yaml`, with a price. Its
 provider needs an OpenAI-compatible `/embeddings` API and must be allowed `phi`, as everything typed at intake is held

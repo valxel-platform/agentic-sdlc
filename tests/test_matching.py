@@ -256,6 +256,7 @@ def test_nothing_of_a_product_the_person_lost_is_shown_or_sent_again(shop, says,
     assert not d.similar and not d.match and not d.enhances and not d.not_duplicate_reason and not s.compared
     assert d.problem == ASKED and d.title == "Money back"
     sent = len(model.prompts)
+    agent.respond(s, "Please continue")  # answers what is asked first, where something had to be asked again
     agent.respond(s, "Please continue")
     assert not s.draft.match or s.draft.match["available"] == 12  # and only what is left is compared
     if answers != ["Enhance CAP-3"] or says == {"bank disputes": "extends"}:
@@ -266,7 +267,77 @@ def test_nothing_of_a_product_the_person_lost_is_shown_or_sent_again(shop, says,
 def test_an_answer_to_what_was_removed_is_asked_again(shop):
     s, _ = talk(shop({"bank disputes": "extends"})[0], ASKED)
     IntakeAgent(shop({})[0], lambda pid: pid != "RISK").respond(s, "yes")
-    assert not s.draft.enhances and "compared again" in s.messages[-1]["text"]
+    assert not s.draft.enhances and "has changed" in s.messages[-1]["text"]
+
+
+WROTE = {"title": "Track bank disputes", "problem": "Extend Track bank disputes for refunds",
+         "users": "The bank disputes team", "success_metric": "Fewer bank disputes",
+         "experience": {"where": "The bank disputes page"}}
+
+
+@pytest.fixture
+def worded(shop):
+    """A chat whose draft the model worded after it had seen a RISK title, which the person never wrote."""
+    svc, model, _ = shop({"bank disputes": "extends"})
+    s, agent = talk(svc, ASKED, "It's something new", "It is store credit instead")
+    s.draft.ui = s.ui_checked = True
+    model.draft = WROTE
+    agent.respond(s, "Please refine it")
+    assert s.draft.title == WROTE["title"] and s.draft.experience == WROTE["experience"]
+    model.draft = {}
+    return svc, model, s, agent
+
+
+def test_what_the_model_worded_goes_with_the_product_it_had_seen(worded):
+    svc, model, s, _ = worded
+    agent = IntakeAgent(svc, lambda pid: pid != "RISK")
+    d = agent.current(s).draft
+    assert not told(s.to_dict()) and not (d.title or d.problem or d.users or d.success_metric or d.experience)
+    assert {"problem", "users", "success_metric"} <= set(d.missing()) and not s.ready
+    sent = len(model.prompts)
+    agent.respond(s, "Please continue")
+    assert len(model.prompts) > sent and not told(model.prompts[sent:]) and not told(s.to_dict())
+    assert s.draft.problem == ASKED and s.draft.title  # worked out again from what they had said
+
+
+def test_what_the_person_typed_stays_whoever_wrote_it_first(worded):
+    svc, model, s, agent = worded
+    agent.update_draft(s, {"title": "Bank disputes for shops", "users": WROTE["users"],  # the second is unchanged
+                           "experience": {"where": "My own bank disputes page"}})
+    model.draft = {**WROTE, "title": "Bank disputes for shops", "experience": {}}  # the model sending a typed value back doesn't make it its own
+    agent.respond(s, "Go on")
+    d = IntakeAgent(svc, lambda pid: pid != "RISK").current(s).draft
+    assert d.title == "Bank disputes for shops" and d.experience == {"where": "My own bank disputes page"}
+    assert not d.users
+
+
+def test_a_typed_field_the_model_reworded_is_the_model_s(worded):
+    svc, model, s, agent = worded
+    agent.update_draft(s, {"title": "Mine", "experience": {"where": "Mine"}})
+    model.draft = {"title": WROTE["title"], "experience": WROTE["experience"]}
+    agent.respond(s, "Reword it")
+    d = IntakeAgent(svc, lambda pid: pid != "RISK").current(s).draft
+    assert d.title == ASKED and not d.experience  # from the problem, which is in their words
+
+
+def test_a_submitted_draft_is_shown_without_the_model_s_words_and_kept_whole(worded):
+    svc, _, s, _ = worded
+    s.feature_id = "SHOP-FEAT-1"
+    before = json.dumps(s.to_dict())
+    assert not told(IntakeAgent(svc, lambda pid: pid != "RISK").current(s).to_dict())
+    assert json.dumps(s.to_dict()) == before
+
+
+def test_a_late_click_on_an_offer_that_is_gone_isnt_repeated(shop):
+    svc, model, _ = shop({"bank disputes": "extends"})
+    s, _ = talk(svc, ASKED)
+    click = s.messages[-1]["options"][0]
+    agent = IntakeAgent(svc, lambda pid: pid != "RISK")
+    sent = len(model.prompts)
+    agent.respond(s, click)
+    agent.respond(s, "Please continue")
+    assert click == "Enhance CAP-3" and not s.draft.enhances
+    assert not told(s.to_dict()) and not told(model.prompts[sent:])
 
 
 def test_losing_the_product_it_was_for_asks_which_one(shop):
