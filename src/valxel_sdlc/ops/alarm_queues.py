@@ -16,8 +16,8 @@ raised while the tool is down waits for it:
           from the last place recorded (a cluster note)
 
 The source vouches for where an alarm came from: it is kept only if it names that account, project
-or subscription, and a product that runs there (a security finding naming no product is kept as
-unmatched, as its push route does). Messages are acknowledged once recorded
+or subscription, and a product that runs there (a security finding no product can be shown to own is
+kept as unmatched, as its push route does). Messages are acknowledged once recorded
 (FeatureEngine.alarm_changes): one that can't be recorded is read again next run; one that isn't a
 Valxel alarm is acknowledged and dropped. The watcher runs it every 30 seconds.
 """
@@ -86,10 +86,10 @@ def _signals(services, provider: str, account: str, products: set[str], body: st
         if where.lower() != account.lower():
             log.warning("alarm queues: %s %s carried an alarm for %r; dropped", provider, account, where)
             continue
-        pid = resolve_product(services, sig)[0]
-        if not pid and sig.get("category") == "security":
-            keep.append(sig)  # a threat on the account itself: kept as unmatched, for someone to map
+        if sig.get("category") == "security":
+            keep.append(sig)  # never dropped: ingest places it by this account, or keeps it as unmatched
             continue
+        pid = resolve_product(services, sig)[0]
         if pid not in products:
             log.warning("alarm queues: %s %s carried an alarm for %r, which doesn't run there; dropped",
                         provider, account, pid or sig.get("product_id"))

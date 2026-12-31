@@ -22,25 +22,27 @@ class OperationsMixin:
         import logging
 
         from ..ops import correlate, test_triage
-        from ..ops.signals import resolve_product, unmatched_reason
+        from ..ops.signals import page_finding, place, unmatched_reason
 
         touched: list[str] = []
-        for sig in signals:
-            product_id, repo = resolve_product(self.services, sig)
+        services = self.services
+        for sig, product_id, repo in place(services, signals):
             if not product_id:
                 # Kept, not dropped: a mislabelled alert source shows up in the unmatched list.
-                reason = unmatched_reason(self.services, sig)
+                reason = unmatched_reason(services, sig)
                 logging.getLogger(__name__).warning("signal %s matched no product: %s", sig.get("fingerprint"), reason)
                 keep = getattr(self.services.signals, "add_unmatched", None)
                 if callable(keep):
                     keep(sig, reason)
                 self.bus.publish({"type": "signal.unmatched", "fingerprint": sig.get("fingerprint", "")})
+                page_finding(services, sig, "", "nothing proves which product it belongs to")
                 continue
             sig = {**sig, "product_id": product_id, "component": repo or sig.get("component", "")}
             if not test_triage.is_production(sig.get("env")):
                 # Dev, staging, a change set's environment: no incident and no page. The signal goes in
                 # the environment's health record, which the non-production triage reads.
                 test_triage.record(getattr(self, "cluster", None), sig)
+                page_finding(services, sig, product_id, f"it is in {sig['env']}, where no incident is opened")
                 continue
             sig = self._with_traces(sig)
             joined, others = "", []

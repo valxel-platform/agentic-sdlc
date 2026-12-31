@@ -16,12 +16,15 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 import threading
 from datetime import UTC, datetime, timezone
 from typing import Protocol
 
 from .firing import resolves, still_firing  # noqa: F401  (the core's; re-exported)
+
+log = logging.getLogger(__name__)
 
 SEVERITIES = ("sev1", "sev2", "sev3", "sev4")
 _ALERT_SEV = {"critical": "sev1", "page": "sev1", "high": "sev2", "error": "sev2", "major": "sev2",
@@ -617,23 +620,152 @@ def _defender_alert(payload: dict, item: dict) -> list[dict]:
          "namespace": named("k8s-namespace"), "subscription": subscription})]
 
 
-def resolve_product(services, signal: dict) -> tuple[str, str]:
-    """(product_id, repo) for a signal: an explicit product label wins; otherwise the component is
-    matched against each product's repos and OpenChoreo component names."""
-    reg = services.settings.registry
-    pid = signal.get("product_id") if signal.get("product_id") in reg else ""
-    comp = (signal.get("component") or "").lower()
-    for product_id in ([pid] if pid else list(reg)):
+# The label holding where a cloud's finding came from, checked against the queue or the sender's token.
+FINDING_SCOPE = {"inspector": "account", "guardduty": "account", "scc": "project", "defender": "subscription"}
+
+
+def finding_account(signal: dict) -> str:
+    """The account, project or subscription a cloud's security finding came from; "" for anything else."""
+    label = FINDING_SCOPE.get(str(signal.get("source") or "")) if signal.get("category") == "security" else None
+    return str((signal.get("labels") or {}).get(label) or "").lower() if label else ""
+
+
+def environments_in(services, account: str) -> dict[str, set[str]]:
+    """{product: its environments in this account, project or subscription}, from each product.yaml's
+    runtime.cloud."""
+    out: dict[str, set[str]] = {}
+    for pid in services.settings.registry if account else ():
+        try:
+            rt = services.snapshot(pid).product.runtime or {}
+        except Exception as exc:  # noqa: BLE001 - one product's config doesn't stop the others
+            log.warning("placing a finding: %s is unreadable: %s", pid, type(exc).__name__)
+            continue
+        accounts = (rt.get("cloud") or rt.get("aws") or {}).get("accounts") or {}
+        envs = {str(env) for env, a in accounts.items() if str(a).lower() == account.lower()}
+        if envs:
+            out[pid] = envs
+    return out
+
+
+def _named(services, component: str, products) -> list[tuple[str, str]]:
+    """Every (product, repo) whose repo or OpenChoreo component has this name."""
+    out = []
+    for product_id in products if component else ():
         try:
             product = services.snapshot(product_id).product
         except Exception:
             continue
         names = {r.name.split("/", 1)[-1].lower(): r.name for r in product.repos}
         names |= {str(c).lower(): repo for repo, c in ((product.runtime or {}).get("components") or {}).items()}
-        if comp and comp in names:
-            return product_id, names[comp]
-        if pid:
-            return pid, ""
+        if component.lower() in names:
+            out.append((product_id, names[component.lower()]))
+    return out
+
+
+def _runs_image(services, product_id: str, repo: str, image: str) -> bool:
+    """Whether the component's production release is this image, by digest. Unreadable is no."""
+    digest = image.rsplit("@", 1)[-1]
+    if not digest.startswith("sha256:"):
+        return False
+    try:
+        rt = services.snapshot(product_id).product.runtime or {}
+        at = {"component": (rt.get("components") or {}).get(repo, repo), "project": rt.get("openchoreo_project"),
+              "namespace": rt.get("namespace")}
+        oc = services.openchoreo
+        release = oc.deployment(env="production", **at).get("release")
+        return bool(release) and oc.release_image(release=release, **at)["image"].endswith(f"@{digest}")
+    except Exception:  # noqa: BLE001 - no proof, so a person places it
+        return False
+
+
+def _finding_products(services, signal: dict) -> list[tuple[str, str]]:
+    """The products a cloud's security finding is about. A name alone proves nothing: two
+    workspaces can each have a shared-api.
+
+    A threat is about what runs in the account it came from. A vulnerability is about an image, kept
+    in the account that built it and pulled by the ones that run it: outside a product's own accounts,
+    or when several products use the name, the image their production runs is the proof, and each
+    product running it is told."""
+    here = environments_in(services, finding_account(signal))
+    comp = str(signal.get("component") or "")
+    labels = signal.get("labels") or {}
+    if "vulnerability" in labels:
+        found = _named(services, comp, services.settings.registry)
+        if len(found) == 1 and found[0][0] in here:
+            return found
+        if signal.get("status") == "resolved":  # fixed: production no longer runs that image
+            return [(p, r) for p, r in found if services.signals.open_incident_for(p, signal["fingerprint"], "")]
+        return [(p, r) for p, r in found if _runs_image(services, p, r, str(labels.get("image") or ""))]
+    found = _named(services, comp, here)
+    if not found and len(here) == 1:
+        return [(next(iter(here)), "")]  # a key, a bucket, the cluster: the account is one product's
+    return found if len(found) == 1 else []
+
+
+def resolve_products(services, signal: dict) -> list[tuple[str, str]]:
+    """Every (product_id, repo) a signal is about: several only for a vulnerable image they all run."""
+    if finding_account(signal) and not signal.get("product_id"):
+        return _finding_products(services, signal)
+    one = resolve_product(services, signal)
+    return [one] if one[0] else []
+
+
+def place(services, signals: list[dict]) -> list[tuple[dict, str, str]]:
+    """(signal, product_id, repo) for each product each signal is about, ("", "") for none. A threat's
+    environment is the account's it was seen in; an image runs in several, so that stays production."""
+    from .test_triage import is_production
+
+    out = []
+    for sig in signals:
+        for product_id, repo in resolve_products(services, sig) or [("", "")]:
+            envs = sorted(environments_in(services, finding_account(sig)).get(product_id) or ())
+            seen = envs and "vulnerability" not in sig["labels"]
+            env = {"env": next((e for e in envs if is_production(e)), envs[0])} if seen else {}
+            out.append(({**sig, **env}, product_id, repo))
+    return out
+
+
+def page_finding(services, sig: dict, product_id: str, why: str) -> None:
+    """A critical threat that opens no incident still reaches a person: the product's on-call, or those
+    of the account's products when one workspace has them all, or the platform's (the routing key
+    "platform"). The page carries no title: whose finding it is may be unknown."""
+    account = finding_account(sig)
+    if not account or sig["severity"] != "sev1" or sig["status"] != "firing":
+        return
+    there = [product_id] if product_id else sorted(environments_in(services, account))
+    if len({services.workspaces.workspace_of(p) for p in there}) != 1:
+        there = []
+    ref = "finding-" + hashlib.sha256(str(sig.get("fingerprint")).encode()).hexdigest()[:12]
+    source = sig.get("source", "")
+
+    def tell(to: str) -> bool:
+        try:
+            said = services.pager.trigger({
+                "incident_id": f"{ref}:{to}", "product_id": to, "title": "", "severity": "sev1", "component": "",
+                "env": sig.get("env"), "source": source, "data_class": "phi", "path": "/incidents",
+                "why": f"a critical {source} finding in {account}: {why}. Open it in the cloud's console"}, urgent=True)
+        except Exception as exc:  # noqa: BLE001 - the finding is kept either way
+            said = f"not paged: {type(exc).__name__}"
+        return not said.startswith("not paged")
+
+    if not any([tell(p) for p in there]) and not tell("platform"):
+        log.error("critical finding %s in %s reached nobody", ref, account)
+
+
+def resolve_product(services, signal: dict) -> tuple[str, str]:
+    """(product_id, repo) for a signal: an explicit product label wins; otherwise the component is
+    matched against each product's repos and OpenChoreo component names. A name several products use
+    matches none of them."""
+    reg = services.settings.registry
+    pid = signal.get("product_id") if signal.get("product_id") in reg else ""
+    if finding_account(signal) and not pid:
+        found = _finding_products(services, signal)
+        return found[0] if len(found) == 1 else ("", "")
+    found = _named(services, str(signal.get("component") or ""), [pid] if pid else reg)
+    if pid:
+        return found[0] if found else (pid, "")
+    if found:
+        return found[0] if len(found) == 1 else ("", "")
     # An OpenChoreo alert names its project: the product (or one of its lanes) running there.
     project = (signal.get("labels") or {}).get("project", "")
     if project:
@@ -673,6 +805,17 @@ def unmatched_reason(services, signal: dict) -> str:
     project = (signal.get("labels") or {}).get("project", "")
     if pid and pid not in services.settings.registry:
         return f"it names product {pid}, which isn't in the registry"
+    account = finding_account(signal)
+    shared = len(_named(services, comp, services.settings.registry)) > 1
+    if account or shared:
+        n = len(environments_in(services, account))
+        return (f"nothing proves which product {comp or 'this'} in {account} belongs to "
+                f"(products that run there: {n})" if account else
+                f"component {comp} is a name several products use, and it names no product")
+    return _unknown_reason(comp, project)
+
+
+def _unknown_reason(comp: str, project: str) -> str:
     if comp and project:
         return (f"component {comp} matches no product's repos or OpenChoreo components, and OpenChoreo project "
                 f"{project} belongs to no product")
