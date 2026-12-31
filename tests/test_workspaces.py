@@ -104,11 +104,16 @@ def test_users_match_groups_they_are_in():
 def test_the_cli_gives_an_existing_workspace_its_first_owner(engine, capsys):
     from types import SimpleNamespace
 
-    args = SimpleNamespace(action="owner", workspace=WS, github="asha", email="", name="Asha")
+    args = SimpleNamespace(action="owner", workspace=WS, github="asha", email="", name="Asha", issuer="", subject="")
     assert _workspaces(args, engine=engine) == 0
     assert _workspaces(args, engine=engine) == 1  # it already has one
     assert _workspaces(SimpleNamespace(action="list", workspace="", github="", email="", name=""), engine=engine) == 0
-    assert "owners: asha" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "owners: asha" in out and "to confirm: asha (owner)" in out
+    args.action, args.issuer, args.subject = "confirm", "https://github.com", "7"
+    assert _workspaces(args, engine=engine) == 0
+    assert engine.services.workspaces.memberships("asha", "", "https://github.com", "7")
+    assert engine.services.workspaces.unconfirmed(WS) == []
 
 
 # --------------------------------------------------------------------------- API

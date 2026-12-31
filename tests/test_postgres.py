@@ -333,3 +333,66 @@ def test_usage_reads_past_columns_a_newer_release_added():
         finally:
             with pool.connection() as conn:
                 conn.execute("ALTER TABLE valxel_usage DROP COLUMN IF EXISTS from_a_newer_release")
+
+
+def test_a_membership_changes_for_one_writer_at_a_time():
+    """Two people, or a suspension, at once, on separate connections (security tracker S35)."""
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from psycopg.rows import dict_row
+    from psycopg_pool import ConnectionPool
+
+    from valxel_sdlc.workspaces import PostgresWorkspaceStore, WorkspaceError, Workspaces
+
+    issuer = "https://idp.example"
+    with ConnectionPool(DB, min_size=8, max_size=12,
+                        kwargs={"autocommit": True, "prepare_threshold": 0, "row_factory": dict_row}) as pool:
+        ws = Workspaces(PostgresWorkspaceStore(pool), {})
+        name = f"wrkspc-{uuid.uuid4().hex[:8]}"
+        ws.create(name, name="Race", actor="t")
+
+        def at_once(*calls):
+            start = Barrier(len(calls))
+
+            def go(call):
+                start.wait()
+                try:
+                    return call() or True
+                except (WorkspaceError, PermissionError):
+                    return None
+
+            with ThreadPoolExecutor(len(calls)) as ex:
+                return list(ex.map(go, calls))
+
+        def account(who, subject):
+            return {"login": who, "email": who, "issuer": issuer, "subject": subject}
+
+        def round_(who):
+            m, token = ws.invite(name, {"email": who}, role="admin", actor="t")
+            won = at_once(*[lambda s=s: ws.accept(name, token, **account(who, s)) for s in ("a", "b", "c", "d")])
+            assert sum(w is not None for w in won) == 1
+            [bound] = ws.member(name, m["id"])["identities"]
+            assert ws.memberships(**account(who, bound["subject"]))
+
+            at_once(lambda: ws.update_member(name, m["id"], actor="t", actor_role="owner", status="suspended"),
+                    lambda: ws.link_sign_in(account(who, bound["subject"]), account(who, "second")))
+            now_ = ws.member(name, m["id"])
+            if now_["status"] == "active":  # the link came first and the suspension said to try again
+                ws.update_member(name, m["id"], actor="t", actor_role="owner", status="suspended")
+            assert ws.memberships(**account(who, bound["subject"])) == []
+
+            at_once(lambda: ws.remove_member(name, m["id"], actor="t", actor_role="owner") or True,
+                    lambda: ws.confirm(name, who, issuer, "third", actor="t"))
+            assert ws.member(name, m["id"]) is None
+
+        for n in range(20):
+            round_(f"p{n}-{name}@acme.example")
+
+        # Several memberships change together or not at all.
+        rows = [ws.store.get("group", name, g["slug"]) for g in ws.groups(name)[:2]]
+        new = [{**r, "name": "x"} for r in rows]
+        stale = {**rows[1], "name": "changed since"}
+        assert not ws.store.swap([("group", name, rows[0]["slug"], rows[0], new[0]),
+                                  ("group", name, rows[1]["slug"], stale, new[1])])
+        assert ws.store.get("group", name, rows[0]["slug"]) == rows[0]

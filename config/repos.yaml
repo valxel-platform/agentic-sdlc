@@ -134,6 +134,7 @@ platform_repos:
   valxel-platform/template-notifications: { kind: template, role: notifications }
   valxel-platform/template-ledger: { kind: template, role: ledger }
   valxel-platform/template-search: { kind: template, role: search }
+  valxel-platform/template-webhooks: { kind: template, role: event-worker }   # outbound webhooks: an event worker
   valxel-platform/template-realtime: { kind: template, role: realtime }
   valxel-platform/template-api-edge: { kind: template, role: api-edge }
   valxel-platform/template-site: { kind: template, role: site }
@@ -142,6 +143,7 @@ platform_repos:
   valxel-platform/template-bff: { kind: template, role: bff }
   valxel-platform/template-mobile: { kind: template, role: mobile }
   valxel-platform/platform-security: { kind: tool, product: platform, required_checks: [test] }
+  valxel-platform/eval-sandbox: { kind: tool, product: platform, required_checks: [tasks] }   # synthetic code for the coder and reviewer evals
   # The tool's infrastructure and deployment: main drives production applies (platform-foundation)
   # and the Crossplane compositions planes use (platform-resources). Only checks that run on every
   # pull request are required; path-filtered ones (db-logins, local-aws) and `plan` (on only when

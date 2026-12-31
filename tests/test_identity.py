@@ -179,7 +179,7 @@ def test_state_must_match_the_sign_in_it_started(client, pool):
 
 def test_group_approvers_and_admins_need_a_passkey_and_teams_dont(client, engine, pool):
     w = engine.services.workspaces
-    w.bootstrap_owner(WS, {"name": "Ben", "email": "ben@farm.example"})
+    w.bootstrap_owner(WS, {"name": "Ben", "email": "ben@farm.example", "issuer": ISSUER, "subject": "u-1"})
     w.set_mapping("FARM", {"g1": ["product"]}, actor="ben")
     fid = engine.start(product_id="FARM", title="Offline crop log", description="x")["feature_id"]
     [item] = [p for p in engine.pending(fid) if p.get("gate") == "g1"]
@@ -205,15 +205,15 @@ def test_group_approvers_and_admins_need_a_passkey_and_teams_dont(client, engine
 
 def test_approvers_and_admins_sign_in_again_after_4_hours(engine, pool):
     w = engine.services.workspaces
-    w.bootstrap_owner(WS, {"email": "ben@farm.example"})
+    w.bootstrap_owner(WS, {"email": "ben@farm.example", "issuer": ISSUER, "subject": "ben@farm.example"})
     _, token = w.invite(WS, {"email": "vic@farm.example"}, role="member", actor="ben")
-    w.accept(WS, token, login="vic@farm.example", email="vic@farm.example")
+    w.accept(WS, token, login="vic@farm.example", email="vic@farm.example", issuer=ISSUER, subject="vic@farm.example")
     signer = SessionSigner(SECRET)
     with TestClient(create_app(engine, auth=auth_cfg(), web_dist=None), base_url="https://sdlc.valxel.dev") as c:
         five_hours_ago = int(time.time()) - 5 * 3600
         for email, ok in (("ben@farm.example", False), ("vic@farm.example", True)):
             cookie = signer.dumps(session_payload(User(login=email, email=email, idp="cognito",
-                                                       signed_in_at=five_hours_ago)))
+                                                       issuer=ISSUER, subject=email, signed_in_at=five_hours_ago)))
             r = c.get("/api/me", headers={"Cookie": f"valxel_session={cookie}"})
             assert (r.status_code == 200) is ok, email  # the owner's session ended; a member's lasts 12 hours
             if not ok:
