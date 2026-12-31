@@ -84,7 +84,8 @@ def build(ctx: SimpleNamespace) -> APIRouter:
             ctx.with_memberships(user)
         except (HTTPException, IdentityRefused, WorkspaceError) as exc:
             _signin("signin", "denied", user.idp, user.login, reason="not a member's known account", **account)
-            raise exc if isinstance(exc, HTTPException) else HTTPException(401, str(exc)) from exc
+            raise exc if isinstance(exc, HTTPException) else HTTPException(
+                401, str(exc), headers={"Cache-Control": "no-store"}) from exc
         _signin("signin", "success", user.idp, user.login, **account)
 
     @api.post("/auth/link")

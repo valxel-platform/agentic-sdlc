@@ -60,7 +60,7 @@ def make_context(engine: FeatureEngine | None, auth: AuthConfig | None, oauth: G
         try:
             mine = ws.memberships(user.login, user.email, user.issuer, user.subject)
         except IdentityRefused as exc:
-            raise HTTPException(401, str(exc)) from exc
+            raise HTTPException(401, str(exc), headers={"Cache-Control": "no-store"}) from exc
         user.roles = {m["workspace"]: m["role"] for m in mine}
         user.products = {m["workspace"]: list(m.get("products") or []) for m in mine}
         user.groups = ws.groups_of({m["id"] for m in mine}, set(user.roles))

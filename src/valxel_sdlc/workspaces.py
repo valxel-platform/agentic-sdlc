@@ -630,13 +630,19 @@ class Workspaces:
         if not issuer or not subject:
             raise WorkspaceError("Name the account: its issuer and subject, as their sign-in showed them")
         account = {"issuer": issuer, "subject": subject}
-        if any(account in (o.get("identities") or []) for o in members if o["id"] != m["id"]):
+
+        def accounts(o: dict) -> list[dict]:  # a GitHub link from before accounts were kept is one too
+            linked = {"issuer": GITHUB, "subject": str(o.get("github_id"))}
+            return [*(o.get("identities") or []), *([linked] if o.get("github_id") else [])]
+
+        if any(account in accounts(o) for o in members if o["id"] != m["id"]):
             raise WorkspaceError("That account is already another member's")
-        replaced = m.get("identities") or issuer == GITHUB  # a GitHub link from before then goes too
-        kept = {k: v for k, v in m.items() if not (k == "github_id" and replaced)}
+        was = [a for i, a in enumerate(accounts(m)) if a not in accounts(m)[:i]]
+        # Every way in they had ends here: another is added only by asking for it (link_sign_in).
+        kept = {k: v for k, v in m.items() if k != "github_id" or account == {"issuer": GITHUB, "subject": str(v)}}
         self._swap([(m, {**kept, "identities": [account], "updated": now()})])
         self.store.audit(workspace, actor, "member.identity_confirmed",
-                         {"member": m["id"], **account, "was": m.get("identities") or []})
+                         {"member": m["id"], **account, "was": was})
         return self._public({**kept, "identities": [account]})
 
     def unconfirmed(self, workspace: str) -> list[dict]:

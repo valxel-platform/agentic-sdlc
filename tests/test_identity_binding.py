@@ -95,6 +95,31 @@ def test_someone_who_linked_github_before_this_signs_in_with_it(ws):
         ws.memberships("ana", "", GITHUB, "10")
 
 
+def test_replacing_a_lost_github_account_ends_it(ws):
+    """The account linked before accounts were kept is lost, and the operator names a new one."""
+    [m] = ws.store.list("member", WS)
+    ws.store.put("member", WS, m["id"], {**m, "github_login": "ana", "github_id": 9})
+    assert ws.memberships("ana", "", GITHUB, "9")
+    ws.confirm(WS, ANA, POOL, "new", actor="valxel-cli")
+    assert ws.memberships(**me("new"))
+    for login in ("ana", "ana-renamed"):
+        try:
+            assert ws.memberships(login, "", GITHUB, "9") == []
+        except IdentityRefused:
+            assert login == "ana"  # her login still names her, so it is refused outright
+    assert log(ws, "member.identity_confirmed")[0]["detail"]["was"] == [{"issuer": GITHUB, "subject": "9"}]
+    # Naming the same GitHub account keeps it linked; another member's can't be named.
+    ws.confirm(WS, ANA, GITHUB, "9", actor="valxel-cli")
+    [m] = ws.store.list("member", WS)
+    ws.store.put("member", WS, m["id"], {**m, "github_id": 9})
+    ws.confirm(WS, ANA, GITHUB, "9", actor="valxel-cli")
+    assert ws.store.list("member", WS)[0]["github_id"] == 9
+    _, token = ws.invite(WS, {"email": "b@acme.example"}, role="member", actor="t")
+    ws.accept(WS, token, login="b@acme.example", email="b@acme.example", issuer=POOL, subject="b")
+    with pytest.raises(WorkspaceError, match="another member's"):
+        ws.confirm(WS, "b@acme.example", GITHUB, "9", actor="valxel-cli")
+
+
 def test_one_companys_provider_cant_assert_anothers_address(ws):
     ws.confined = {OTHER: frozenset({"wrkspc-evil"})}
     assert "another account" in refused(ws, **me("x", OTHER))  # before Ana was confirmed
@@ -182,6 +207,7 @@ def test_every_request_checks_the_account_web_and_assistant(engine):
     for idp in ("cognito", "mcp"):
         r = as_("ana-2", idp)
         assert r.status_code == 401 and "another account" in r.json()["detail"]
+        assert r.headers["cache-control"] == "no-store"  # a refusal can show the person their account
     assert as_("ana-1", "mcp").status_code == 200
 
 

@@ -141,7 +141,8 @@ account. Any other account with that address is refused, for MCP and A2A assista
   An admin can instead remove and invite again anyone who isn't the only owner.
 - **Two ways to sign in** (Google and a passkey can be two Cognito accounts): on the workspace page, "Add
   another way to sign in", then sign in the other way. It needs a sign-in from the last 15 minutes.
-- **An account that is gone:** `workspaces confirm` with the new one, checked the same way.
+- **An account that is gone:** `workspaces confirm` with the new one, checked the same way. Every sign-in
+  they had stops working, a linked GitHub account too. They can link one again.
 - **A company's provider beside Cognito:** set `VALXEL_OIDC_WORKSPACES=<workspace>,...`. It signs people
   in to those only, and to none until it is set, so one company can't assert another's addresses.
 
