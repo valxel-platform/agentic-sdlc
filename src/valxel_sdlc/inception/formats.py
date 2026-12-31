@@ -8,6 +8,7 @@ import re
 
 from .. import diary
 from ..agents.parse import section
+from ..knowledge.proposals import CONTRACT as _PROPOSED
 
 _COMMON = ("Write Markdown. Use exactly these '## ' section headings (other sections may be added) and "
            "write the bullet lines in exactly the forms shown; checks read them by machine.")
@@ -26,8 +27,9 @@ CONTRACTS = {
 - A1: We believe <what the plan bets on>; test: <how we'd know: a number, an event or a goal, and by when>
 ## Non-goals
 - <what this product won't do, that someone might expect>
-## Business rules            (what the business requires from the start; every feature keeps to them)
+## Business rules            (only what the person said the business requires; every feature keeps to them)
 - <one rule, in one sentence>                                        or '- None: <why>'
+""" + _PROPOSED + """
 ## Scope
 - <what the first year covers>
 ## Scale                    (the volumes the capacity plan is computed from; cite assumptions)
