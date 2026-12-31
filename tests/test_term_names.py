@@ -55,7 +55,8 @@ def test_a_shared_name_is_shared_however_it_is_written(theirs, flip):
 
 
 FORMS = ["address addresses", "process processing processes", "fee fees", "invoice invoices", "note notes",
-         "charge charges charged charging", "policy policies", "access accesses", "plan plans planned planning", "visit visits visited", "state states stated",
+         "charge charges charged charging", "policy policies", "access accesses",
+         "plan plans planned planning", "visit visits visited", "state states stated",
          "load loading", "fix fixes fixed", "case cases", "box boxes"]
 
 
