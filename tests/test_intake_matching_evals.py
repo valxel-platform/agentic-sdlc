@@ -237,3 +237,46 @@ def test_names_distinguishes_right_id_from_right_relation():
     assert report["offered_at_3"] == report["targets"]
     assert report["correct_offers_at_3"] == report["targets"] - 1
     assert not report["passed"]
+
+
+def test_embeddings_do_not_report_full_catalog_metrics():
+    report = ev.evaluate(lambda *_: trace("CAP-01", "CAP-02", "CAP-03", "CAP-04", "CAP-05"))
+    assert report["fully_covered"] is None
+    assert report["retrieved_at_5"] > 0
+    assert all(row[field] is None for row in report["cases"].values()
+               for field in ("covered", "omitted", "unjudged"))
+
+
+def test_live_capture_uses_only_fixture_and_preserves_actual_decision(monkeypatch):
+    from types import SimpleNamespace
+
+    class Agent:
+        def __init__(self, services, sees):
+            self.services, self.sees = services, sees
+
+        def recheck(self, session):
+            assert not self.sees("private") and "private" not in session.lanes
+            assert self.services.catalog.lookup("private") == []
+            assert self.services.catalog.lookup("store")
+            assert session.draft.problem == ev.CASES["hidden"].request
+            d = session.draft
+            d.match = {"mode": "words", "retrieved": ["CAP-01"], "judged": []}
+            d.similar = [{"id": "CAP-02"}, *trace("CAP-01")["offers"]]
+            d.enhances = {"id": "CAP-01"}
+            return "CAP-12"
+
+    monkeypatch.setattr(ev, "IntakeAgent", Agent)
+    svc = SimpleNamespace(settings=SimpleNamespace(mode="live"), gateway=object())
+    case = ev.CASES["hidden"]
+    row = ev.capture(svc, case.request, case.visible)
+    assert row["mode"] == "words" and row["judged"] == []
+    assert row["selected"] == {"id": "CAP-01"}
+    assert row["offers"] == trace("CAP-01")["offers"]
+    assert ev.grade(case, row)["leak"]
+
+
+def test_live_and_replay_are_exclusive(monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["intake", "--live", "--traces", "unused.json"])
+    with pytest.raises(SystemExit) as err:
+        ev.main()
+    assert err.value.code == 2
