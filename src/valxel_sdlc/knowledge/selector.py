@@ -48,6 +48,7 @@ FAVORS = {
 }
 SHARE, FAVORED = 0.04, 0.12  # of the budget, kept for each kind before the rest is filled by rank
 LIKE = 0.6  # the share of a lesson's `when` words a request must use: more than half
+ABOUT = 5.0  # above every closeness: a term the request uses is about it
 NAMED = 10.0  # above any other score: the request names the record by its id
 LEFT_OUT_CHARS = 1000  # how much of the prompt may name what was left out
 # Sources of what binds a design: approving a gate without one takes saying so (ADR 0019; engine.decide).
@@ -318,6 +319,11 @@ def select(pack: dict, task: dict, role: str, budget: int) -> Selection:
 
     asked = f"{task.get('title') or ''} {task.get('description') or ''}"
     words_asked = terms(asked)
+    # Using one name of a term counts as using all of them, and puts the records it is about first (ADR 0021, 6).
+    meant = business.means(pack, asked)
+    about = {i for t in meant for i in t.get("records") or ()}
+    task = {**task, "description": " ".join([task.get("description") or "", *(
+        " ".join([t["term"], *(t.get("aliases") or ())]) for t in meant)]).strip()}
     lift: dict[str, float] = {}
     for x in task.get("learned") or ():
         # The share of `when`, not of the shorter text: "Customer login" isn't like "Give customers their
@@ -330,10 +336,11 @@ def select(pack: dict, task: dict, role: str, budget: int) -> Selection:
     def score(r: Record) -> float:
         words = similarity(task.get("title") or "", task.get("description") or "", r.title, r.full)
         words += NAMED if named(r.id, asked) else 0.0
+        words += ABOUT if r.id in about else 0.0
         return words + lift.get(r.id, 0.0) + (1.0 if scope & set(r.repos) else 0.0)
 
     found, missing = list(dict.fromkeys(records(pack, task, role))), unread(pack)
-    seen = reach.of(found, pack, task, role, {*lift, *(r.id for r in found if named(r.id, asked))})
+    seen = reach.of(found, pack, task, role, {*lift, *(r.id for r in found if named(r.id, asked))}, about)
     levels, outside = seen.levels, [r for r in found if r not in seen.levels]
     ranked = sorted(levels, key=score, reverse=True)
     head = _head(pack, missing, seen.notes, len(outside))

@@ -33,6 +33,36 @@ def terms(text: str) -> set[str]:
     return {stem(w) for w in _WORD.findall((text or "").lower()) if w not in _STOP and len(w) > 2}
 
 
+_SHORT = re.compile(r"[^aeiou]*[aeiou][^aeiouwxy]$")
+
+
+def forms(word: str) -> set[str]:
+    """What this word may be a form of: itself, its singular, its plain verb. Not a stem: "states" is "state" and
+    "stats" isn't, which cutting both back to "stat" can't tell."""
+    out = {word}
+    if word.endswith("s") and len(word) > 3:
+        out.add(word[:-1])
+        if word.endswith("ies"):
+            out.add(word[:-3] + "y")
+        elif word.endswith(("ses", "xes", "zes", "ches", "shes")):
+            out.add(word[:-2])
+    for end in ("ing", "ed"):
+        base = word[: -len(end)]
+        if word.endswith(end) and len(base) > 2:
+            out |= {base + "e"} | ({base[:-1]} if base[-1] == base[-2] else set())
+            if not _SHORT.match(base):  # "stated" is "state": from "stat" it would be "statted"
+                out.add(base)
+    return out
+
+
+def spoken(text: str, name: str) -> set[str]:
+    """The phrases in the text that are this name: all its words, together and in order, in any form."""
+    said, wanted = ([(w, forms(w)) for w in _WORD.findall((x or "").lower())] for x in (text, name))
+    n = len(wanted)
+    return {" ".join(w for w, _ in said[i:i + n]) for i in range(len(said) - n + 1)
+            if n and all(a & b for (_, a), (_, b) in zip(said[i:i + n], wanted, strict=True))}
+
+
 def similarity(a_title: str, a_desc: str, b_title: str, b_desc: str) -> float:
     """Weighted overlap in [0, 1]: shared terms over the smaller request's terms, title terms x2."""
     at, bt = terms(a_title), terms(b_title)

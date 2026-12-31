@@ -4,7 +4,8 @@ A PRD states them, the gate that approves the spec approves them, the catalog ca
 feature is in flight, and the release writes them to the product's governance repo:
 
     rules/BR-<feature id>-<n>.yaml     one rule per file; never rewritten to mean something else
-    glossary.yaml                      terms: [{term, meaning, feature}]
+    glossary.yaml                      terms: [{term, meaning, feature, aliases, records}]: `aliases` are the other
+                                       names people use for it, `records` the ids of what it is about (ADR 0021, 6)
 """
 
 from __future__ import annotations
@@ -15,8 +16,8 @@ import textwrap
 
 import yaml
 
-from ..agents.parse import bullets, parse_acs, parse_nfrs, section
-from ..duplicates import similarity
+from ..agents.parse import parse_acs, parse_nfrs, section
+from ..duplicates import similarity, spoken
 
 STATUSES = ("in_force", "superseded", "retired")
 _ID = r"BR-[A-Z0-9]+(?:-[A-Z0-9]+)*"
@@ -27,6 +28,8 @@ _WHY = re.compile(r"^\s+(?:-\s*)?why:\s*(.+)$", re.I)
 _BEHIND = re.compile(r"\b(?:ADR-[A-Z0-9]+(?:-[A-Z0-9]+)*|[A-Z][A-Z0-9]*-INC-\d+)\b")
 RULES = "Business rules (approved: keep to them; only a PRD's Business rules can supersede one)"
 TERMS = "Terms (approved: use them with these meanings)"
+NAMES = ("aliases", "records")  # what a term may also carry
+_NAMES = re.compile(r"^\s+(?:-\s*)?(also|records):\s*(.+)$", re.I)
 MAX_STATEMENT = 300  # its id and statement are always in the prompt of work it binds
 
 
@@ -77,10 +80,35 @@ def parse_glossary(text: str) -> list[dict]:
     if not isinstance(rows, list) or any(not isinstance(t, dict) or not t.get("term") or not t.get("meaning")
                                          for t in rows):
         raise ValueError("needs 'terms:', each with a term and a meaning")
-    out = [{"term": str(t["term"]), "meaning": str(t["meaning"]), "feature": str(t.get("feature") or "")} for t in rows]
+    if any(not isinstance(t.get(k) or [], list) for t in rows for k in NAMES):
+        raise ValueError("a term's aliases and records must be lists")
+    out: list[dict] = [{"term": str(t["term"]), "meaning": str(t["meaning"]), "feature": str(t.get("feature") or ""),
+            **{k: [str(x) for x in t[k]] for k in NAMES if t.get(k)}} for t in rows]
     if len({(t["term"].casefold(), t["meaning"]) for t in out}) != len({t["term"].casefold() for t in out}):
         raise ValueError("a term has two meanings")
     return out
+
+
+def _terms(doc: str) -> tuple[list[dict], list[str]]:
+    out: list[dict] = []
+    bad = []
+    last: dict = {}  # the term the lines under it add to; a throwaway for one that isn't kept
+    for line in section(doc, "Terms").splitlines():
+        if more := _NAMES.match(line):
+            last["records" if more[1].lower() == "records" else "aliases"] = [
+                x.strip() for x in more[2].split(",") if x.strip()]
+        if not line.startswith("- "):
+            continue
+        body, last = line[2:].strip(), {}
+        term, meaning = (x.strip() for x in (body.partition(":")[0], body.partition(":")[2]))
+        if term.lower() == "none" or (term.casefold(), meaning) in {(t["term"].casefold(), t["meaning"]) for t in out}:
+            continue
+        if term and meaning:
+            last |= {"term": term, "meaning": meaning}
+            out.append(last)
+        else:
+            bad.append(body)
+    return out, bad
 
 
 def parse(doc: str) -> dict:
@@ -105,16 +133,7 @@ def parse(doc: str) -> dict:
             out["none"] = none[1].strip() or "?"
         else:
             out["bad"].append(body)
-    for b in bullets(section(doc, "Terms")):
-        term, meaning = (x.strip() for x in (b.partition(":")[0], b.partition(":")[2]))
-        said_before = {"term": term.casefold(), "meaning": meaning} in [
-            {**t, "term": t["term"].casefold()} for t in out["terms"]]
-        if term.lower() == "none" or said_before:
-            continue
-        if term and meaning:
-            out["terms"].append({"term": term, "meaning": meaning})
-        else:
-            out["bad_terms"].append(b)
+    out["terms"], out["bad_terms"] = _terms(doc)
     return out
 
 
@@ -244,7 +263,30 @@ def _defined(said: dict, pack: dict, feature_id: str) -> list[str]:
         if old["meaning"] != t["meaning"]:
             out.append(f"Terms: '{t['term']}' already means '{old['meaning']}': use it with that meaning, or "
                        "choose another word")
+        elif any(set(t.get(k) or ()) - set(old.get(k) or ()) for k in NAMES):
+            out.append(f"Terms: '{t['term']}' is already in the glossary: add its other names or records there "
+                       "(glossary.yaml), not in this PRD")
+        if gone := [i for i in t.get("records") or () if i not in _ids(pack)]:
+            out.append(f"Terms: '{t['term']}' is about {', '.join(gone)}, which the product doesn't have")
     return out
+
+
+def _ids(pack: dict) -> set[str]:
+    """The ids a term may point at: rules, decisions and capabilities."""
+    caps = pack.get("capabilities") or {}
+    return {*known(pack), *(a["id"] for a in (pack.get("architecture") or {}).get("adrs") or []),
+            *(c["id"] for k in ("live", "in_design") for c in caps.get(k) or [])}
+
+
+def means(pack: dict, asked: str) -> list[dict]:
+    """The terms a request uses, by any of their names. A name two terms share says neither: guessing would bring in
+    the wrong one's records."""
+    whose: dict[str, list[dict]] = {}  # each phrase of the request that is a name, and the terms it names
+    for t in terms(pack).values():
+        for phrase in {p for name in (t["term"], *(t.get("aliases") or ())) for p in spoken(asked, name)}:
+            whose.setdefault(phrase, []).append(t)
+    found = [ts[0] for ts in whose.values() if len(ts) == 1]
+    return list({t["term"].casefold(): t for t in found}.values())
 
 
 def basis(prd: str, pack: dict) -> dict[str, str]:
