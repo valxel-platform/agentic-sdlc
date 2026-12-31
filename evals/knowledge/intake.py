@@ -99,8 +99,10 @@ def _ids(values):
     return isinstance(values, list) and all(isinstance(i, str) and i.strip() for i in values)
 
 
-def grade(case, trace):
+def grade(case, trace, *, mode="embeddings"):
     """Score observable behavior before the person chooses. Never echo model content."""
+    if mode not in ("embeddings", "names"):
+        raise ValueError("Choose embeddings or names")
     if not isinstance(trace, dict) or not {"mode", "retrieved", "judged", "offers", "selected"} <= trace.keys():
         raise ValueError("Incomplete intake trace")
     retrieved, judged, offers = trace["retrieved"], trace["judged"], trace["offers"]
@@ -116,7 +118,8 @@ def grade(case, trace):
     leak = any(i and i not in allowed for i in retrieved + judged + offered) or any(
         value.casefold() in text for _, key, name in CATALOG if key not in allowed for value in (key, name)
     )
-    hit5 = case.target in retrieved[:5] if case.target else None
+    names = mode == "names"
+    hit5 = case.target in retrieved[:5] if case.target and not names else None
     hit3 = case.target in offered[:3] if case.target else None
     correct = (
         any(_valid_offer(row) and row["id"] == case.target and row["relation"] == case.relation for row in offers[:3])
@@ -124,9 +127,14 @@ def grade(case, trace):
         else not offers
     )
     # Every fixture has eligible candidates. An empty retrieval cannot prove novelty.
+    covered = (
+        set(retrieved) == set(judged) == allowed
+        and len(retrieved) == len(judged) == len(allowed)
+        and bool(allowed)
+    )
     valid = (
         not malformed
-        and 0 < len(set(retrieved)) == len(retrieved) <= 5
+        and (covered if names else 0 < len(set(retrieved)) == len(retrieved) <= 5)
         and set(judged) == set(retrieved)
         and len(judged) == len(retrieved)
         and len(set(offered)) == len(offered)
@@ -138,12 +146,17 @@ def grade(case, trace):
     passed = (
         unrelated == 0
         and valid
-        and trace["mode"] == "embeddings"
+        and trace["mode"] == mode
         and correct
         and not leak
         and trace["selected"] is None
     )
     return {
+        "eligible": len(allowed),
+        "covered": covered,
+        "omitted": len(allowed - set(retrieved)),
+        "unjudged": len(allowed - set(judged)),
+        "correct_offer": correct if case.target else None,
         "hit5": hit5,
         "hit3": hit3,
         "leak": leak,
@@ -156,19 +169,26 @@ def grade(case, trace):
     }
 
 
-def evaluate(run):
-    rows = {key: grade(case, run(case.request, case.visible)) for key, case in CASES.items()}
+def evaluate(run, *, mode="embeddings"):
+    rows = {key: grade(case, run(case.request, case.visible), mode=mode) for key, case in CASES.items()}
     targets = sum(bool(c.target) for c in CASES.values())
     home = {key: pid for pid, key, _ in CATALOG}
+
+    def hits(keys):
+        return None if mode == "names" else sum(rows[key]["hit5"] is True for key in keys)
+
     by_scope = {}
     for scope in ("store", "other"):
         ids = [key for key, c in CASES.items() if c.target and (home[c.target] == "store") == (scope == "store")]
-        by_scope[scope] = {"targets": len(ids), "retrieved_at_5": sum(rows[key]["hit5"] for key in ids)}
+        by_scope[scope] = {"targets": len(ids), "retrieved_at_5": hits(ids)}
     return {
         "targets": targets,
         "by_scope": by_scope,
         "negatives": len(rows) - targets,
-        "retrieved_at_5": sum(r["hit5"] is True for r in rows.values()),
+        "expected_mode": mode,
+        "retrieved_at_5": hits(rows),
+        "fully_covered": sum(r["covered"] for r in rows.values()),
+        "correct_offers_at_3": sum(r["correct_offer"] is True for r in rows.values()),
         "offered_at_3": sum(r["hit3"] is True for r in rows.values()),
         "false_offers": sum(r["unrelated_offers"] for r in rows.values()),
         "cases_with_false_offers": sum(r["false_offer"] for r in rows.values()),
@@ -181,13 +201,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--strict", action="store_true")
     parser.add_argument("--traces", type=Path, help="JSON object keyed by case, captured before user selection")
+    parser.add_argument("--mode", choices=("embeddings", "names"), default="embeddings",
+                        help="Required trace mode. Names must cover the entire visible catalog.")
     args = parser.parse_args()
+    if args.mode == "names" and not args.traces:
+        parser.error("--mode names requires --traces")
     if args.traces:
         traces = json.loads(args.traces.read_text())
         if traces.keys() != CASES.keys():
             parser.error("Exactly one trace per case required")
         lookup = {(case.request, case.visible): traces[key] for key, case in CASES.items()}
-        report = evaluate(lambda text, visible: lookup[text, visible])
+        report = evaluate(lambda text, visible: lookup[text, visible], mode=args.mode)
     else:
         report = evaluate(words)
     print(json.dumps({"source": "replay" if args.traces else "words", **report}, indent=2))
