@@ -59,6 +59,7 @@ class GateDecision(TypedDict, total=False):
     batch: bool  # approved with other low-risk decisions at once
     separation: str  # "checked": the rule applied and the decider passed it; "waived": the author approved
     accepted_unread: list[str]  # approved although these binding sources couldn't be read (ADR 0019)
+    rule_answers: dict  # what the owner said about each proposed rule (knowledge/proposals.py)
     waiver_reason: str  # with "waived": why no one else could approve it
     rewritten_by: str  # a second approval: whose rewritten document it approved
 
@@ -131,6 +132,7 @@ class FeatureState(TypedDict, total=False):
     findings: Annotated[dict[str, list[str]], merge_dict]
     loop_count: Annotated[dict[str, int], merge_dict]
     feedback: Annotated[dict[str, str], merge_dict]  # phase -> latest human feedback
+    rule_answers: Annotated[dict, merge_dict]  # the owner's answers to proposed rules (knowledge/proposals.py)
     escalations: Annotated[dict[str, dict], merge_dict]
     approvals: Annotated[dict[str, bool], merge_dict]
     # Whether the feature changes what people see: when it doesn't, UX design and G3 are skipped.

@@ -382,6 +382,8 @@ export interface PendingItem {
   design_review?: DesignReview | null;
   knowledge?: KnowledgeShown | null;
   rules?: SpecRules | null;
+  /** G1 and the brief gate: rules the agents propose, for the owner to answer. */
+  rule_proposals?: RuleProposals | null;
   related_features?: SimilarItem[];
   kind?: "feature" | "initiative" | "release";
   initiative?: InitiativeDraft;
@@ -846,10 +848,52 @@ export interface RuleRef {
   note: string;
 }
 /** The business rules a spec sets, for the person whose approval approves them. */
+/** One rule nobody has said yet, with why it matters and where it comes from. */
+export interface RuleProposal {
+  id: string;
+  key: string;
+  area: string;
+  impact: "high" | "normal";
+  statement: string;
+  why: string;
+  source: string;
+  kind: string;
+  ask: string;
+  conflicts: { id: string; statement: string }[];
+  /** Somebody else requires it (a regulation, a network), so its source has to be checked. */
+  outside: boolean;
+  /** The research passages it cites. Empty: the tool couldn't read what it says. */
+  support: { id: string; claim: string; confidence: string; url: string }[];
+  /** Passages it cites that aren't in the research with a source that can be opened. */
+  lost: string[];
+  /** Still open: who was asked. */
+  who: string;
+  answered: { answer: RuleAnswer["answer"]; by: string; statement?: string; who?: string } | null;
+}
+export interface RuleProposals {
+  rows: RuleProposal[];
+  open: { statement: string; from: string; who: string }[];
+  /** Costly ones nobody has answered: approving needs an answer to each. */
+  must_answer: string[];
+  /** The spec's gate, asking about what G1 left open. */
+  late: boolean;
+}
+export interface RuleAnswer {
+  id: string;
+  answer: "keep" | "change" | "drop" | "unsure";
+  /** change: the rule in the person's words. */
+  statement?: string;
+  /** unsure: who should decide it. */
+  who?: string;
+  /** keep or change: the person read the source, and it says this. */
+  checked?: boolean;
+}
 export interface SpecRules {
+  /** Discovery was skipped, so nobody looked for the rules nobody had said. */
+  not_proposed?: boolean;
   new: { id: string; statement: string; why: string; criteria: string[]; supersedes: RuleRef[] }[];
   relies_on: RuleRef[];
-  terms: { term: string; meaning: string }[];
+  terms: { term: string; meaning: string; aliases?: string[]; records?: string[] }[];
   none: string;
   /** Rules in force closest to the request that the spec doesn't mention. */
   closest: RuleRef[];
