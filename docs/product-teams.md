@@ -739,12 +739,29 @@ terms, the accepted decisions, the current API versions and operations, live and
 in size with rules first. Design knowledge is read at the governance repo's current head, not
 the feature's pin, so it is current; the constitution stays pinned.
 
-**With `selector: on`** in `knowledge.yaml` (off by default, ADR 0019), each agent gets the records its work
-needs instead of the first 12,000 characters. The rules and accepted decisions on the repos it touches and
-the APIs it changes are always there, at least by title. The rest is ranked by words and repos shared with the request,
-with a minimum for each kind. The prompt and the gate name what was left out and what couldn't be read. When
-that is the decisions or the API contracts, approving takes accepting it (recorded with the decision). If
-the decisions that bind the work don't fit even as titles, the phase stops and asks a person. The architect
+**With `selector: on`** in `knowledge.yaml` (off by default, ADRs 0019 and 0021), each agent gets the records its
+work needs instead of the first 12,000 characters, and nothing after that:
+
+| Role | Reads |
+| --- | --- |
+| Discovery | The rules that share a word with the request, the other rules by title; terms, capabilities, features, roadmap |
+| Spec | Every rule and term in full; capabilities, features |
+| Architect | What the whole product must keep, in full; then the rest of the record, closest first |
+| Planner | The product's rules and those of the components it plans for, their APIs and the ones they call; decisions by title |
+| Coder | The product's rules and decisions and its component's; its API, the operations it calls, its incidents |
+| Reviewer | The same as the coder, and by title the rules of the components that call this one |
+| Operations | The component's incidents, capabilities and decisions |
+
+What a component calls comes from the approved designs and `catalog.yaml` (`valxel links rebuild`), and from the
+feature's own design. When the operation isn't recorded, the agent gets that whole API and is told so. When no call is
+recorded, it is told that too.
+
+The phase stops and asks a person when a rule, decision or API the work must follow doesn't fit in full (discovery and
+the designer aside), when a record can't be read, or when a rule is kept by a component that isn't in `catalog.yaml`.
+In a repo that holds several components with rules of their own, each task in the plan names its `component`.
+
+The prompt and the gate name what didn't fit and what couldn't be read; the gate also lists what was about other
+components. When the API contracts couldn't be read, approving takes accepting it (recorded with the decision). The architect
 also answers for every accepted decision on a repo it changes: cited under `## Builds on`, or
 `- ADR-x doesn't apply: <why>`, which G4 shows.
 

@@ -909,6 +909,8 @@ export interface KnowledgeShown {
   /** Unread sources of what binds the design: approving needs `accept_unread`. */
   must_accept?: string[];
   left_out: { kind: string; id: string }[];
+  /** Not given to these agents on purpose: about other components, or not for their role. */
+  outside?: { kind: string; id: string }[];
   unread: string[];
 }
 export interface RuleOwner {

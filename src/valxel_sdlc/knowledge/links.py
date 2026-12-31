@@ -242,6 +242,7 @@ def _mapped(b: _Build, repos: _Repos, read) -> None:
     text = read("catalog.yaml")
     if not text:
         return
+    said: dict[tuple[str, str], tuple[list[str], str]] = {}  # every operation a repo calls, whichever part calls it
     try:
         components = yaml.safe_load(text)["components"]
         for c in components:
@@ -249,12 +250,14 @@ def _mapped(b: _Build, repos: _Repos, read) -> None:
             for x in c.get("consumes") or [] if c.get("status") != "removed" else []:
                 to = "/".join(str(x.get("provider") or "").split("/")[:2])
                 if "/" in to and not to.startswith("external:") and to != me:
-                    b.link("calls", ("repo", me), ("repo", to), label="implemented",
-                           note=f"{x['kind']} {x['name']}".strip(), path="catalog.yaml", read_at=c.get("commit") or "")
+                    said.setdefault((me, to), ([], c.get("commit") or ""))[0].append(f"{x['kind']} {x['name']}".strip())
                 elif not to:
                     b.gaps.append(f"{c['id']} calls {x['kind']} {x['name']}, which Estate Mapper couldn't place")
     except (yaml.YAMLError, KeyError, TypeError, AttributeError, ValueError):
         b.gaps.append("catalog.yaml couldn't be read in full")
+    for (me, to), (ops, commit) in said.items():
+        b.link("calls", ("repo", me), ("repo", to), label="implemented", note="; ".join(dict.fromkeys(ops)),
+               path="catalog.yaml", read_at=commit)
 
 
 def map_digest(est: dict) -> str:

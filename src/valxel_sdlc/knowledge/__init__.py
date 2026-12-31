@@ -39,6 +39,7 @@ def load_knowledge(path: Path) -> KnowledgeConfig | None:
 class Knowledge:
     def __init__(self, cfg: KnowledgeConfig, services) -> None:
         self.cfg = cfg
+        self.services = services
         self.sources = {}
         for name, dotted in cfg.sources.items():
             module, _, cls = dotted.partition(":")
@@ -56,6 +57,14 @@ class Knowledge:
             except Exception as exc:
                 pack[name] = {}
                 pack["errors"][name] = f"{type(exc).__name__}: {exc}"
+        links = getattr(self.services, "knowledge_links", None)
+        if self.cfg.settings.get("selector") and links is not None and not only:
+            try:  # who calls whom and who builds what, among the products this one may see (knowledge/reach.py)
+                pack["links"] = [{k: x[k] for k in ("type", "from_id", "to_id", "note")}
+                                 for x in links.links([snap.product.product_id, *snap.dependencies])
+                                 if x["type"] in ("calls", "implements")]
+            except Exception as exc:  # noqa: BLE001 - named to the agent and at the gate, like any source
+                pack["errors"]["links"] = f"{type(exc).__name__}: {exc}"
         return pack
 
 
