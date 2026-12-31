@@ -6,12 +6,24 @@ The coder's and reviewer's cases need the disposable runner, and the feature cas
 
 import argparse
 import json
+from collections import Counter
 from pathlib import Path
 
 from valxel_sdlc import evals, release_evals
 from valxel_sdlc.config import load_settings
 
 PHASES = ("inception_brief", "triage")
+
+
+def incomplete(name: str, run: dict, cases: list) -> list[str]:
+    """Why this run can't be compared: both configs have to finish every case, once. A release's evals allow for an
+    older image that doesn't know a newer case; here both run the same code and the same cases."""
+    done = Counter(r["case_id"] for r in run["results"] if not r.get("error"))
+    wrong = [c.id for c in cases if done[c.id] != 1] + sorted(done.keys() - {c.id for c in cases})
+    out = [f"the {name} config didn't finish {len(wrong)} of {len(cases)} cases: {', '.join(wrong)}"] if wrong else []
+    if gone := set(PHASES) - {c.phase for c in cases}:
+        out.append(f"no committed cases for {', '.join(sorted(gone))}")
+    return out
 
 
 def main() -> int:
@@ -27,9 +39,9 @@ def main() -> int:
     for name, config in (("current", None), ("candidate", args.candidate)):
         ran[name] = evals.run(evals.services_for(settings, config), cases, budget_usd=args.budget)
     verdict = release_evals.judge(ran["current"], ran["candidate"], release_evals.load(settings.config_dir)["bar"])
-    if missing := len(cases) - len(ran["candidate"]["results"]):
-        verdict["state"] = "below_bar"
-        verdict["markdown"] += f"\n- {missing} cases weren't run: the budget was spent\n"
+    if gaps := [g for name, run in ran.items() for g in incomplete(name, run, cases)]:
+        verdict |= {"state": "below_bar", "below": gaps + verdict["below"]}
+        verdict["markdown"] = release_evals.markdown({"bar": {}, **verdict})
     Path(args.out).write_text(json.dumps({"verdict": verdict, **ran}, indent=2, default=str))
     print(verdict["markdown"])
     return int(verdict["state"] != "passed")

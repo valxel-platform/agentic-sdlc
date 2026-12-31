@@ -58,9 +58,16 @@ To set it up, once:
    with a spend limit. The audience is `https://api.anthropic.com`, and the subject, exactly,
    `repo:<owner>@<owner id>/agentic-sdlc@<repository id>:environment:live-evals` (GitHub adds the numeric IDs for
    repositories created since 15 July 2026). Also match the claims `repository_id`, `repository_owner_id`,
-   `environment` = `live-evals`, `event_name` = `workflow_dispatch` and `ref` = `refs/heads/main`.
+   `environment` = `live-evals`, `event_name` = `workflow_dispatch`, `ref` = `refs/heads/main` and `workflow_ref` =
+   `<owner>/agentic-sdlc/.github/workflows/live-evals.yml@refs/heads/main`, so no other workflow qualifies.
 3. **GitHub**, the environment's variables: `ANTHROPIC_FEDERATION_RULE_ID` is the new rule. `ANTHROPIC_ORGANIZATION_ID`,
    `ANTHROPIC_SERVICE_ACCOUNT_ID` and `ANTHROPIC_WORKSPACE_ID` are needed only where the independent review's don't fit.
+
+4. Run the `sign-in` suite once: one small call that shows the rule matches.
+
+A run names the whole `sdlc-config` commit, which the reviewer sees before agreeing, and keeps the commits it compared
+with its result. It fails unless both configs finish every case. It isn't enough to promote a change to the discovery
+persona: no committed case here runs it.
 
 ## In production
 
