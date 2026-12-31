@@ -19,7 +19,8 @@ from ..gate_decisions import (  # noqa: F401  (the core's; re-exported for the p
 
 def _record(gate: str, phase: str, d: dict, lane: str = "") -> GateDecision:
     rec = GateDecision(gate=gate, phase=phase, lane=lane, decision=d["decision"], approver=d["approver"],
-                       feedback=d["feedback"], active_minutes=d["active_minutes"], at=now())
+                       feedback=d["feedback"], active_minutes=d["active_minutes"], at=now(),
+                       **({"rule_answers": dict(d["rule_answers"])} if d.get("rule_answers") else {}))
     if d.get("reason"):
         rec["reason"] = str(d["reason"])
     if d.get("waited_minutes") is not None:

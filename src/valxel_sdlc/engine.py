@@ -35,6 +35,7 @@ from .events import EventBus
 from .gateway import summarize
 from .graph import build_pipeline
 from .graph.pipeline import normalize
+from .knowledge import proposals
 from .services import Services
 from .waits import WaitChecker
 from .worksync import InMemoryLinkStore, WorkSync
@@ -742,6 +743,7 @@ class FeatureEngine(WatchingMixin, RoadmapMixin, OperationsMixin, CostsMixin, Re
 
             raise InvalidDecision("Accepting a security risk needs a reason")
         self._unread(item, d)
+        proposals.check(item, d)
         asked = self.services.effort.asked_at(feature_id, interrupt_id)
         if asked:  # how long the question waited for a person
             from .pilot import minutes_between
@@ -844,6 +846,7 @@ class FeatureEngine(WatchingMixin, RoadmapMixin, OperationsMixin, CostsMixin, Re
                    "accepted_risk": d["decision"] == "accept_risk", "via": d.get("via"),
                    "separation": d.get("separation"), "rewritten_by": d.get("rewritten_by"),
                    "waiver_reason": d.get("waiver_reason"), "accepted_unread": d.get("accept_unread") or [],
+                   "rule_answers": {k: a["answer"] for k, a in (d.get("rule_answers") or {}).items()},
                    "active_minutes": d.get("active_minutes")}
         self.services.audit.record("gate.decide", actor=str(d.get("approver") or "unknown"),
                                    resource=(kind_of(feature_id), [feature_id]), workspace=self._cached_workspace(feature_id),

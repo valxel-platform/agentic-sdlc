@@ -47,6 +47,7 @@ def discovery(ctx: dict, defective: bool) -> str:
         lines += ["", "## Success metrics",
                   f"- M1: Weekly active use of {ctx['title']} reaches [target] within 30 days",
                   "- M2: Support tickets for this workflow fall by [target]%"]
+    lines += ["", "## Proposed rules", "- None: the request needs no rule beyond the ones already said"]
     lines += ["", "## Constitution articles", "- VX-6"]
     return "\n".join(lines + _feedback(ctx)) + "\n"
 

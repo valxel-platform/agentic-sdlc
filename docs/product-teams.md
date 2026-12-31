@@ -701,6 +701,10 @@ to; one that names no repo applies to the whole product.
 - **A spec states them** under `## Business rules`: new ones (`- BR-<feature>-1: <rule> (AC-1)`), ones it
   replaces (`... Supersedes BR-x`) and ones it depends on (`- Relies on BR-x`), or `- None: <why>`. New words go
   under `## Terms`. The tool checks that a cited rule exists and is in force, and that a new one names a criterion.
+- **A term can carry its other names** (`also: money back, return funds`) and the records it is about (`records:
+  CAP-PAY-4`), in the PRD or in `glossary.yaml` (`aliases`, `records`). With `selector: on`, a request that uses any of
+  the names finds what the others would, those records first. It never makes a record binding. A name two terms share
+  is ignored, because guessing would bring in the wrong records. Each id in a PRD has to exist.
 - **G2 approves them with the spec** (G4 under the express profile). It shows what the spec sets and replaces,
   and the rules in force closest to the request that it doesn't mention. The critic looks for conflicts, but it is
   a model and can miss one, so read those. A G2 that sets rules is never approved in a batch.
@@ -712,6 +716,27 @@ to; one that names no repo applies to the whole product.
   can't read is named at G2, approving takes accepting that (recorded with the decision), and new rules aren't
   recorded until it is fixed.
 - A hotfix sets no rules. A new product's first ones come from its brief.
+
+**Rules nobody has said yet.** An owner rarely knows every rule a product needs. So the brief of a new product, and each
+feature's discovery, propose them under `## Proposed rules`: the rule, what goes wrong without it, and where it comes
+from (a regulation, a network or partner, common practice, or the owner's own words). One that somebody else requires
+has to give a link or the research that found it.
+
+- **The owner answers at the brief gate, or at G1**, three at a time, the costliest first: keep it, change its words,
+  say it isn't a rule here, or name who should decide. Nothing is chosen for them. Approving needs an answer to every
+  one marked costly; any other left out stays open.
+- **The tool writes the answers into the document**, in exactly those words, with no agent in between. A spec has to
+  state each agreed rule word for word, and can't use an open or a dropped one, even while the product's record can't
+  be read. If one is approved in the spec anyway, it isn't recorded and binds nobody else. They still become rules only at the product gate or G2, like any other.
+- **What is still open is asked again at the gate that approves the spec.** To go ahead without a costly one, the
+  approver names who still decides it. To keep one, they send the spec back with that answer.
+- **Open and dropped ones are remembered.** Later gates list what is still open, and agents don't propose a dropped one
+  again. An answer given before the document was sent back stands only while the proposal is the same: its words, area,
+  cost, reason, source, and what the research said.
+- **A source is a claim until somebody checks it.** In a brief, every claim it cites has to be in the research with a link, and
+  be about the rule; the critic reads it too. The tool can't read a bare link, so the rule is recorded as not verified
+  unless the owner says they read the source and it says this. A rule from a regulation always needs a compliance check.
+- The express profile skips discovery, so nobody looks for missing rules; the gate says so.
 
 **What agents get.** Every design and build agent's prompt carries the business rules and
 terms, the accepted decisions, the current API versions and operations, live and in-flight capabilities, and the overview, bounded
