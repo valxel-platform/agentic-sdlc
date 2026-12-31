@@ -438,6 +438,11 @@ export function RulesPanel({ rules: r }: { rules: SpecRules }) {
       ) : (
         <p className="small">This spec sets no new rules{r.none ? `: ${r.none}` : ""}.</p>
       )}
+      {r.not_proposed && (
+        <p className="small">
+          Discovery was skipped, so nobody was asked about rules this may need and doesn&apos;t say.
+        </p>
+      )}
       {r.terms.length > 0 && (
         <>
           <p className="small">New terms:</p>

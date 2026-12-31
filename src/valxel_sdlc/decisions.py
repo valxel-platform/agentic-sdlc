@@ -169,7 +169,8 @@ def low_risk(item: dict, data_class: str) -> tuple[bool, str]:
     if data_class != "general" or item.get("risk_tier") not in (None, "", "low"):
         return False, f"{data_class} product" if data_class != "general" else f"{item['risk_tier']} risk"
     ruled = item.get("rules") or {}
-    if ruled.get("new") or ruled.get("terms"):
+    asked = any(not r["answered"] for r in (item.get("rule_proposals") or {}).get("rows") or [])
+    if ruled.get("new") or ruled.get("terms") or asked:
         return False, "sets business rules that later features must keep to"
     if (item.get("findings") or (item.get("knowledge") or {}).get("must_accept") or ruled.get("problems")
             or ruled.get("unread") or ruled.get("must_accept")):

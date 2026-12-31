@@ -11,7 +11,7 @@ from ..state import FeatureState
 from ..trace_links import deployed_image
 from .. import lessons, profiles, separation
 from ..independent_review import for_feature as independent_reviews
-from ..knowledge import owners
+from ..knowledge import owners, proposals
 from ..knowledge import rules as business
 from ..knowledge.selector import at_gate
 from . import spec_rules
@@ -102,6 +102,11 @@ def make_gate(gate: str, services):
         # Approving the spec approves its business rules: at G2, or at G4 when there is no G2.
         prd = (state.get("artifacts") or {}).get("PRD")
         rules_pack = spec_rules.rules_record(services, snap) if prd and gate == spec_rules.rules_gate(state) else {}
+
+        # G1 asks the owner about the rules discovery proposes (#446, step 6).
+        asked_pack = spec_rules.rules_record(services, snap) if gate == "g1" and ref else None
+        settled = (services.artifacts.load(state["artifacts"]["OPP"])
+                   if rules_pack and "OPP" in (state.get("artifacts") or {}) else "")
 
         # A feature in a release train is approved with its train: it waits here until the train's
         # release gate decides, then promotes like any approved G6 (a cancelled train falls back to G6).
@@ -213,9 +218,14 @@ def make_gate(gate: str, services):
                 "aws_access": (_aws_access(services.artifacts.load(ref))
                                if gate == "g4" and ref and lane_id == state["product_id"] else []),
                 "design_review": review,
-                "rules": (business.view(human if human is not None and kind == "PRD" else services.artifacts.load(prd),
-                                        rules_pack, state)
+                "rules": ({**business.view(human if human is not None and kind == "PRD" else
+                                           services.artifacts.load(prd), rules_pack, state),
+                           # Express has no discovery, so nobody looked for the rules nobody had said.
+                           "not_proposed": not proposals.proposed(settled)}
                           if rules_pack and lane_id == state["product_id"] else None),
+                "rule_proposals": (spec_rules.asks(state, gate, human if human is not None else
+                                                   services.artifacts.load(ref) if ref else "", settled, asked_pack)
+                                   if lane_id == state["product_id"] else None),
                 # What the phase's agents had in front of them, and what was left out (ADR 0019).
                 "knowledge": at_gate(services, state, phase, PHASE_SPECS[phase].role),
                 # G6 sees each screen built in staging beside the mockup G3 approved (valxel_sdlc.screens).
@@ -343,6 +353,8 @@ def make_gate(gate: str, services):
                             **packet, "rewritten_by": hb["approver"], "preview": mine[:2000],
                             **({"rules": business.view(mine, rules_pack, state)}
                                if rules_pack and kind == "PRD" else {}),
+                            **({"rule_proposals": spec_rules.asks(state, gate, mine, settled, asked_pack)}
+                               if packet["rule_proposals"] else {}),
                             "allowed": ["approve", "abort"],
                             "separation": f"{hb['approver']} rewrote this document: another approver approves it.",
                         }), ("approve", "abort"))
@@ -376,6 +388,12 @@ def make_gate(gate: str, services):
             earlier = list(dict.fromkeys(h["feedback"] for h in history if h["feedback"] and h["feedback"] != d["feedback"]))
             said = d["feedback"] + ("\n\nEarlier feedback on this phase, still to keep:\n"
                                     + "\n".join(f"- {f}" for f in earlier) if earlier else "")
+            if answered := {k: a for r in records for k, a in (r.get("rule_answers") or {}).items()}:
+                human_update["rule_answers"] = answered  # they stand while a proposal keeps its words
+                said += "\n\n" + (proposals.KEEP if gate == "g1" else proposals.ANSWERED)
+                if settled:
+                    with_answers, _, _ = spec_rules.settle_brief(services, state, state["artifacts"]["OPP"], records, gate)
+                    human_update = spec_rules.merged(human_update, with_answers)
             return Command(goto=phase, update=human_update | {
                 "gate_decisions": records, "feedback": {phase: said}, "approvals": {gate: False},
                 "events": [event(gate, "revise", d["feedback"], approver=d["approver"], round=sent_back + 1)] + learned,
@@ -391,8 +409,17 @@ def make_gate(gate: str, services):
             })
 
         approvers = ", ".join(r["approver"] for r in records if r["decision"] in ("approve", "handback"))
+        settled_rules: list[dict] = []
+        if gate == "g1":
+            with_answers, ref, settled_rules = spec_rules.settle_brief(services, state, ref, records)
+            human_update |= with_answers
+        elif settled:  # the ones G1 left open, answered here
+            with_answers, _, settled_rules = spec_rules.settle_brief(services, state, state["artifacts"]["OPP"],
+                                                                     records, gate)
+            human_update = spec_rules.merged(human_update, with_answers)
         update: dict = human_update | {"gate_decisions": records, "approvals": {gate: True},
-                                       "events": [event(gate, "approved", d["feedback"], approver=approvers, lanes=approving)]}
+                                       "events": [event(gate, "approved", d["feedback"], approver=approvers,
+                                                        lanes=approving), *settled_rules]}
         if gate == "g1":  # how it ships (T-96): the approver may change it here
             ship, said = ship_choice(services, state, d)
             if ship is not None:

@@ -45,6 +45,9 @@ def brief(text: str, ctx: dict) -> list[str]:
         from ..research import citations
 
         out += citations(text, ctx["research"])
+    from ..knowledge.proposals import problems
+
+    out += problems(text, ctx.get("knowledge") or {}, ctx.get("research") or None)
     p = formats.product(text)
     if section(text, "Product"):
         if not valid_product_id(p["id"]):
