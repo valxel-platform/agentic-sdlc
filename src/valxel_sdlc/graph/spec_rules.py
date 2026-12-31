@@ -121,7 +121,7 @@ def approve_rules(services, state, pack: dict, ref: dict, gate: str, approvers: 
     brief = services.artifacts.load(opp) if opp else ""
     problems += proposals.unkept(prd, brief)
     # What the owner didn't agree binds nobody, whatever the approver accepted: not here, at G4 or at release.
-    no = proposals.disputed(prd, brief)
+    no = proposals.disputed(said["rules"], brief)
     said["rules"] = [r for r in said["rules"] if r["id"] not in no]
     areas = {proposals.same_words(a["statement"]): a["area"] for a in proposals.results(brief, proposals.AGREED)}
     for r in said["rules"]:

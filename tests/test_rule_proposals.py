@@ -187,6 +187,19 @@ def test_every_citation_has_to_hold_for_an_answer_to_stand_and_a_source_to_count
     assert sum("cites E99" in p for p in proposals.problems(ours, pack(), TWO)) == 2  # whatever kind of source it is
 
 
+@pytest.mark.parametrize("old, new", [
+    ("source: S1)", "source: S1, S9)"), ("source: S1)", "source: S1, S2)"), ("confidence: high", "confidence: low"),
+    ("- E2:", "- E1: Notes may be edited (confidence: high; source: S1)\n- E2:"),
+    ("- E1:", "- E8:"), ("example.org/act", "example.org/repealed")])
+def test_a_checked_source_is_checked_again_when_any_of_its_evidence_changes(old, new):
+    text, changed = doc().replace("https://example.org/records", "the records act (E1)"), TWO.replace(old, new, 1)
+    for was, now in ((TWO, changed), (changed, TWO)):  # lost, and repaired
+        said = {row_of(text, was)["key"]: {"answer": "keep", "by": "maria", "checked": True}}
+        assert "checked by maria" in proposals.settle(text, said, research=was)
+        assert "R2" in proposals.view(text, pack(), said, research=now)["must_answer"]
+        assert "checked by maria" not in proposals.settle(text, said, research=now)
+
+
 def row_of(text, research):
     return next(r for r in proposals.view(text, pack(), research=research)["rows"] if r["id"] == "R2")
 
@@ -393,12 +406,14 @@ def test_a_rule_the_owner_didnt_agree_binds_no_other_feature(made, answers, acce
                                   constitution_version="1")
 
     prd = save("PRD", "## Acceptance criteria\n- AC-1 (G1): Given a, when b, then c\n## Business rules\n"
-                      f"- BR-CLN-FEAT-9-1: {CAP} (AC-1)\n- BR-CLN-FEAT-9-2: {NOTE} (AC-1)\n")
+                      f"- BR-CLN-FEAT-9-1: {CAP} (AC-1)\n- BR-CLN-FEAT-9-2: {NOTE} (AC-1)\n"
+                      f"- BR-CLN-FEAT-9-3: {CAP.upper()}. (AC-1)\n")
     brief = save("OPP", proposals.settle(doc(), answered(say("R2", "keep"), *answers)))
     record = {"errors": {"architecture": "TimeoutError"}} if down else pack()
     state = {"feature_id": "CLN-FEAT-9", "product_id": "CLN", "title": "Fees", "artifacts": {"PRD": prd, "OPP": brief}}
     got = spec_rules.approve_rules(svc, state, record, prd, "g2", "maria", accepted)
-    assert any("BR-CLN-FEAT-9-1" in p for p in got["problems"]) and list(got["withheld"]) == ["BR-CLN-FEAT-9-1"]
+    assert set(got["withheld"]) == {"BR-CLN-FEAT-9-1", "BR-CLN-FEAT-9-3"}  # however many ids it is given
+    assert all(any(i in p for p in got["problems"]) for i in got["withheld"])
 
     def others():
         return {r["statement"] for r in rules.binding(svc.knowledge.collect(svc.snapshot("CLN")), "CLN-FEAT-10")}

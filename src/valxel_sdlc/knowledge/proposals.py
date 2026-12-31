@@ -91,22 +91,23 @@ def support(row: dict, research: str) -> list[dict]:
 
 def _cited(row: dict, research: str) -> tuple[list[dict], list[str]]:
     """What its citations lead to, and each one that leads nowhere: a good one beside it doesn't make up for it."""
-    from ..research import evidence, sources
-
-    claims, listed = {e["id"]: e for e in evidence(research) if e["id"]}, sources(research)
     found: list[dict] = []
     lost: list[str] = []
-    for i in _refs("E", row["source"]):
-        if i not in claims:
-            lost.append(i)
-            continue
-        e = claims[i]
-        named = _refs("S", e["source"])
-        urls = [listed[n]["url"] for n in named if (listed.get(n) or {}).get("url")]
-        found += [{"id": i, "claim": e["claim"], "confidence": e["confidence"], "url": u} for u in urls]
-        if not named or len(urls) < len(named):
+    for i, claims in _trail(row, research):
+        for e, places in claims:
+            found += [{"id": i, "claim": e["claim"], "confidence": e["confidence"], "url": u} for _, u in places if u]
+        if not claims or not all(places and all(u for _, u in places) for _, places in claims):
             lost.append(i)
     return found, lost
+
+
+def _trail(row: dict, research: str) -> list[tuple[str, list[tuple[dict, list[tuple[str, str]]]]]]:
+    """Each passage it cites, every claim listed under that id, and every source each names with its link, if any."""
+    from ..research import evidence, sources
+
+    listed, claims = sources(research), evidence(research)
+    return [(i, [(e, [(n, (listed.get(n) or {}).get("url") or "") for n in _refs("S", e["source"])])
+                 for e in claims if e["id"] == i]) for i in _refs("E", row["source"])]
 
 
 def _refs(kind: str, text: str) -> list[str]:
@@ -116,7 +117,7 @@ def _refs(kind: str, text: str) -> list[str]:
 def key(row: dict, research: str = "", heading: str = HEADING) -> str:
     """The proposal as it was read: an answer stands for exactly this, and for what the research said then."""
     said = [heading, same_words(row["statement"]), *(row[k] for k in ("area", "impact", "why", "source", "ask")),
-            *row["conflicts"], *(" ".join(p.values()) for p in support(row, research))]
+            *row["conflicts"], repr(_trail(row, research))]  # what it doesn't lead to as well
     return hashlib.sha256("|".join(said).encode()).hexdigest()[:16]
 
 
@@ -358,13 +359,12 @@ def guide(pack: dict) -> str:
             "say what:\n" + untrusted.lines("rules-asked", [f"- {a['statement']} ({now[a['state']]})" for a in rows]))
 
 
-def disputed(prd: str, brief: str) -> dict[str, str]:
-    """The spec's rules that the owner left open, dropped or never answered, by id, with which it was."""
-    rules = {same_words(r["statement"]): r["id"] for r in business.parse(prd)["rules"]}
-    return {rules[w]: said for rows, said in (
-        (parse(brief, OPEN)["rows"], "is still open"), (parse(brief)["rows"], "was never answered"),
-        (results(brief, DROPPED), "was dropped, or put in other words, by the owner"))
-        for r in rows if (w := same_words(r["statement"])) in rules}
+def disputed(rows: list[dict], brief: str) -> dict[str, str]:
+    """Which of these rules the owner left open, dropped or never answered, by id, and which it was."""
+    no = {same_words(r["statement"]): said for those, said in (
+        (parse(brief)["rows"], "was never answered"), (parse(brief, OPEN)["rows"], "is still open"),
+        (results(brief, DROPPED), "was dropped, or put in other words, by the owner")) for r in those}
+    return {r["id"]: no[w] for r in rows if (w := same_words(r["statement"])) in no}
 
 
 def unkept(prd: str, brief: str) -> list[str]:
@@ -378,4 +378,5 @@ def unkept(prd: str, brief: str) -> list[str]:
         elif lost := [i for i in a["replaces"] if i not in mine["supersedes"]]:
             out.append(f"{mine['id']} replaces {', '.join(lost)}, as agreed at G1: end it with 'Supersedes "
                        f"{', '.join(lost)}'")
-    return out + [f"{i} {said}: it can't be a rule here" for i, said in disputed(prd, brief).items()]
+    return out + [f"{i} {said}: it can't be a rule here" for i, said in
+                  disputed(business.parse(prd)["rules"], brief).items()]
