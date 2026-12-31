@@ -55,9 +55,10 @@ To set it up, once:
 1. **GitHub**, this repository's settings, Environments: create `live-evals`, with a required reviewer and only the
    `main` branch allowed.
 2. **Claude Console**, Workload identity: add a rule to the GitHub Actions issuer, for a service account in a workspace
-   with a spend limit. Match the claims `repository_id`, `repository_owner_id`, `environment` = `live-evals`,
-   `event_name` = `workflow_dispatch` and `ref` = `refs/heads/main`, with the audience `https://api.anthropic.com`. Don't
-   match the subject: GitHub writes it with numeric IDs.
+   with a spend limit. The audience is `https://api.anthropic.com`, and the subject, exactly,
+   `repo:<owner>@<owner id>/agentic-sdlc@<repository id>:environment:live-evals` (GitHub adds the numeric IDs for
+   repositories created since 15 July 2026). Also match the claims `repository_id`, `repository_owner_id`,
+   `environment` = `live-evals`, `event_name` = `workflow_dispatch` and `ref` = `refs/heads/main`.
 3. **GitHub**, the environment's variables: `ANTHROPIC_FEDERATION_RULE_ID` is the new rule. `ANTHROPIC_ORGANIZATION_ID`,
    `ANTHROPIC_SERVICE_ACCOUNT_ID` and `ANTHROPIC_WORKSPACE_ID` are needed only where the independent review's don't fit.
 
