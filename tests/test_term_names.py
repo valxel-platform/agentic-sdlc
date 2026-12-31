@@ -4,7 +4,8 @@ import pytest
 import yaml
 from test_business_rules import GOV, ONE, at, made, pack, rule, start  # noqa: F401 - made is a fixture
 
-from valxel_sdlc.duplicates import says
+from evals.knowledge import aliases
+from valxel_sdlc.duplicates import find_similar, spoken
 from valxel_sdlc.knowledge import rules, select
 
 REFUND = {"term": "Refund", "meaning": "Money returned to the card that paid", "aliases": ["money back", "return"],
@@ -23,7 +24,7 @@ def ids(sel, full=True):
     ("give their money back", "money back", True), ("Refunding a card", "refund", True),
     ("the money backdrop", "money back", False), ("back to money", "money back", False), ("anything", "", False)])
 def test_a_name_is_used_as_a_whole_phrase(text, name, there):
-    assert says(text, name) is there
+    assert bool(spoken(text, name)) is there
 
 
 def test_the_glossary_keeps_the_names_and_refuses_what_isnt_a_list():
@@ -54,15 +55,42 @@ def test_a_shared_name_is_shared_however_it_is_written(theirs, flip):
 
 
 FORMS = ["address addresses", "process processing processes", "fee fees", "invoice invoices", "note notes",
-         "charge charges charged charging", "policy policies", "access accesses"]
+         "charge charges charged charging", "policy policies", "access accesses", "plan plans planned planning", "visit visits visited", "state states stated",
+         "load loading", "fix fixes fixed", "case cases", "box boxes"]
 
 
 @pytest.mark.parametrize("name, asked", [(a, b) for f in FORMS for a in f.split() for b in f.split()])
 def test_every_form_of_a_name_finds_its_term_and_is_shared_with_every_other(name, asked):
-    """"addresses" and "processing" missed even themselves: their endings were taken off twice."""
+    """"addresses" and "processing" once missed even themselves."""
     mine, theirs = {**REFUND, "aliases": [name]}, {**RESTOCK, "aliases": [asked]}
     assert [t["term"] for t in rules.means(pack(terms=[mine]), f"Check {asked} now")] == ["Refund"]
     assert rules.means(pack(terms=[mine, theirs]), f"Check {asked} now") == []
+
+
+OTHERS = [("order state", "Order stats"), ("order stats", "Order states"), ("custom", "Customer"), ("plan", "Planes"),
+          ("price", "Prick"), ("po", "POS"), ("cars", "Care"),
+          ("order stats", "Order stated"), ("rat", "Rated"), ("plan", "Planed")]
+
+
+@pytest.mark.parametrize("name, asked", OTHERS)
+def test_another_word_that_looks_like_a_name_isnt_it(name, asked):
+    assert rules.means(pack(terms=[{**REFUND, "aliases": [name]}]), asked) == []
+
+
+@pytest.mark.parametrize("role", ["discovery", "spec"])
+@pytest.mark.parametrize("asked, there", [("Order stats", False), ("Order states", True), ("Order state", True)])
+def test_a_role_isnt_given_the_record_of_a_word_that_looks_alike(role, asked, there):
+    p = aliases.pack()
+    p["architecture"]["terms"] = [{"term": "Lifecycle", "meaning": "m", "aliases": ["order state"],
+                                   "records": [aliases.STOCK]}]
+    next(c for c in p["capabilities"]["live"] if c["id"] == aliases.STOCK)["name"] = "Show current fulfillment stage"
+    assert (aliases.STOCK in ids(select(p, {"title": asked, "description": "", "repos": []}, role, 12000))
+            | ids(select(p, {"title": asked, "description": "", "repos": []}, role, 12000), full=False)) is there
+
+
+def test_intake_doesnt_take_stats_for_state():
+    [same] = find_similar("Order stats", "", [{"feature_id": "F1", "status": "released", "title": "Order state"}], [])
+    assert same["score"] == 0.5 and not same["duplicate"]
 
 
 @pytest.mark.parametrize("role", ["discovery", "spec", "architect"])

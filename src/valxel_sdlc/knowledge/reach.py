@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from ..duplicates import says, terms
+from ..duplicates import spoken, terms
 
 FULL, TITLE, REST, HINT = "full", "title", "rest", "hint"
 # The kinds each role reads. A role not named here, like the architect, reads all of them.
@@ -140,7 +140,7 @@ def misplaced(found, pack: dict, scope, role: str) -> str:
 def _nearby(found, levels: dict, asked: str) -> dict:
     """The terms the request, or one record in reach, uses: a glossary is the whole product's."""
     said = [asked, *(r.full for r in levels)]
-    return {r: REST for r in found if r.kind == "term" and any(says(text, r.id) for text in said)}
+    return {r: REST for r in found if r.kind == "term" and any(spoken(text, r.id) for text in said)}
 
 
 def _contract(r, called: dict, scope, changing) -> str | None:

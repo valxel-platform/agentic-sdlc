@@ -17,7 +17,7 @@ import textwrap
 import yaml
 
 from ..agents.parse import parse_acs, parse_nfrs, section
-from ..duplicates import says, similarity, spoken
+from ..duplicates import similarity, spoken
 
 STATUSES = ("in_force", "superseded", "retired")
 _ID = r"BR-[A-Z0-9]+(?:-[A-Z0-9]+)*"
@@ -281,11 +281,11 @@ def _ids(pack: dict) -> set[str]:
 def means(pack: dict, asked: str) -> list[dict]:
     """The terms a request uses, by any of their names. A name two terms share says neither: guessing would bring in
     the wrong one's records."""
-    whose: dict[str, tuple[str, list[dict]]] = {}  # by what each name is compared as: the name itself, and its terms
+    whose: dict[str, list[dict]] = {}  # each phrase of the request that is a name, and the terms it names
     for t in terms(pack).values():
-        for same, name in {spoken(x): x for x in (t["term"], *(t.get("aliases") or ()))}.items():
-            whose.setdefault(same, (name, []))[1].append(t)
-    found = [ts[0] for name, ts in whose.values() if len(ts) == 1 and says(asked, name)]
+        for phrase in {p for name in (t["term"], *(t.get("aliases") or ())) for p in spoken(asked, name)}:
+            whose.setdefault(phrase, []).append(t)
+    found = [ts[0] for ts in whose.values() if len(ts) == 1]
     return list({t["term"].casefold(): t for t in found}.values())
 
 
