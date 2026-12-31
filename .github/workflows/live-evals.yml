@@ -1,0 +1,89 @@
+# The tool's evals against real models, without a staging deployment (docs/evals.md): the committed
+# sample cases only, so no product, customer data or cluster is reachable from here.
+#
+# - Started by hand, from main. The `live-evals` environment asks a person first, and the Claude
+#   Console rule trusts that environment alone: a branch or a pull request gets no model access.
+# - No stored key: the run's GitHub identity is exchanged for a short-lived Claude token. Set the
+#   environment's ANTHROPIC_FEDERATION_RULE_ID, ANTHROPIC_ORGANIZATION_ID, ANTHROPIC_SERVICE_ACCOUNT_ID
+#   and ANTHROPIC_WORKSPACE_ID variables from the Console's "Connect workload" wizard.
+# - The code that runs is main's. `config_ref` picks only the sdlc-config commit under test.
+name: live-evals
+run-name: "live-evals: ${{ inputs.suite }}, sdlc-config ${{ inputs.config_ref }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: "steering: inception and triage cases, this config against the one in use. intake: matching by meaning."
+        type: choice
+        options: [steering, intake]
+        default: steering
+      config_ref:
+        description: "The sdlc-config commit to test"
+        type: string
+        default: main
+
+permissions: {}
+
+concurrency:
+  group: live-evals
+
+jobs:
+  run:
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment: live-evals
+    permissions:
+      contents: read
+      id-token: write  # the GitHub identity exchanged for a Claude token
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true  # sdlc-config: the config in use
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: valxel-platform/sdlc-config
+          ref: ${{ inputs.config_ref }}
+          path: .candidate
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.lock && pip install -e ".[live]"
+      - name: Run
+        env:
+          SUITE: ${{ inputs.suite }}
+          ANTHROPIC_FEDERATION_RULE_ID: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
+          ANTHROPIC_ORGANIZATION_ID: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
+          ANTHROPIC_SERVICE_ACCOUNT_ID: ${{ vars.ANTHROPIC_SERVICE_ACCOUNT_ID }}
+          ANTHROPIC_WORKSPACE_ID: ${{ vars.ANTHROPIC_WORKSPACE_ID }}
+        run: |
+          set -euo pipefail
+          for v in ANTHROPIC_FEDERATION_RULE_ID ANTHROPIC_ORGANIZATION_ID ANTHROPIC_SERVICE_ACCOUNT_ID ANTHROPIC_WORKSPACE_ID; do
+            [ -n "${!v}" ] || { echo "::error::Set $v in the live-evals environment's variables"; exit 1; }
+          done
+          export ANTHROPIC_IDENTITY_TOKEN_FILE="$RUNNER_TEMP/identity"
+          identity() {
+            curl -fsS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+              "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=https://api.anthropic.com" | jq -er .value > "$ANTHROPIC_IDENTITY_TOKEN_FILE.new"
+            mv "$ANTHROPIC_IDENTITY_TOKEN_FILE.new" "$ANTHROPIC_IDENTITY_TOKEN_FILE"
+          }
+          umask 077
+          identity
+          # GitHub's token lasts about five minutes, and the client reads the file again at each renewal.
+          while sleep 120; do identity || true; done &
+          trap 'kill %1' EXIT
+          if [ "$SUITE" = intake ]; then
+            VALXEL_CONFIG_DIR="$PWD/.candidate/config" \
+              python -m evals.knowledge.intake --live --mode names --strict | tee result.json
+          else
+            python scripts/live_evals.py --candidate .candidate/config --out result.json | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: live-evals
+          path: result.json
+          retention-days: 30

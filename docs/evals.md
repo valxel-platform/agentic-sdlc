@@ -37,10 +37,29 @@ give the answer away; eval-sandbox's tasks live in the
 | --- | --- | --- | --- |
 | Staging release-evals | the proposed release, staging plane | the committed corpus (`evals/cases`) | a release that changes a trigger |
 | Release rehearsal | the proposed release, tools cluster | products' locked cases, on a copy of production's database | after staging passes |
+| Live evals | `main` on a GitHub runner, no install | the committed inception and triage cases, or intake matching | by hand, before promoting an `sdlc-config` commit, until the staging plane exists |
 | Drift | the running release, empty database | the locked synthetic cases | weekly, or on demand (the `eval drift` workflow) |
 
 A drift drop prints `event=eval-drift-below-bar`, which raises an alarm; a person opens the tracker
 item. Nothing changes automatically.
+
+### Live evals: real models without a staging install
+
+The `live-evals` workflow (Actions, **Run workflow**, on `main`) replays the committed inception and triage cases under
+an `sdlc-config` commit and under the config in use, and holds the commit to the bar. With the `intake` suite it runs
+the eleven requests that test matching by meaning. It can't run the coder's and reviewer's cases, which need an eval
+session, or the feature cases, which need a deployed release.
+
+To set it up, once:
+
+1. **GitHub**, this repository's settings, Environments: create `live-evals`, with a required reviewer and only the
+   `main` branch allowed.
+2. **Claude Console**, Workload identity: add a rule to the GitHub Actions issuer, for a service account in a workspace
+   with a spend limit. Match the claims `repository_id`, `repository_owner_id`, `environment` = `live-evals`,
+   `event_name` = `workflow_dispatch` and `ref` = `refs/heads/main`, with the audience `https://api.anthropic.com`. Don't
+   match the subject: GitHub writes it with numeric IDs.
+3. **GitHub**, the environment's variables: `ANTHROPIC_FEDERATION_RULE_ID` is the new rule. `ANTHROPIC_ORGANIZATION_ID`,
+   `ANTHROPIC_SERVICE_ACCOUNT_ID` and `ANTHROPIC_WORKSPACE_ID` are needed only where the independent review's don't fit.
 
 ## In production
 
