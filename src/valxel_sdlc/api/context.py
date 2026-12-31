@@ -55,6 +55,8 @@ def make_context(engine: FeatureEngine | None, auth: AuthConfig | None, oauth: G
         if ws is None:
             return user
         ws.confined = auth.confined
+        if auth.mode != "dev" and not user.issuer:  # a session from before accounts were kept
+            raise HTTPException(401, "Sign in again to continue")
         try:
             mine = ws.memberships(user.login, user.email, user.issuer, user.subject)
         except IdentityRefused as exc:

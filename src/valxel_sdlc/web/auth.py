@@ -32,6 +32,8 @@ SESSION_TTL = 12 * 3600
 # A workspace's admins and approvers sign in again after 4 hours (the sign-in design, A4): their
 # session can approve a release or change who else can.
 PRIVILEGED_TTL = 4 * 3600
+LINK_COOKIE = "valxel_link"  # which account asked to add another way to sign in
+LINK_SIGNIN_S = 900  # and it must have signed in this recently
 OIDC_COOKIE = "valxel_oidc"  # state, nonce and PKCE verifier between the redirect and the callback
 
 # Who may act on an escalation: the approvers of the gate that phase leads to.

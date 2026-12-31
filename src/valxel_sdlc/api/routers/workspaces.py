@@ -6,12 +6,14 @@ import logging
 import os
 from dataclasses import asdict
 from types import SimpleNamespace
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response, RedirectResponse
 
 from ... import authz
 from ...web.auth import (
+    LINK_SIGNIN_S,
     User,
 )
 from ..context import CONNECT_COOKIE
@@ -64,7 +66,8 @@ def build(ctx: SimpleNamespace) -> APIRouter:
             raise HTTPException(400, f"The {body.plan} plan isn't offered")
         return ws_call(wsx().create, body.id, name=body.name, actor=user.login, plan=body.plan,
                        owner={"name": user.name or user.login, "email": user.email,
-                              "github_login": user.login if user.idp == "github" else ""},
+                              "github_login": user.login if user.idp == "github" else "",
+                              "issuer": user.issuer, "subject": user.subject},
                        self_serve=True)
 
     @api.get("/plans")
@@ -311,6 +314,10 @@ def build(ctx: SimpleNamespace) -> APIRouter:
         c = conns()
         if c.github is None:
             raise HTTPException(409, "Linking GitHub isn't set up on this Valxel")
+        if user.idp != "dev" and _time.time() - (user.signed_in_at or 0) > LINK_SIGNIN_S:
+            # A linked GitHub account signs them in too.
+            return RedirectResponse("/workspaces?error=" + quote("Sign out and in again first: linking GitHub needs a "
+                                                                 "sign-in from the last 15 minutes"), status_code=302)
         state = signer.dumps({"link": user.login, "n": _secrets.token_urlsafe(8), "exp": int(_time.time()) + 900})
         back = str(request.url_for("linked_github"))
         try:

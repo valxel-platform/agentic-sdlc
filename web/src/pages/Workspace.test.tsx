@@ -216,6 +216,29 @@ describe("WorkspacePage people tab", () => {
     vi.mocked(api.workspace).mockResolvedValue(fixture);
   }
 
+  it("adds another way to sign in only when asked, and says why it can't", async () => {
+    const user = userEvent.setup();
+    mockWorkspace();
+    vi.mocked(api.authConfig).mockResolvedValue({
+      mode: "cognito",
+      providers: [{ id: "email", label: "Email me a code" }],
+    });
+    vi.mocked(api.linkSignIn)
+      .mockResolvedValue({ ok: true })
+      .mockRejectedValueOnce(new Error("Sign out and in again first"));
+    renderWorkspace();
+    const add = await screen.findByRole("button", { name: "Add another way to sign in" }); // only my row
+    expect(screen.queryByRole("link", { name: "Use a passkey" })).toBeNull();
+    await user.click(add);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Sign out and in again first");
+    await user.click(add);
+    expect(await screen.findByRole("link", { name: "Use a passkey" })).toHaveAttribute(
+      "href",
+      "/api/auth/login?provider=passkey&next=%2Fworkspaces",
+    );
+    expect(screen.getByRole("link", { name: "Email me a code" })).toBeInTheDocument();
+  });
+
   it("offers the signed-in person to link their own GitHub account, and shows who has", async () => {
     const fx = workspaceFixture();
     fx.members = fx.members.map((m) => (m.github_login === "sam" ? { ...m, github_id: 7 } : m));

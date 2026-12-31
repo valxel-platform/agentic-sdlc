@@ -26,6 +26,8 @@ OWN_CHECK = re.compile(r"\bcan_decide\(|in lanes_for\(|\.matches\(|\brole_in\(|\
 # Refusals that aren't about what a person may do.
 NOT_AUTHORIZATION = {
     "auth.callback": "signing in: there is nobody to decide about yet",
+    "auth._admit": "signing in: whether the account is the member's (workspaces.py memberships)",
+    "auth.link_sign_in": "the person's own account, and how recently they signed in to it",
     "auth.oidc_callback": "signing in: there is nobody to decide about yet",
     "intake.intake_message": "the gateway's rule on which data class a model provider may get",
 }

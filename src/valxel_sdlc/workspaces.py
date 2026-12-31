@@ -43,7 +43,8 @@ _paused_cache: dict[str, tuple[float, dict | None]] = {}
 
 
 class IdentityRefused(PermissionError):
-    """Someone signed in with a member's address or login, from an account that isn't theirs."""
+    """Someone signed in with a member's address or login, from an account that isn't known to be
+    theirs: another one is, or nobody has confirmed which one is (Workspaces.confirm)."""
 
 
 class WorkspaceError(ValueError):
@@ -111,6 +112,9 @@ class WorkspaceStore(Protocol):
     def get(self, kind: str, workspace: str, key: str) -> dict | None: ...
     def put(self, kind: str, workspace: str, key: str, data: dict) -> None: ...
     def delete(self, kind: str, workspace: str, key: str) -> None: ...
+    # [(kind, workspace, key, the row as it was read, the new row)]: all of them, or none and False
+    # when any was changed or deleted since.
+    def swap(self, changes: list[tuple[str, str, str, dict, dict]]) -> bool: ...
     def list(self, kind: str, workspace: str | None = None) -> list[dict]: ...
     def audit(self, workspace: str, actor: str, action: str, detail: dict) -> None: ...
     def audit_log(self, workspace: str, limit: int = 200) -> list[dict]: ...  # newest first
@@ -131,6 +135,13 @@ class InMemoryWorkspaceStore:
     def put(self, kind, workspace, key, data):
         with self._lock:
             self._rows[(kind, workspace, key)] = json.loads(json.dumps(data))
+
+    def swap(self, changes):
+        with self._lock:
+            if any(self._rows.get((k, w, key)) != was for k, w, key, was, _ in changes):
+                return False
+            self._rows.update({(k, w, key): json.loads(json.dumps(new)) for k, w, key, _, new in changes})
+            return True
 
     def delete(self, kind, workspace, key):
         with self._lock:
@@ -191,6 +202,21 @@ class PostgresWorkspaceStore:
             conn.execute("INSERT INTO valxel_workspace_rows (kind, workspace, key, data) VALUES (%s, %s, %s, %s::jsonb) "
                          "ON CONFLICT (kind, workspace, key) DO UPDATE SET data = EXCLUDED.data, updated = now()",
                          (kind, workspace, key, json.dumps(data)))
+
+    def swap(self, changes):
+        from psycopg import Rollback
+
+        done = False
+        with self.pool.connection() as conn, conn.transaction() as tx:
+            for kind, workspace, key, was, new in changes:
+                # Waits for a concurrent change to the row, then compares with what that left.
+                got = conn.execute("UPDATE valxel_workspace_rows SET data = %s::jsonb, updated = now() WHERE kind = %s "
+                                   "AND workspace = %s AND key = %s AND data = %s::jsonb",
+                                   (json.dumps(new), kind, workspace, key, json.dumps(was)))
+                if got.rowcount != 1:
+                    raise Rollback(tx)
+            done = True
+        return done
 
     def delete(self, kind, workspace, key):
         with self.pool.connection() as conn:
@@ -411,7 +437,8 @@ class Workspaces:
             raise WorkspaceError(f"{', '.join(bad)} isn't in this workspace")
         m = {"id": uuid.uuid4().hex[:12], "workspace": workspace, "name": str(who.get("name") or email or login).strip(),
              "email": email, "github_login": login, "role": role, "products": sorted(products or []),
-             "status": status, "invited_by": actor, "created": now(), "updated": now()}
+             "status": status, "invited_by": actor, "created": now(), "updated": now(),
+             **({"identities": [{"issuer": who["issuer"], "subject": who["subject"]}]} if who.get("issuer") else {})}
         self.store.put("member", workspace, m["id"], m)
         self.store.audit(workspace, actor, "member.add", {"member": m["id"], "name": m["name"], "role": role,
                                                           "status": status})
@@ -424,8 +451,7 @@ class Workspaces:
             raise WorkspaceError("Make someone owner by transferring ownership, not by invitation")
         m = self._new_member(workspace, who, role=role, actor=actor, status="invited", products=products)
         token = secrets.token_urlsafe(24)
-        self.store.put("member", workspace, m["id"], {**self.store.get("member", workspace, m["id"]),
-                                                      "invite_hash": _hash(token)})
+        self._swap([(m, {**m, "invite_hash": _hash(token)})])
         return m, token
 
     def resend(self, workspace: str, member_id: str, *, actor: str) -> str:
@@ -433,7 +459,7 @@ class Workspaces:
         if m["status"] != "invited":
             raise WorkspaceError(f"{m['name']} has already accepted")
         token = secrets.token_urlsafe(24)
-        self.store.put("member", workspace, member_id, {**m, "invite_hash": _hash(token), "updated": now()})
+        self._swap([(m, {**m, "invite_hash": _hash(token), "updated": now()})])
         self.store.audit(workspace, actor, "member.reinvite", {"member": member_id})
         return token
 
@@ -448,10 +474,11 @@ class Workspaces:
                     raise PermissionError("This invitation is for someone else: sign in as them")
                 if not self._vouches(issuer, workspace):
                     raise PermissionError("This workspace doesn't accept that sign-in: use another one")
+                was = m
                 m = {**{k: v for k, v in m.items() if k != "invite_hash"}, "status": "active", "updated": now(),
                      "github_login": m.get("github_login") or login,
                      **({"identities": [{"issuer": issuer, "subject": subject}]} if issuer else {})}
-                self.store.put("member", workspace, m["id"], m)
+                self._swap([(was, m)])
                 self.store.audit(workspace, login, "member.accept", {"member": m["id"]})
                 return m
         raise WorkspaceError("This invitation isn't valid any more: ask an admin to resend it")
@@ -464,7 +491,8 @@ class Workspaces:
 
     def update_member(self, workspace: str, member_id: str, *, actor: str, actor_role: str, role: str | None = None,
                       products: list[str] | None = None, status: str | None = None) -> dict:
-        m = self._require(workspace, member_id)
+        was = self._require(workspace, member_id)
+        m = dict(was)
         if m["role"] == "owner" and actor_role != "owner":
             raise PermissionError("Only an owner can change an owner")
         if role is not None:
@@ -487,7 +515,7 @@ class Workspaces:
                 raise WorkspaceError("A workspace keeps at least one owner")
             m["status"] = status
         m["updated"] = now()
-        self.store.put("member", workspace, member_id, m)
+        self._swap([(was, m)])
         self.store.audit(workspace, actor, "member.update", {"member": member_id, "role": role, "products": products,
                                                               "status": status})
         return self._public(m)
@@ -504,6 +532,12 @@ class Workspaces:
 
     def _owners(self, workspace: str) -> int:
         return sum(1 for m in self.store.list("member", workspace) if m["role"] == "owner" and m["status"] == "active")
+
+    def _swap(self, changes: list[tuple[dict, dict]]) -> None:
+        """Write members as changed from what was read, all or none: a suspension or removal that came
+        in between stands."""
+        if not self.store.swap([("member", was["workspace"], was["id"], was, new) for was, new in changes]):
+            raise WorkspaceError("This member was changed at the same time: try again")
 
     # ------------------------------------------------------------------ who someone is
 
@@ -530,7 +564,7 @@ class Workspaces:
             if cur.get("identities"):  # that GitHub account signs them in too, and no other does
                 linked["identities"] = [i for i in cur["identities"] if i["issuer"] != GITHUB] + [
                     {"issuer": GITHUB, "subject": str(github_id)}]
-            self.store.put("member", m["workspace"], m["id"], linked)
+            self._swap([(cur, linked)])
             self.store.audit(m["workspace"], login, "member.link_github",
                              {"member": m["id"], "github_login": github_login, "was": cur.get("github_login", "")})
             out.append(self._public(linked))
@@ -544,7 +578,7 @@ class Workspaces:
 
     def _whose(self, m: dict, login: str, email: str, issuer: str, subject: str) -> str:
         """Whether this membership is the signed-in account's: "theirs", "unbound" (their address, and
-        no account bound yet), "another" (their address, someone else's account) or "" (not theirs)."""
+        no account confirmed yet), "another" (their address, someone else's account) or "" (not theirs)."""
         if issuer and any(i["issuer"] == issuer and i["subject"] == subject for i in m.get("identities") or []):
             return "theirs" if self._vouches(issuer, m["workspace"]) else "another"
         if issuer == GITHUB and m.get("github_id") and str(m["github_id"]) == subject:
@@ -560,58 +594,77 @@ class Workspaces:
         return "unbound" if self._vouches(issuer, m["workspace"]) else "another"
 
     def memberships(self, login: str, email: str = "", issuer: str = "", subject: str = "") -> list[dict]:
-        """The person's active memberships, in every workspace. A membership is found by GitHub login or
-        verified email once, and bound to the account that used it (issuer and subject); from then on
-        only that account, or one linked to it, is the member. Another account with the same address is
-        refused everywhere (IdentityRefused): approver lists name people by address too."""
+        """The person's active memberships, in every workspace: those of the account they signed in with
+        (issuer and subject). An address or a login proves nothing by itself, since a mailbox or a
+        username can be given to someone else, so any other account that has a member's is refused
+        everywhere (IdentityRefused): approver lists name people by address too. Only development
+        sign-in, which has no accounts, is matched by address."""
         login, email = login.lower(), email.lower()
-        mine, unbound = [], []
+        mine = []
         for m in self.store.list("member"):
             if m.get("status") not in ("active", "suspended"):
                 continue
             whose = self._whose(m, login, email, issuer, subject)
             if whose == "another":
-                raise IdentityRefused("This address belongs to another account here. Sign in the way you did before "
-                                      "(then this way too, without signing out, to use both). If that account is "
+                raise IdentityRefused("This address belongs to another account here. Sign in the way you did before; "
+                                      "from the workspace page you can then add this way too. If that account is "
                                       "gone, ask an admin to remove you and invite you again")
+            if whose == "unbound" and issuer:
+                raise IdentityRefused("This account hasn't been confirmed as yours yet. Send whoever runs Valxel here "
+                                      f"your account, so they can: issuer {issuer} subject {subject}")
             if whose and m["status"] == "active":
                 mine.append(m)
-                if whose == "unbound" and issuer:
-                    unbound.append(m)
-        for m in unbound:
-            m.update(self._bind(m, issuer, subject, login or email, "member.identity_bound"))
         return [self._public(m) for m in mine]
 
-    def _bind(self, m: dict, issuer: str, subject: str, actor: str, action: str) -> dict:
-        m = {**m, "identities": [*(m.get("identities") or []), {"issuer": issuer, "subject": subject}],
-             "updated": now()}
-        self.store.put("member", m["workspace"], m["id"], m)
-        self.store.audit(m["workspace"], actor, action, {"member": m["id"], "issuer": issuer, "subject": subject})
-        return m
-
-    def link_sign_in(self, old: dict, new: dict) -> None:
-        """Someone still signed in as `old` just signed in as `new` ({login, email, issuer, subject}), with
-        the same address: both accounts are theirs (Google and a passkey, say), so both sign them in."""
-        was = ("", "", old["issuer"], old["subject"])
-        now_ = (new["login"].lower(), new["email"].lower(), new["issuer"], new["subject"])
-        for m in self.store.list("member") if old["issuer"] and new["issuer"] else ():
-            other_github = new["issuer"] == GITHUB and m.get("github_id")  # linked by them: that one stands
-            if (m.get("status") == "active" and not other_github and self._vouches(new["issuer"], m["workspace"])
-                    and self._whose(m, *was) == "theirs" and self._whose(m, *now_) == "another"):
-                self._bind(m, new["issuer"], new["subject"], old["login"], "member.identity_linked")
-
-    def unbind(self, workspace: str, address: str, *, actor: str) -> dict:
-        """An operator lets a member's next sign-in bind a new account: theirs is gone, and nobody else
-        can invite them again (a sole owner)."""
-        address = address.strip().lower()
-        m = next((m for m in self.store.list("member", workspace)
+    def confirm(self, workspace: str, address: str, issuer: str, subject: str, *, actor: str) -> dict:
+        """An operator, having checked with the person, says which account is a member's: one who joined
+        before accounts were kept, or whose account is gone. It replaces any account they had."""
+        address, issuer = address.strip().lower().lstrip("@"), issuer.strip().rstrip("/")
+        members = self.store.list("member", workspace)
+        m = next((m for m in members
                   if address and address in (m.get("email"), m.get("github_login", "").lower())), None)
         if m is None:
             raise WorkspaceError(f"No member {address} in {workspace}")
-        kept = {k: v for k, v in m.items() if k not in ("identities", "github_id")}
-        self.store.put("member", workspace, m["id"], {**kept, "updated": now()})
-        self.store.audit(workspace, actor, "member.identity_unbound", {"member": m["id"]})
-        return self._public(kept)
+        if m["status"] == "invited":
+            raise WorkspaceError(f"{m['name']} hasn't accepted yet: accepting confirms their account")
+        if not issuer or not subject:
+            raise WorkspaceError("Name the account: its issuer and subject, as their sign-in showed them")
+        account = {"issuer": issuer, "subject": subject}
+        if any(account in (o.get("identities") or []) for o in members if o["id"] != m["id"]):
+            raise WorkspaceError("That account is already another member's")
+        replaced = m.get("identities") or issuer == GITHUB  # a GitHub link from before then goes too
+        kept = {k: v for k, v in m.items() if not (k == "github_id" and replaced)}
+        self._swap([(m, {**kept, "identities": [account], "updated": now()})])
+        self.store.audit(workspace, actor, "member.identity_confirmed",
+                         {"member": m["id"], **account, "was": m.get("identities") or []})
+        return self._public({**kept, "identities": [account]})
+
+    def unconfirmed(self, workspace: str) -> list[dict]:
+        """Members who can't sign in until someone says which account is theirs. One who linked their
+        GitHub account can, with GitHub."""
+        return [m for m in self.members(workspace)
+                if m["status"] != "invited" and not m.get("identities") and not m.get("github_id")]
+
+    def link_sign_in(self, old: dict, new: dict) -> None:
+        """Someone signed in as `old` asked to add another way to sign in, and signed in as `new` ({login,
+        email, issuer, subject}): on every membership with that address, or on none."""
+        was = ("", "", old["issuer"], old["subject"])
+        to = (new["login"].lower(), new["email"].lower(), new["issuer"], new["subject"])
+        account, changes = {"issuer": new["issuer"], "subject": new["subject"]}, []
+        for m in self.store.list("member"):
+            if m.get("status") not in ("active", "suspended") or self._whose(m, *to) in ("", "theirs"):
+                continue
+            other_github = new["issuer"] == GITHUB and m.get("github_id")  # linked by them: that one stands
+            if (m["status"] != "active" or other_github or not self._vouches(new["issuer"], m["workspace"])
+                    or self._whose(m, *was) != "theirs"):
+                raise IdentityRefused("That sign-in can't be added: its address is also a member's this account "
+                                      "isn't. Nothing was changed")
+            changes.append((m, {**m, "identities": [*(m.get("identities") or []), account], "updated": now()}))
+        if not changes:
+            raise IdentityRefused("That sign-in can't be added: it is already yours, or has another address")
+        self._swap(changes)
+        for m, _ in changes:
+            self.store.audit(m["workspace"], old["login"], "member.identity_linked", {"member": m["id"], **account})
 
     def groups_of(self, member_ids: set[str], workspaces: set[str]) -> list[str]:
         """"<workspace>/<group>" for each group the members are in."""

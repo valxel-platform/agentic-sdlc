@@ -2177,6 +2177,7 @@ export const api = {
     }>("GET", "/auth/config"),
   devLogin: (login: string, teams: string[], orgs: string[], email = "") =>
     request<Me>("POST", "/auth/dev-login", { login, teams, orgs, email }),
+  linkSignIn: () => request<{ ok: boolean }>("POST", "/auth/link", {}),
   logout: () => request<{ ok: boolean }>("POST", "/auth/logout", {}),
   logoutEverywhere: () => request<{ ok: boolean }>("POST", "/auth/logout-everywhere", {}),
   me: () => request<Me>("GET", "/me"),
