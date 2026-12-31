@@ -19,30 +19,17 @@ class OperationsMixin:
         """Attach each signal to the open incident it belongs to (same alert, issue or component),
         or open a new incident for a firing one, paging on-call. Returns the incidents touched.
         With background, triage runs after this returns (webhooks answer at once)."""
-        import logging
-
         from ..ops import correlate, test_triage
-        from ..ops.signals import page_finding, place, unmatched_reason
+        from ..ops.signals import page_finding
 
         touched: list[str] = []
-        services = self.services
-        for sig, product_id, repo in place(services, signals):
-            if not product_id:
-                # Kept, not dropped: a mislabelled alert source shows up in the unmatched list.
-                reason = unmatched_reason(services, sig)
-                logging.getLogger(__name__).warning("signal %s matched no product: %s", sig.get("fingerprint"), reason)
-                keep = getattr(self.services.signals, "add_unmatched", None)
-                if callable(keep):
-                    keep(sig, reason)
-                self.bus.publish({"type": "signal.unmatched", "fingerprint": sig.get("fingerprint", "")})
-                page_finding(services, sig, "", "nothing proves which product it belongs to")
-                continue
+        for sig, product_id, repo in self._placed(signals):
             sig = {**sig, "product_id": product_id, "component": repo or sig.get("component", "")}
             if not test_triage.is_production(sig.get("env")):
                 # Dev, staging, a change set's environment: no incident and no page. The signal goes in
                 # the environment's health record, which the non-production triage reads.
                 test_triage.record(getattr(self, "cluster", None), sig)
-                page_finding(services, sig, product_id, f"it is in {sig['env']}, where no incident is opened")
+                page_finding(self.services, sig, (product_id,), f"it is in {sig['env']}")
                 continue
             sig = self._with_traces(sig)
             joined, others = "", []
@@ -80,6 +67,32 @@ class OperationsMixin:
                 (self.poke if background else self.poke_now)(iid)  # a resolution may end its recovery wait
             touched.append(iid)
         return list(dict.fromkeys(touched))
+
+    def _placed(self, signals: list[dict]) -> list[tuple[dict, str, str]]:
+        """(signal, product_id, repo) for each product each signal is about. One that isn't fully placed
+        is kept, not dropped, and a critical finding pages someone."""
+        import logging
+
+        from ..ops.signals import page_finding, place
+
+        services = self.services
+        out: list[tuple[dict, str, str]] = []
+        for sig in signals:
+            at = place(services, sig)
+            out += at.found
+            if sig.get("status") == "resolved":
+                forget = getattr(services.signals, "forget_unmatched", None)
+                if callable(forget):
+                    forget(sig.get("fingerprint", ""))  # nothing left to place
+            if not at.why:
+                continue
+            logging.getLogger(__name__).warning("signal %s isn't placed: %s", sig.get("fingerprint"), at.why)
+            keep = getattr(services.signals, "add_unmatched", None)
+            if callable(keep):
+                keep({**sig, **({"unread": list(at.unread)} if at.unread else {})}, at.why)
+            self.bus.publish({"type": "signal.unmatched", "fingerprint": sig.get("fingerprint", "")})
+            page_finding(services, sig, at.owners, at.why)
+        return out
 
     def _page(self, iid: str, product_id: str, repo: str, sig: dict) -> dict:
         """A new incident: tell on-call (low urgency) if its severity calls for a heads-up while the

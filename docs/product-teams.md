@@ -1219,8 +1219,10 @@ matters. They may come from any product, so nobody else sees them.
 
 **Security findings are placed by where they came from, not by name.** A threat (GuardDuty, Security
 Command Center, Defender) goes to the product whose `runtime.cloud` names that account, project or
-subscription, so set it for every product. A vulnerable image goes to each product whose production
-runs that digest. A finding nothing can place is kept as unmatched. If it is a critical threat, on-call
+subscription, so set it for every product. If one account holds several environments, the workload's
+OpenChoreo namespace says which. A vulnerable image goes to each product whose production runs that
+digest. A finding nothing can place is kept as unmatched; if that is because a product's configuration
+or cluster couldn't be read, the tool places it once it can. If it is a critical threat, on-call
 is paged: the account's products when one workspace has them all, otherwise the platform team, through
 the `platform` key in `VALXEL_PAGERDUTY_ROUTING_KEYS`. Without that key nobody is paged for those, and
 the tool logs an error.
