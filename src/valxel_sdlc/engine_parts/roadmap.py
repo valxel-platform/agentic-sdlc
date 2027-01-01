@@ -6,6 +6,8 @@ import logging
 from datetime import UTC, datetime, timezone
 from typing import ClassVar
 
+from langgraph.types import Command
+
 from .base import kind_of
 
 log = logging.getLogger(__name__)
@@ -1168,22 +1170,53 @@ class RoadmapMixin:
         }
 
     def _wait_mapper_job(self, packet: dict) -> dict | None:
-        """A mapping's Estate Mapper job: done, failed, or still reading."""
+        """A mapping's Estate Mapper job: done, failed, or still reading. Its grant is withdrawn before the
+        thread hears it's over, so a job that stalled or was paused can't go on reading."""
         from ..integrations.estate_mapper import EstateMapperError
 
         try:
             job = self.services.estate_mapper.job(packet["workspace"], packet["job_id"])
+            over = self._mapper_job_over(packet, job)
+            if over and packet.get("grant_id"):
+                self.services.estate_mapper.withdraw(packet["workspace"], packet["grant_id"])
         except EstateMapperError as exc:
             log.warning("%s: Estate Mapper job %s: %s", packet.get("feature_id"), packet["job_id"], exc)
             return None  # unreachable for now: the watcher asks again
+        return over
+
+    def _mapper_job_over(self, packet: dict, job: dict) -> dict | None:
+        from ..pause import why
+
+        paused = why(packet["workspace"], getattr(self.services.workspaces, "paused", None))
+        if paused and job.get("stage") == "done":
+            return None  # the next batch waits until the workspace is resumed
         summary = {k: job.get(k) for k in ("stage", "repos", "error", "counts", "updated_at")}
         if job.get("stage") == "done":
             return {"status": "success", "job": summary}
         if job.get("stage") == "failed":
             return {"status": "failure", "job": summary, "reason": str(job.get("error") or "the job failed")}
+        if paused:
+            return {"status": "failure", "job": {**summary, "error": paused}, "reason": paused}
         if stalled := _stalled(job.get("updated_at")):
             return {"status": "failure", "job": summary, "reason": stalled}
         return None
+
+    def stop_mapping(self, mapping_id: str, by: str) -> None:
+        """Withdraw the running job's approval: Estate Mapper stops at its next check, and the mapping waits
+        at its retry gate. Raises if Estate Mapper didn't take it, so nobody is told it stopped when it hasn't."""
+        def reading() -> dict:
+            wait = next((p for p in self.pending(mapping_id) if p.get("wait") == "mapper_job"), None)
+            if wait is None or self.is_running(mapping_id):
+                raise ValueError(f"{mapping_id} isn't reading code now")
+            return wait
+
+        wait = reading()
+        self.services.estate_mapper.withdraw(wait["workspace"], wait["grant_id"])
+        with self._create_lock:  # two people stopping it resume the thread once
+            if reading()["interrupt_id"] == wait["interrupt_id"]:
+                reason = f"stopped by {by}"
+                self._submit(mapping_id, Command(resume={wait["interrupt_id"]: {
+                    "status": "failure", "reason": reason, "job": {"stage": "failed", "error": reason}}}))
 
     def _program_waits(self, packet: dict) -> dict | None:
         """The program's waits and its releases' (roadmap.programs): domains answering at G0, their

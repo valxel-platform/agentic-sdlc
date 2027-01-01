@@ -31,6 +31,7 @@ Strict mode is on. If anything it needs is missing, the API refuses to start and
 - **Object storage with Object Lock in compliance mode:** the checkpoint archive, the audit anchors and the audit archive.
 - **KMS:**
   - the delivery GitHub App's key and the Provisioning App's key, each imported as a sign-only key;
+  - with `estateMapper.enabled`, a sign-only RSA key for the tool's tokens to Estate Mapper, used for nothing else;
   - roles for the tool's, the provisioning worker's and the sink's service accounts, through Pod Identity or IRSA annotations.
 - **A ReadWriteMany storage class** for artifacts (EFS, Filestore, Azure Files...).
 - **Two GitHub Apps in their org (delivery and provisioning), and for sign-in a GitHub OAuth app, Cognito, or their own OIDC provider.**

@@ -140,6 +140,26 @@ def build(ctx: SimpleNamespace) -> APIRouter:
         except Exception as exc:  # the estate can't be read now
             raise HTTPException(502, f"The estate can't be read: {exc}") from exc
 
+    @api.post("/mappings/{mapping_id}/stop")
+    def stop_mapping(mapping_id: str, user: User = Depends(current_user)) -> dict:
+        """Take back the approval a running mapping reads under: whoever may approve it may."""
+        from ...integrations.estate_mapper import EstateMapperError
+        from ...roadmap.estate_mapping import architecture
+
+        v = mapping(mapping_id, user)
+        if not approves(user, "gate.decide", mapping_id, architecture(v["workspace"])):
+            raise HTTPException(403, f"Only {v['workspace']}'s Architecture group can stop it; an admin can pause "
+                                     "the workspace")
+        try:
+            eng().stop_mapping(mapping_id, user.login)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        except EstateMapperError as exc:
+            raise HTTPException(503, f"It may still be reading: {exc}") from exc
+        eng().services.audit.record("mapping.stop", actor=user.login, resource=("mapping", [mapping_id]),
+                                    workspace=v["workspace"])
+        return {"mapping_id": mapping_id, "stopped": True}
+
     @api.get("/mappings/{mapping_id}")
     def mapping(mapping_id: str, user: User = Depends(current_user)) -> dict:
         try:

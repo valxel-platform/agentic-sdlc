@@ -114,9 +114,12 @@ data:
   # Model calls through the gateway: the tool and its sessions hold gateway keys, never a model key.
   VALXEL_LLM_GATEWAY_URL: {{ include "valxel.gatewayUrl" . | quote }}
   {{- if .Values.estateMapper.enabled }}
-  # Estate Mapper (templates/estate-mapper.yaml): the tool scales it from 0 while mappings run. Its key for
-  # Estate Mapper, VALXEL_ESTATE_MAPPER_API_KEY, is in the tool's secret.
+  # Estate Mapper (templates/estate-mapper.yaml): the tool scales it from 0 while mappings run, and signs
+  # its tokens for it through KMS, with a key used for nothing else.
   VALXEL_ESTATE_MAPPER_URL: "http://estate-mapper:8080"
+  VALXEL_ESTATE_MAPPER_ISSUER: {{ .Values.publicUrl | trimSuffix "/" | quote }}
+  VALXEL_ESTATE_MAPPER_ENVIRONMENT: {{ required "estateMapper.environment: this install's own name, e.g. prod" .Values.estateMapper.environment | quote }}
+  VALXEL_ESTATE_MAPPER_KMS_KEY_ID: {{ required "estateMapper.kmsKeyId: a sign-only RSA key of its own" .Values.estateMapper.kmsKeyId | quote }}
   VALXEL_ESTATE_MAPPER_DEPLOYMENT: {{ printf "%s/estate-mapper" .Release.Namespace | quote }}
   VALXEL_ESTATE_MAPPER_MAX_PODS: {{ .Values.estateMapper.maxPods | quote }}
   VALXEL_ESTATE_MAPPER_IDLE_S: {{ mul .Values.estateMapper.idleMinutes 60 | quote }}

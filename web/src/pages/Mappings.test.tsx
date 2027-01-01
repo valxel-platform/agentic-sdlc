@@ -177,4 +177,17 @@ describe("MappingsPage", () => {
       }),
     );
   });
+
+  it("lets an architect stop a mapping that is reading, and no one else", async () => {
+    (api.mapping as unknown as MockFn).mockResolvedValue({ ...mapping, status: "mapping", pending: [] });
+    (api.stopMapping as unknown as MockFn).mockRejectedValue(new Error("It may still be reading"));
+    at("/mappings/ESTATE-MAP-1", { ...member, groups: ["wrkspc-a/architecture"] } as Me);
+    fireEvent.click(await screen.findByRole("button", { name: "Stop reading" }));
+    expect(api.stopMapping).toHaveBeenCalledWith("ESTATE-MAP-1");
+    expect(await screen.findByText("It may still be reading")).toBeInTheDocument();
+    cleanup();
+    at("/mappings/ESTATE-MAP-1", admin);
+    expect(await screen.findByRole("heading", { name: mapping.title })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Stop reading" })).not.toBeInTheDocument();
+  });
 });

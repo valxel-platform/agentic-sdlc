@@ -274,7 +274,11 @@ estateMapper:
   maxPods: 4
   idleMinutes: 15                  # no mapping running for this long: back to 0 pods
   workers: 2                       # mappings one pod runs at once
-  existingSecret: valxel-estate-mapper   # VALXEL_ESTATE_MAPPER_API_KEY, VALXEL_ESTATE_MAPPER_DATABASE_URL, VALXEL_LLM_GATEWAY_API_KEY
+  existingSecret: valxel-estate-mapper   # VALXEL_ESTATE_MAPPER_DATABASE_URL, VALXEL_LLM_GATEWAY_API_KEY
+  # Required when enabled. The tool signs its tokens for Estate Mapper; Estate Mapper checks them.
+  environment: ""                  # this install's own name, e.g. prod: a token for another is refused
+  kmsKeyId: ""                     # a sign-only RSA key (2048 bits or more), used for nothing else
+  publicKey: ""                    # its public half, PEM
   # With externalSecrets on, that Secret made from the store, as an externalSecrets.items entry
   # without `secret` (key: a JSON secret; data and template: single values and keys built from them).
   externalSecret: {}

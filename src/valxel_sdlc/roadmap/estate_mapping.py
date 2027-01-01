@@ -74,6 +74,7 @@ class MappingState(TypedDict, total=False):
     estate_repo: Annotated[str, last]  # <estate_org>/estate-governance, when it's to be created
     batch: Annotated[int, last]  # which BATCH of `repos` the current Estate Mapper job reads
     job_id: Annotated[str, last]
+    grant_id: Annotated[str, last]  # what lets that job read its repos, until it's withdrawn
     job: Annotated[dict, last]
     delta: Annotated[dict, last]  # against the estate's map: new domains, repos added to existing ones
     domains: Annotated[dict, last]  # Estate Mapper's map entries, by domain id
@@ -172,6 +173,7 @@ def start(services, state: MappingState) -> dict:
     return {
         "heads": {**(state.get("heads") or {}), **_heads(services, repos)},
         "job_id": job["job_id"],
+        "grant_id": job.get("grant_id") or "",
         "job": {k: job.get(k) for k in ("stage", "repos", "error")},
         "status": "mapping",
         "events": [event("start", "job_started", job["job_id"], repos=len(repos), batch=state.get("batch") or 0)],
@@ -199,6 +201,7 @@ def wait_job(services, state: MappingState) -> Command:
             "product_id": PRODUCT_ID,
             "workspace": state["workspace"],
             "job_id": state["job_id"],
+            "grant_id": state.get("grant_id") or "",
             "since": now(),
             "label": f"Estate Mapper is reading repos {b * BATCH + 1}-{min(n, (b + 1) * BATCH)} of {n}",
         }

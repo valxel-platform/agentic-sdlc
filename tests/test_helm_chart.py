@@ -11,6 +11,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from valxel_sdlc.integrations import estate_mapper
+
 ROOT = Path(__file__).resolve().parents[1]
 CHART = ROOT / "deploy" / "helm" / "valxel"
 CI_VALUES = CHART / "ci" / "test-values.yaml"
@@ -455,7 +457,9 @@ def test_the_registry_is_the_deployments_mounted_so_it_updates_in_place():
 
 def test_the_estate_mapper_starts_with_no_pods_and_the_tool_may_change_only_its_pod_count():
     ref = "ghcr.io/valxel-adoption/estate-mapper:main@sha256:" + "c" * 64
-    on = ("estateMapper.enabled=true", "estateMapper.image.ref=" + ref, "estateMapper.gatewayKeySha256=" + "d" * 64)
+    on = ("estateMapper.enabled=true", "estateMapper.image.ref=" + ref, "estateMapper.gatewayKeySha256=" + "d" * 64,
+          "estateMapper.environment=prod", "estateMapper.kmsKeyId=arn:aws:kms:us-east-1:1:key/mapper",
+          "estateMapper.publicKey=PUBLIC")
     docs = _render(*on)
     by = {(d["kind"], d["metadata"]["name"]): d for d in docs}
     dep = by[("Deployment", "estate-mapper")]
@@ -468,6 +472,16 @@ def test_the_estate_mapper_starts_with_no_pods_and_the_tool_may_change_only_its_
     assert settings["VALXEL_ESTATE_MAPPER_URL"] == "http://estate-mapper:8080"
     assert settings["VALXEL_ESTATE_MAPPER_DEPLOYMENT"].endswith("/estate-mapper")
     assert settings["VALXEL_ESTATE_MAPPER_MAX_PODS"] == "4"
+    # The tool signs and Estate Mapper checks: the same issuer and environment, and only the public half there.
+    env = {e["name"]: e.get("value") for e in dep["spec"]["template"]["spec"]["containers"][0]["env"]}
+    for name in ("VALXEL_ESTATE_MAPPER_ISSUER", "VALXEL_ESTATE_MAPPER_ENVIRONMENT"):
+        assert env[name] == settings[name] != ""
+    assert settings["VALXEL_ESTATE_MAPPER_KMS_KEY_ID"].endswith("/mapper")
+    assert "VALXEL_ESTATE_MAPPER_KMS_KEY_ID" not in env
+    assert env["VALXEL_ESTATE_MAPPER_TOOL_CLIENT_ID"] == estate_mapper.CLIENT_ID
+    assert by[("ConfigMap", "estate-mapper-issuer")]["data"] == {"issuer.pem": "PUBLIC"}
+    for i in range(3, 6):  # no environment, signing key or public key: no Estate Mapper
+        _render(*on[:i], *on[i + 1:], ok=False)
     policy = yaml.safe_load(by[("ConfigMap", "valxel-llm-gateway-policy")]["data"]["policy.yaml"])
     assert policy["callers"]["estate-mapper"]["key_sha256"] == "d" * 64
     ingress = by[("NetworkPolicy", "estate-mapper")]["spec"]["ingress"][0]["from"][0]["podSelector"]

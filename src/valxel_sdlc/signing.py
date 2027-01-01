@@ -1,4 +1,4 @@
-"""Signing with a key the tool may never hold: the GitHub App's JWTs.
+"""Signing with a key the tool may never hold: the GitHub Apps' JWTs, and the tool's tokens for Estate Mapper.
 
 A `Signer` signs bytes with RSASSA-PKCS1-v1_5 and SHA-256 (RS256, what GitHub requires):
 
@@ -20,6 +20,9 @@ another `Signer` with `sign(message)`.
                  VALXEL_GITHUB_APP_PRIVATE_KEY_FILE
     provisioner  VALXEL_GITHUB_PROVISIONER_APP_ID with VALXEL_GITHUB_PROVISIONER_APP_KMS_KEY_ID, else
                  VALXEL_GITHUB_PROVISIONER_PRIVATE_KEY, else VALXEL_GITHUB_PROVISIONER_PRIVATE_KEY_FILE
+
+`estate_mapper_signer()` is the same choice for the tokens Estate Mapper takes, with a key of its own:
+VALXEL_ESTATE_MAPPER_KMS_KEY_ID, else VALXEL_ESTATE_MAPPER_PRIVATE_KEY, else its _FILE.
 """
 
 from __future__ import annotations
@@ -83,10 +86,19 @@ def github_app_configured(env: Mapping[str, str] | None = None, *, app: str = "d
 
 
 def github_app_signer(env: Mapping[str, str] | None = None, *, app: str = "delivery") -> Signer:
+    return _signer(_names(app), env, f"The {app} GitHub App")
+
+
+def estate_mapper_signer(env: Mapping[str, str] | None = None) -> Signer:
+    base = "VALXEL_ESTATE_MAPPER"
+    return _signer({"kms": f"{base}_KMS_KEY_ID", "pem": f"{base}_PRIVATE_KEY", "file": f"{base}_PRIVATE_KEY_FILE"},
+                   env, "Estate Mapper")
+
+
+def _signer(n: dict, env: Mapping[str, str] | None, what: str) -> Signer:
     from .secret_ring import current
 
     env = env if env is not None else os.environ
-    n = _names(app)
     key_id = env.get(n["kms"], "")
     if key_id:
         from .cloud import provider
@@ -106,7 +118,7 @@ def github_app_signer(env: Mapping[str, str] | None = None, *, app: str = "deliv
     if not pem and env.get(n["file"]):
         pem = Path(env[n["file"]]).read_text()
     if not pem:
-        raise RuntimeError(f"The {app} GitHub App needs {n['kms']}, {n['pem']} in the secret store, or {n['file']}")
+        raise RuntimeError(f"{what} needs {n['kms']}, {n['pem']} in the secret store, or {n['file']}")
     if "\n" not in pem and "\\n" in pem:  # one line in an env file (valxel dev github-apps)
         pem = pem.replace("\\n", "\n")
     return RsaKeySigner(pem)

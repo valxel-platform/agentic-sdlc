@@ -302,9 +302,11 @@ function Gate({ id, g, onDone }: { id: string; g: Mapping["pending"][number]; on
   );
 }
 
-function Detail({ id }: { id: string }) {
+function Detail({ id, me }: { id: string; me: Me }) {
   const [r, setR] = useState<Mapping | null>(null);
   const [err, setErr] = useState("");
+  const [stopErr, setStopErr] = useState("");
+  const [stopping, setStopping] = useState(false);
   const load = useCallback(() => {
     api
       .mapping(id)
@@ -324,6 +326,16 @@ function Detail({ id }: { id: string }) {
     );
   if (!r) return <p className="muted">Loading…</p>;
   const gates = r.pending.filter((p) => p.type === "gate");
+  const mayStop = r.status === "mapping" && (me.groups ?? []).includes(`${r.workspace}/architecture`);
+  const stop = () => {
+    setStopping(true);
+    setStopErr("");
+    api
+      .stopMapping(id)
+      .then(load)
+      .catch((x: Error) => setStopErr(x.message))
+      .finally(() => setStopping(false));
+  };
   return (
     <>
       <div className="page-head">
@@ -334,11 +346,21 @@ function Detail({ id }: { id: string }) {
           </p>
         </div>
         <div className="head-actions">
+          {mayStop && (
+            <button className="btn secondary" disabled={stopping} onClick={stop}>
+              Stop reading
+            </button>
+          )}
           <Link className="btn secondary" to="/mappings">
             All mappings
           </Link>
         </div>
       </div>
+      {stopErr && (
+        <p className="error-note" role="alert">
+          {stopErr}
+        </p>
+      )}
       {gates.map((g) => (
         <Gate key={g.interrupt_id} id={r.id} g={g} onDone={load} />
       ))}
@@ -425,5 +447,5 @@ function Detail({ id }: { id: string }) {
 
 export function MappingsPage({ me }: { me: Me }) {
   const { id } = useParams();
-  return id ? <Detail id={id} /> : <List me={me} />;
+  return id ? <Detail id={id} me={me} /> : <List me={me} />;
 }

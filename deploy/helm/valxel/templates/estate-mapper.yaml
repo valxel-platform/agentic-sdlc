@@ -32,6 +32,8 @@ spec:
       labels:
         {{- include "valxel.labels" . | nindent 8 }}
         app: estate-mapper
+      annotations:   # a new signing key: new pods, since each reads the public key once
+        checksum/issuer: {{ .Values.estateMapper.publicKey | sha256sum }}
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
@@ -49,8 +51,8 @@ spec:
             - name: http
               containerPort: 8080
           envFrom:
-            # VALXEL_ESTATE_MAPPER_API_KEY (the tool's key for Estate Mapper), VALXEL_ESTATE_MAPPER_DATABASE_URL (its
-            # own login, not a superuser), VALXEL_LLM_GATEWAY_API_KEY (its caller key at the gateway).
+            # VALXEL_ESTATE_MAPPER_DATABASE_URL (its own login, not a superuser), VALXEL_LLM_GATEWAY_API_KEY (its
+            # caller key at the gateway). No key for its API: it checks the tool's signed tokens (below).
             - secretRef:
                 name: {{ .Values.estateMapper.existingSecret }}
           env:
@@ -60,6 +62,16 @@ spec:
               value: {{ .Values.estateMapper.workers | quote }}
             - name: HOME
               value: /data
+            # Whose tokens it takes: signed by the tool, for this environment, checked with the public key.
+            # Only the tool's client may write the grants a token needs.
+            - name: VALXEL_ESTATE_MAPPER_ISSUER
+              value: {{ .Values.publicUrl | trimSuffix "/" | quote }}
+            - name: VALXEL_ESTATE_MAPPER_ENVIRONMENT
+              value: {{ .Values.estateMapper.environment | quote }}
+            - name: VALXEL_ESTATE_MAPPER_PUBLIC_KEY_FILE
+              value: /etc/estate-mapper/issuer.pem
+            - name: VALXEL_ESTATE_MAPPER_TOOL_CLIENT_ID
+              value: valxel-sdlc
             {{- with include "valxel.estateMapperOtlp" . }}
             # Its traces join the tool's (telemetry.py there): to the same collector, structure only.
             - name: OTEL_EXPORTER_OTLP_ENDPOINT
@@ -81,11 +93,24 @@ spec:
               mountPath: /data
             - name: tmp
               mountPath: /tmp
+            - name: issuer
+              mountPath: /etc/estate-mapper
+              readOnly: true
       volumes:
         - name: scratch
           emptyDir: {sizeLimit: {{ .Values.estateMapper.scratchSize }}}
         - name: tmp
           emptyDir: {}
+        - name: issuer
+          configMap: {name: {{ $name }}-issuer}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}-issuer
+  labels: {{- include "valxel.labels" . | nindent 4 }}
+data:
+  issuer.pem: {{ required "estateMapper.publicKey: the public half of estateMapper.kmsKeyId, PEM" .Values.estateMapper.publicKey | quote }}
 ---
 apiVersion: v1
 kind: Service
