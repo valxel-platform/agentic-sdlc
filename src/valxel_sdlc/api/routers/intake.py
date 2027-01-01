@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import logging
 from types import SimpleNamespace
 
@@ -32,9 +33,12 @@ def build(ctx: SimpleNamespace) -> APIRouter:
     founder_of = ctx.founder_of
 
     # --- intake chat ---
+    def agent(user: User) -> IntakeAgent:
+        return IntakeAgent(eng().services, functools.cache(lambda p: sees(user, p)))
+
     def intake_session(sid: str, user: User):
-        try:
-            return stores["intakes"].get(sid, user.login)
+        try:  # without what the person may no longer see
+            return agent(user).current(stores["intakes"].get(sid, user.login))
         except KeyError as exc:
             raise HTTPException(404, str(exc)) from exc
 
@@ -59,7 +63,8 @@ def build(ctx: SimpleNamespace) -> APIRouter:
 
     @api.get("/intake")
     def intake_list(user: User = Depends(current_user)) -> list[dict]:
-        return [s.to_dict() for s in stores["intakes"].list(user.login)]
+        mine = agent(user)
+        return [mine.current(s).to_dict() for s in stores["intakes"].list(user.login)]
 
     @api.get("/intake/{sid}")
     def intake_get(sid: str, user: User = Depends(current_user)) -> dict:
@@ -69,11 +74,12 @@ def build(ctx: SimpleNamespace) -> APIRouter:
     def intake_message(sid: str, body: MessageIn, user: User = Depends(current_user)) -> dict:
         s = intake_session(sid, user)
         try:
-            IntakeAgent(eng().services).respond(s, body.text)
+            agent(user).respond(s, body.text)
         except PolicyViolation as exc:
             raise HTTPException(403, str(exc)) from exc
         finally:
-            stores["intakes"].save(s)
+            if not s.feature_id:  # a submitted one isn't changed, and may be a copy with parts left out
+                stores["intakes"].save(s)
         return s.to_dict()
 
     @api.patch("/intake/{sid}/draft")
@@ -83,7 +89,7 @@ def build(ctx: SimpleNamespace) -> APIRouter:
             resource, facts = ctx.product_facts(body.product_id)
             ctx.allowed(user, "product.see", resource, facts, body.product_id in s.lanes)
         try:
-            IntakeAgent(eng().services).update_draft(s, body.model_dump(exclude_none=True))
+            agent(user).update_draft(s, body.model_dump(exclude_none=True))
         except PermissionError as exc:
             raise HTTPException(403, str(exc)) from exc
         except ValueError as exc:
@@ -236,18 +242,26 @@ def build(ctx: SimpleNamespace) -> APIRouter:
             return submit_sized(s, user)
         if not sees(user, s.draft.product_id):
             raise HTTPException(403, f"You aren't a member of {s.draft.product_id}'s organization")
+        compared = s.compared
+        if (asked := agent(user).recheck(s)) and s.compared != compared:  # not the comparison they answered
+            s.messages.append({"role": "agent", "text": asked, "at": s.messages[-1]["at"], "options": list(s.options)[:4]})
+            stores["intakes"].save(s)
+            raise HTTPException(409, {"message": "What already exists was compared again. Answer in the chat first.",
+                                      "similar": s.draft.similar})
         if s.duplicate:
             raise HTTPException(409, {"message": "This looks like an existing feature. Add to it, or say how this one is "
                                       "different.", "similar": s.draft.similar})
         try:
             s.feature_id = eng().create(product_id=s.draft.product_id, title=s.draft.title,
                                         description=s.draft.description(), created_by=user.login, background=True,
-                                        not_duplicate_reason=s.draft.not_duplicate_reason, pilot=bool(body and body.pilot),
+                                        not_duplicate_reason=s.draft.not_duplicate_reason or (
+                                            f"It enhances {s.draft.enhances['id']}" if s.draft.enhances else ""),
+                                        enhances=s.draft.enhances or None, pilot=bool(body and body.pilot),
                                         profile=(body.profile if body else ""),
                                         attachments=(s.id, list(s.attachments)),
                                         ui=s.draft.ui if s.ui_checked else None)
         except DuplicateIntent as exc:  # a matching feature appeared since the check
-            s.draft.similar, s.overlap_checked = exc.matches, True
+            s.draft.similar = [{**m, "product_id": s.draft.product_id} for m in exc.matches]
             stores["intakes"].save(s)
             raise HTTPException(409, {"message": str(exc), "similar": exc.matches}) from exc
         except GovernanceError as exc:

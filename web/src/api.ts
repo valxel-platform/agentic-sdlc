@@ -385,6 +385,8 @@ export interface PendingItem {
   /** G1 and the brief gate: rules the agents propose, for the owner to answer. */
   rule_proposals?: RuleProposals | null;
   related_features?: SimilarItem[];
+  /** What the creator chose to enhance. */
+  enhances?: Enhanced;
   kind?: "feature" | "initiative" | "release";
   initiative?: InitiativeDraft;
   roadmap_fit?: RoadmapFit | null;
@@ -1675,7 +1677,12 @@ export interface SimilarItem {
   stage: string;
   score: number;
   duplicate: boolean;
+  /** Matched by meaning: the request is the same as this, or adds to it, and why. */
+  relation?: "same" | "extends";
+  reason?: string;
+  product_id?: string;
 }
+export type Enhanced = Partial<Pick<SimilarItem, "id" | "kind" | "title" | "product_id" | "relation">>;
 export interface Draft {
   product_id: string;
   title: string;
@@ -1685,6 +1692,10 @@ export interface Draft {
   related_capability: string;
   similar: SimilarItem[];
   not_duplicate_reason: string;
+  /** The existing work the person said this enhances. */
+  enhances?: Enhanced;
+  /** How it was compared with what exists; `note` says when something may have been missed. */
+  match?: { mode?: "embeddings" | "names" | "words"; note?: string };
   // The intent changes what people see: the experience round applies, and its brief.
   ui: boolean;
   experience: Partial<Record<ExperienceKey, string>>;

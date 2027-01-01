@@ -3,7 +3,7 @@
 # Rules: a seam uses the core and itself; the core uses no seam; seams don't use each other. The
 # root wires them together and may use any of them.
 seams:
-  intake: [intake, inception, attachments]
+  intake: [intake, inception, attachments, matching]
   # roadmap.programs (ADR 0016) reaches domains only through records: intake, MCP and status events.
   roadmap: [roadmap, outcomes.read, outcomes.readouts, outcomes.review]  # reading and reviewing goals' metrics
   delivery: [graph, provisioning, provision_queue, repo_standards, standards_upkeep, break_glass, changeset_env,

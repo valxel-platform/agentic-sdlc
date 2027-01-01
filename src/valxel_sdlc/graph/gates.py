@@ -278,6 +278,7 @@ def make_gate(gate: str, services):
                 # the initiative's budget, or that it is unplanned.
                 "roadmap_fit": (services.roadmap_fit(state) if gate == "g1" and callable(getattr(services, "roadmap_fit", None))
                                 else None),
+                "enhances": dict(state.get("enhances") or {}) if gate == "g1" else {},
                 "not_duplicate_reason": state.get("not_duplicate_reason", "") if gate == "g1" else "",
                 # Each lane reviews the PRs in its own org.
                 "pull_requests": sorted(k for k, pr in state.get("pull_requests", {}).items()

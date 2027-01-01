@@ -268,6 +268,13 @@ export function SimilarList({ items }: { items: SimilarItem[] }) {
               <span className="chip stop">Likely the same</span>
             </>
           )}
+          {m.relation === "extends" && (
+            <>
+              {" "}
+              <span className="chip wait">May be an enhancement</span>
+            </>
+          )}
+          {m.reason && <span className="small"> {m.reason}</span>}
         </li>
       ))}
     </ul>
