@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
-import { configure, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, configure, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ApiError, type Me } from "./api";
 
@@ -87,6 +87,18 @@ const pendingItem = {
   can_decide: true,
 };
 
+// Each test's app is unmounted after it: left running, it goes on polling and calls the next test's mocks.
+const roots = vi.hoisted(() => [] as { unmount: () => void }[]);
+vi.mock("react-dom/client", async (original) => {
+  const real = await original<typeof import("react-dom/client")>();
+  const createRoot: typeof real.createRoot = (...args) => {
+    const root = real.createRoot(...args);
+    roots.push(root);
+    return root;
+  };
+  return { ...real, createRoot, default: { ...real, createRoot } };
+});
+
 async function renderApp(path: string) {
   document.body.innerHTML = "";
   const root = document.createElement("div");
@@ -121,6 +133,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  act(() => roots.splice(0).forEach((root) => root.unmount()));
   document.body.innerHTML = "";
   globalThis.EventSource = origEventSource;
 });
