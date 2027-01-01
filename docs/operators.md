@@ -312,7 +312,12 @@ products:
   Estate Mapper as the job starts and withdraws when it ends, stalls, or someone in the Architecture group
   presses **Stop reading**; pausing the workspace withdraws it too. A step already running finishes.
   The chart needs `estateMapper.environment`, `kmsKeyId` and `publicKey`; the tool's cloud identity needs
-  to sign with that key. To change the key, set the new pair and upgrade while no mapping is running. Estate Mapper estates in batches: each later mapping adds repos, its domain map
+  to sign with that key. To change the key, set the new pair and upgrade while no mapping is running.
+  To refine the map with live traffic, add a runtime publisher per domain (`observabilityMcp.publishers`
+  in the chart's values, which shows one). Each night it reads that domain's traces, read-only, and sends
+  the calls it saw straight to Estate Mapper over mutual TLS, so it needs `mesh.istioAmbient`. Give it its
+  own secret, with only the read-only tokens its config names. It asks the tool for permission first and
+  tries again if the tool is away. Taking it out of the values, or pausing the workspace, ends its access. Estate Mapper estates in batches: each later mapping adds repos, its domain map
   gate shows what changes against the estate's map, and the Mappings page lists what's already
   read. In the tool's cluster Estate Mapper is the chart's `estateMapper` section: stateless (its store is
   Postgres, workspaces kept apart by row-level security), no pods until a mapping starts, one more

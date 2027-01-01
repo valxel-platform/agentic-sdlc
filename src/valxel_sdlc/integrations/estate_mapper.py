@@ -39,7 +39,9 @@ from ..signing import Signer, jwt_rs256
 URL_ENV, ISSUER_ENV, ENVIRONMENT_ENV = (
     "VALXEL_ESTATE_MAPPER_URL", "VALXEL_ESTATE_MAPPER_ISSUER", "VALXEL_ESTATE_MAPPER_ENVIRONMENT")
 CLIENT_ID = "valxel-sdlc"  # Estate Mapper's VALXEL_ESTATE_MAPPER_TOOL_CLIENT_ID: the one client that writes grants
+PUBLISHER_ID = "valxel-obs"  # the observability MCP's runtime publisher (estate_publisher.py)
 TOKEN_S = 240  # Estate Mapper refuses a token that lasts more than 300
+PUBLISH_GRANT_S = 600  # one publish, with the wait for its turn and the rejoin
 JOB_GRANT_S = 12 * 3600  # the longest a job may run; it's withdrawn when the job ends
 SCALE_ENV, MAX_ENV, IDLE_ENV = (
     "VALXEL_ESTATE_MAPPER_DEPLOYMENT", "VALXEL_ESTATE_MAPPER_MAX_PODS", "VALXEL_ESTATE_MAPPER_IDLE_S")
@@ -82,8 +84,9 @@ class EstateMapperScale:
         return self.set(max(self.pods(), n))
 
     def idle(self, running: int) -> int:
-        """The watcher's tick: none once nothing has run for idle_s, else unchanged."""
-        if running:
+        """The watcher's tick: none once nothing has run for idle_s, else unchanged. Another process may have
+        started the pods, so the time counts from when this one last saw none."""
+        if running or self.pods() == 0:
             self.last_used = time.monotonic()
             return self.pods()
         if time.monotonic() - self.last_used >= self.idle_s:
@@ -130,15 +133,28 @@ class EstateMapperClient:
         token, until = self._tokens.get(key, ("", 0.0))
         if until - now < 60:
             until = now + TOKEN_S
-            token = jwt_rs256({"iss": self._issuer, "aud": self._audience, "sub": CLIENT_ID, "client_id": CLIENT_ID,
-                               "workspace": workspace, "grant_id": grant_id, "scope": scope,
-                               "iat": now, "exp": until}, self._signer)
+            token = self._signed(CLIENT_ID, CLIENT_ID, workspace, scope, grant_id, now, until)
             self._tokens = {k: v for k, v in self._tokens.items() if v[1] > now} | {key: (token, until)}
         return token
 
-    def _grant(self, workspace: str, grant_id: str, scopes: list[str], expires: int, repos: list[str]) -> None:
+    def _signed(self, client: str, sub: str, workspace: str, scope: str, grant_id: str, now: int, until: int) -> str:
+        return jwt_rs256({"iss": self._issuer, "aud": self._audience, "sub": sub, "client_id": client,
+                          "workspace": workspace, "grant_id": grant_id, "scope": scope, "iat": now, "exp": until},
+                         self._signer)
+
+    def _grant(self, workspace: str, grant_id: str, scopes: list[str], expires: int, repos: list[str],
+               client: str = CLIENT_ID, sub: str = CLIENT_ID) -> None:
         self._call("PUT", f"/v1/grants/{grant_id}", workspace, "grants.manage", grant_id, json={
-            "client_id": CLIENT_ID, "sub": CLIENT_ID, "expires": expires, "scopes": scopes, "repos": repos})
+            "client_id": client, "sub": sub, "expires": expires, "scopes": scopes, "repos": repos})
+
+    def publisher_token(self, workspace: str, publisher: str) -> str:
+        """A token and its grant for `publisher` to send `workspace`'s runtime facts once, straight to Estate
+        Mapper: it reads nothing and starts nothing. Estate Mapper is up when this returns."""
+        grant_id = f"publish-{uuid.uuid4().hex}"
+        self._grant(workspace, grant_id, ["runtime.publish"], int(time.time()) + PUBLISH_GRANT_S, [],
+                    client=PUBLISHER_ID, sub=publisher)
+        now = int(time.time())
+        return self._signed(PUBLISHER_ID, publisher, workspace, "runtime.publish", grant_id, now, now + TOKEN_S)
 
     def withdraw(self, workspace: str, grant_id: str) -> None:
         """Take a job's grant back, for good: the job stops at its next check. Safe to repeat."""

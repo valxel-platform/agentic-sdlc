@@ -287,6 +287,21 @@ estateMapper:
   scratchSize: 20Gi                # clones, per pod
   resources: {requests: {cpu: 500m, memory: 1Gi}, limits: {memory: 4Gi}}
 
+# --- The observability MCP's runtime publishers (templates/observability-mcp.yaml): each night one reads a
+# domain's live traffic, read-only, and sends what it saw straight to Estate Mapper, which refines the domain map.
+# Needs estateMapper.enabled and mesh.istioAmbient (they connect over mutual TLS only).
+observabilityMcp:
+  image: {repository: ghcr.io/valxel-adoption/observability-mcp, digest: "", ref: ""}   # required with publishers
+  # One per domain, for one workspace each:
+  # - name: payments                 # its identity, e.g. valxel-obs-payments
+  #   workspace: acme                # the only workspace it can publish to
+  #   existingSecret: obs-payments   # the read-only tokens its config names (token_env), and nothing else
+  #   config: {domain: payments, traces: {kind: jaeger, url: "https://traces.acme.example", token_env: JAEGER_RO_TOKEN}}
+  #   egress: [{cidr: 203.0.113.10/32, port: 443}]   # where those stores are
+  #   schedule: "17 3 * * *"
+  publishers: []
+  resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {memory: 512Mi}}
+
 # --- Kafka for audit records: the gateway and the tool publish, the sink reads.
 kafka:
   # strimzi: the chart creates the Kafka, topic and users with Strimzi (the operator must watch this

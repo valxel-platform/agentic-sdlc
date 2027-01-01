@@ -312,6 +312,38 @@ def create_app(engine: FeatureEngine | None = None, auth: AuthConfig | None = No
         rows, cursor = ended_store().since(max(0, int(since)))
         return JSONResponse({"ended": rows, "cursor": cursor})
 
+    @app.post("/internal/estate-mapper/publisher-token", include_in_schema=False)
+    def estate_publisher_token(request: Request):
+        """The runtime publisher's permission to send one workspace's facts straight to Estate Mapper
+        (integrations/estate_publisher.py). Its pod's own token says who it is, checked with the cluster's API;
+        without publishers in the chart there is nothing here."""
+        from fastapi.responses import JSONResponse, Response
+
+        from ..integrations import estate_publisher as pub
+        from ..integrations.estate_mapper import EstateMapperError
+        from ..pause import why
+
+        known = pub.publishers()
+        services = state["engine"].services if state["engine"] is not None else None
+        kube = getattr(getattr(getattr(services, "estate_mapper", None), "scale", None), "kube", None)
+        if not known or services is None or kube is None:
+            return Response(status_code=404)
+        who = pub.identify(request.headers.get("authorization", ""), known, kube)
+        if not who:
+            return Response(status_code=401)
+        ws = known[who]
+        kw = {"actor": who, "actor_type": "service", "resource": ("workspace", [ws]), "workspace": ws}
+        if reason := why(ws, getattr(services.workspaces, "paused", None)):
+            services.audit.record("estate.publish", outcome="denied", reason=reason, **kw)
+            return JSONResponse({"detail": reason}, status_code=403)
+        services.audit.record("estate.publish", **kw)  # unrecorded, it isn't given
+        try:
+            return JSONResponse({"access_token": services.estate_mapper.publisher_token(ws, who)},
+                                headers={"Cache-Control": "no-store"})
+        except EstateMapperError as exc:
+            log.warning("no publisher token for %s: %s", ws, exc)
+            return Response(status_code=503)
+
     @app.get("/internal/grader/cases", include_in_schema=False)
     def grader_cases(request: Request, after: int = 0, limit: int = 200):
         """The grader's feed (valxel_sdlc.grader.feed, ADR 0018): eval cases in the order they were

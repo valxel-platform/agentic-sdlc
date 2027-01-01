@@ -123,6 +123,14 @@ data:
   VALXEL_ESTATE_MAPPER_DEPLOYMENT: {{ printf "%s/estate-mapper" .Release.Namespace | quote }}
   VALXEL_ESTATE_MAPPER_MAX_PODS: {{ .Values.estateMapper.maxPods | quote }}
   VALXEL_ESTATE_MAPPER_IDLE_S: {{ mul .Values.estateMapper.idleMinutes 60 | quote }}
+  {{- with .Values.observabilityMcp.publishers }}
+  # Which pod identity may publish which workspace's runtime facts (templates/observability-mcp.yaml).
+  {{- $who := dict }}
+  {{- range . }}
+  {{- $_ := set $who (printf "system:serviceaccount:%s:%s" $.Release.Namespace (include "valxel.publisher" (dict "root" $ "name" .name))) .workspace }}
+  {{- end }}
+  VALXEL_ESTATE_MAPPER_PUBLISHERS: {{ $who | toJson | quote }}
+  {{- end }}
   {{- end }}
   # The tool's own audit records go to Kafka beside the gateway's; the sink keeps both.
   VALXEL_AUDIT_SINK: kafka

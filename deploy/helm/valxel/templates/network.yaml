@@ -368,6 +368,9 @@ spec:
             principals:
               - "cluster.local/ns/{{ $rel }}/sa/{{ include "valxel.name" . }}"
               - "cluster.local/ns/{{ $ns }}/sa/{{ include "valxel.sessionSA" . }}"
+              {{- if .Values.estateMapper.enabled }}
+              - "cluster.local/ns/{{ $rel }}/sa/estate-mapper"
+              {{- end }}
       to:
         - operation:
             ports: ["8080"]
