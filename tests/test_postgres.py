@@ -138,6 +138,17 @@ def test_incidents_and_their_signals_survive_a_restart(settings):
         assert restarted.ingest(from_alertmanager(stray)) == []
         [got] = [s for s in PostgresSignalStore(pool).unmatched() if s["fingerprint"] == "prometheus:pg-stray"]
         assert got["reason"].startswith("component billing-cron matches no product") and got["received_at"]
+        store = PostgresSignalStore(pool)
+        first, second = (store.add_unmatched({"fingerprint": "pg-wait", "labels": {}, "unread": [p]}, "away")
+                         for p in ("A", "B"))
+        assert [(r["id"], r["unread"]) for r in store.waiting() if r["fingerprint"] == "pg-wait"] == [
+            (first, ["A"]), (second, ["B"])]
+        store.retire_unmatched(first)
+        store.forget_unmatched("pg-wait", before=second)
+        assert [r["id"] for r in store.waiting() if r["fingerprint"] == "pg-wait"] == [second]
+        store.forget_unmatched("pg-wait")
+        PostgresSignalStore(pool).forget_unmatched("prometheus:pg-stray")
+        assert "prometheus:pg-stray" not in {s["fingerprint"] for s in PostgresSignalStore(pool).unmatched()}
 
 
 def test_cost_records_and_reviews_persist():

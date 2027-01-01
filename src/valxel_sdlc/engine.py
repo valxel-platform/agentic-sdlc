@@ -271,6 +271,14 @@ class FeatureEngine(WatchingMixin, RoadmapMixin, OperationsMixin, CostsMixin, Re
         return (thread_id in self.running or self.cluster.busy(thread_id)
                 or (self.queue is not None and bool(self.queue.queued_among([thread_id]))))
 
+    def saved(self, thread_id: str) -> bool:
+        """Whether the thread has a first checkpoint: a stop no longer loses it."""
+        return bool(self._state(thread_id))
+
+    def started(self, thread_id: str) -> bool:
+        """Whether the thread is saved or about to be, so it isn't started twice."""
+        return self.saved(thread_id) or self.is_running(thread_id)
+
     def busy_among(self, threads: list[str]) -> set[str]:
         out = (self.running & set(threads)) | self.cluster.busy_among(threads)
         return out | (self.queue.queued_among(threads) if self.queue is not None else set())
@@ -426,19 +434,25 @@ class FeatureEngine(WatchingMixin, RoadmapMixin, OperationsMixin, CostsMixin, Re
     def _submit(self, feature_id: str, payload) -> None:
         from .cluster import stamp
 
-        if self.queue is not None:  # a worker runs it; the queue's row says it's running meanwhile
-            if isinstance(payload, dict) and not self._g(feature_id).get_state(self._config(feature_id)).values:
+        # Running from the moment the work is queued, not when a worker picks it up: otherwise a
+        # caller (or a second decision) can see the old state between the two.
+        if self.queue is None:
+            self.running.add(feature_id)
+        try:
+            if isinstance(payload, dict) and not self._state(feature_id):
                 # A new thread: its first state is its first checkpoint, so its page shows it while it
-                # waits, and the worker carries on from there.
+                # waits, a stop before it runs doesn't lose it (engine_parts/recovery.py), and whoever
+                # runs it carries on from there.
                 self._g(feature_id).update_state(self._config(feature_id), payload, as_node="__start__")
                 payload = None
+        except Exception:
+            self.running.discard(feature_id)
+            raise
+        if self.queue is not None:  # a worker runs it; the queue's row says it's running meanwhile
             self.queue.enqueue(feature_id, payload, workspace=self.workspace_of(feature_id) or "")
             self.queued[feature_id] = stamp()
             self.bus.publish({"type": "feature.running", "feature_id": feature_id})
             return
-        # Running from the moment the work is queued, not when a worker picks it up: otherwise a
-        # caller (or a second decision) can see the old state between the two.
-        self.running.add(feature_id)
         self.queued[feature_id] = stamp()  # other replicas see it's queued (engine_parts/recovery.py)
 
         def run():
