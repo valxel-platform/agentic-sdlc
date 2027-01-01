@@ -527,3 +527,14 @@ def test_eval_sessions_are_claimed_by_the_release_jobs_only_and_reach_only_the_e
                for rule in gw["spec"]["ingress"] for f in rule["from"])
     serving = next(d for d in docs if d["kind"] == "NetworkPolicy" and d["metadata"]["name"] == "valxel-llm-gateway")
     assert "eval-session" not in str(serving)  # eval sessions never reach the serving gateway
+
+
+def test_the_api_and_workers_say_where_the_platform_scrapes_their_metrics():
+    """ADR 0013 (O1): the platform's collector keeps the tool's own metrics; only the API and the
+    workers serve them."""
+    docs = _render()
+    deployments = {d["metadata"]["name"]: d for d in docs if d["kind"] == "Deployment"}
+    ports = {n: d["spec"]["template"]["metadata"].get("annotations", {}).get("valxel.io/metrics-port")
+             for n, d in deployments.items()}
+    assert ports["valxel-api"] == "8080" and ports["valxel-worker"] == "8082"
+    assert ports.get("valxel-provisioner") is None

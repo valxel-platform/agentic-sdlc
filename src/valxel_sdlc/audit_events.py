@@ -118,10 +118,20 @@ def event(action: str, *, actor: str, resource: tuple[str, list[str]], actor_typ
 
 # --- the outbox: written in the request, relayed by the watcher ------------------------------------
 
+def _time(ev: dict) -> datetime:
+    """When the record was written (its CloudEvent time, set by event()); unreadable counts as now."""
+    try:
+        t = datetime.fromisoformat(str(ev.get("time") or ""))
+    except ValueError:
+        return datetime.now(UTC)
+    return t if t.tzinfo else t.replace(tzinfo=UTC)
+
+
 class Outbox(Protocol):
     def add(self, workspace: str, ev: dict) -> None: ...
     def after(self, seq: int, limit: int) -> list[tuple[int, dict]]: ...  # (seq, event), oldest first
     def pending(self, seq: int) -> int: ...  # how many came after seq
+    def older(self, seq: int, age_s: float) -> int: ...  # how many after seq were written over age_s ago
     def cursor(self, name: str) -> int: ...
     def advance(self, name: str, seq: int) -> None: ...
 
@@ -143,6 +153,11 @@ class InMemoryOutbox:
     def pending(self, seq):
         with self._lock:
             return sum(1 for s, _, _ in self.rows if s > seq)
+
+    def older(self, seq, age_s):
+        now = datetime.now(UTC)
+        with self._lock:
+            return sum(1 for s, _, e in self.rows if s > seq and (now - _time(e)).total_seconds() > age_s)
 
     def cursor(self, name):
         return self.cursors.get(name, 0)
@@ -188,6 +203,12 @@ class PostgresOutbox:
     def pending(self, seq):
         with self.pool.connection() as conn:
             r = conn.execute("SELECT count(*) AS n FROM valxel_audit_outbox WHERE seq > %s", (seq,)).fetchone()
+        return int(r["n"])
+
+    def older(self, seq, age_s):
+        with self.pool.connection() as conn:
+            r = conn.execute("SELECT count(*) AS n FROM valxel_audit_outbox WHERE seq > %s "
+                             "AND at < now() - make_interval(secs => %s)", (seq, float(age_s))).fetchone()
         return int(r["n"])
 
     def cursor(self, name):
@@ -287,6 +308,7 @@ def sink_from_env(env=None) -> Sink | None:
 
 class Auditor:
     RELAY = "kafka"
+    DEADLINES = "deadline"  # every record up to here is counted against its delivery deadline
 
     def __init__(self, outbox: Outbox | None = None, sink: Sink | None = None) -> None:
         self.outbox = outbox or InMemoryOutbox()
@@ -313,7 +335,9 @@ class Auditor:
                     workspace=workspace, details={k: detail[k] for k in _ID_KEYS if k in detail})
 
     def relay(self, batch: int = 500) -> int:
-        """Send what the sink hasn't had yet, in order; the cursor moves only past what it confirmed."""
+        """Send what the sink hasn't had yet, in order; the cursor moves only past what it confirmed.
+        Then count each record once against its delivery deadline (ADR 0013): when the sink
+        confirms it, or as late once the deadline passes without that."""
         if self.sink is None:
             return 0
         sent = 0
@@ -321,13 +345,51 @@ class Auditor:
             start = self.outbox.cursor(self.RELAY)
             rows = self.outbox.after(start, batch)
             if not rows:
+                self._count_late(batch)
                 return sent
             for _, ev in rows:
                 key = (ev.get("data") or {}).get("details", {}).get("workspace") or SERVICE
                 self.sink.publish(key, ev)
             self.sink.flush()
             self.outbox.advance(self.RELAY, rows[-1][0])
+            self._count_delivered(rows)
             sent += len(rows)
+
+    def _count_delivered(self, rows: list[tuple[int, dict]]) -> None:
+        from . import metrics
+
+        counted, now = self.outbox.cursor(self.DEADLINES), datetime.now(UTC)
+        for seq, ev in rows:
+            took = max(0.0, (now - _time(ev)).total_seconds())
+            metrics.audit_delivered("" if seq <= counted else "in_time" if took <= metrics.DEADLINE_S else "late",
+                                    took)
+        # shortcut: moved after counting, so a crash between them counts a batch twice; rare, and it errs late
+        self.outbox.advance(self.DEADLINES, rows[-1][0])
+
+    def _count_late(self, batch: int) -> None:
+        """Records past their deadline the sink hasn't confirmed: everything after the relay's cursor
+        is unconfirmed, and the deadline cursor is never behind it. Oldest first, stopping at the
+        first one still within its deadline, so the cursor only passes counted records."""
+        from . import metrics
+
+        now = datetime.now(UTC)
+        while True:
+            start = max(self.outbox.cursor(self.DEADLINES), self.outbox.cursor(self.RELAY))
+            rows = self.outbox.after(start, batch)
+            n = next((i for i, (_, ev) in enumerate(rows) if (now - _time(ev)).total_seconds() < metrics.DEADLINE_S),
+                     len(rows))
+            if not n:
+                return
+            self.outbox.advance(self.DEADLINES, rows[n - 1][0])
+            metrics.audit_late(n)
+            if n < len(rows):
+                return
+
+    def overdue(self) -> int:
+        """Records the sink still hasn't confirmed after 15 minutes: any one pages (ADR 0013)."""
+        from .metrics import OVERDUE_S
+
+        return self.outbox.older(self.outbox.cursor(self.RELAY), OVERDUE_S) if self.sink is not None else 0
 
     def backlog(self) -> int:
         """Records the sink hasn't had yet (none count when nothing relays: the relay is off)."""

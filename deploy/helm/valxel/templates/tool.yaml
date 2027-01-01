@@ -14,6 +14,10 @@ metadata:
     {{- end }}
   annotations:
     checksum/settings: {{ include (print $root.Template.BasePath "/settings.yaml") $root | sha256sum }}
+    {{- if .metrics }}
+    # The platform's collector scrapes /metrics here with VALXEL_METRICS_TOKEN (ADR 0013, O1).
+    valxel.io/metrics-port: {{ .port | quote }}
+    {{- end }}
 spec:
   serviceAccountName: {{ .sa | default $name }}
   {{- with $root.Values.imagePullSecrets }}
@@ -161,7 +165,7 @@ spec:
       app.kubernetes.io/instance: {{ .Release.Name }}
       app: valxel-sdlc
   template:
-    {{- include "valxel.toolPod" (dict "root" . "app" "valxel-sdlc" "process" "api" "port" 8080 "health" "/api/healthz" "grace" 30 "resources" .Values.tool.resources.api) | nindent 4 }}
+    {{- include "valxel.toolPod" (dict "root" . "app" "valxel-sdlc" "process" "api" "port" 8080 "metrics" true "health" "/api/healthz" "grace" 30 "resources" .Values.tool.resources.api) | nindent 4 }}
 ---
 # Workers: run what the API queues, and the watcher. On SIGTERM a worker stops claiming, lets runs
 # finish for 25s, then hands back the rest.
@@ -177,7 +181,7 @@ spec:
       app.kubernetes.io/instance: {{ .Release.Name }}
       app: valxel-sdlc-worker
   template:
-    {{- include "valxel.toolPod" (dict "root" . "app" "valxel-sdlc-worker" "process" "worker" "port" 8082 "health" "/healthz" "grace" 40 "command" (list "valxel" "worker") "env" (dict "VALXEL_WORKER_CONCURRENCY" (toString .Values.tool.workerConcurrency)) "resources" .Values.tool.resources.worker) | nindent 4 }}
+    {{- include "valxel.toolPod" (dict "root" . "app" "valxel-sdlc-worker" "process" "worker" "port" 8082 "metrics" true "health" "/healthz" "grace" 40 "command" (list "valxel" "worker") "env" (dict "VALXEL_WORKER_CONCURRENCY" (toString .Values.tool.workerConcurrency)) "resources" .Values.tool.resources.worker) | nindent 4 }}
 ---
 apiVersion: v1
 kind: Service

@@ -190,7 +190,10 @@ burn-rate multipliers as the alert table above:
 
 *Deadline eligibility.* Each queued run and each accepted audit record is counted once, when its
 deadline passes: `in_time` if it started (or was acknowledged by the sink) by then, `late`
-otherwise, including one that never finishes. A late acknowledgement doesn't change its count.
+otherwise, including one that never finishes. A late acknowledgement doesn't change its count. An
+in-time one is counted when it starts or is acknowledged, since nothing after that can change it;
+a late one when its deadline passes first (the watcher's `count_run_deadlines` job and the audit
+relay's sweep), or when it starts or is acknowledged late, whichever comes first.
 `valxel_queue_start_delay_seconds` and `valxel_audit_delivery_seconds` stay as histograms for
 diagnosis. `valxel_queue_overdue` and `valxel_audit_overdue` (over 15 minutes) escalate: any audit
 record overdue pages at once, because a decision that can't be recorded doesn't happen.
