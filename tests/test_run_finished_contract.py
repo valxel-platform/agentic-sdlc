@@ -19,6 +19,7 @@ EVENT = dict(type="run.finished.v1", workspace="ws", product="orders", environme
 def contract():
     cfg = yaml.safe_load((Path(__file__).parents[1] / "config/repos.yaml").read_text())
     path = cfg["defaults"]["contracts"]["contracts/events/run.finished.v1.schema.json"]
+    assert (Path(__file__).parents[1] / "contracts/events/run.finished.v1.schema.json").read_text() == standard_file(path)
     schema = json.loads(standard_file(path))
     Draft202012Validator.check_schema(schema)
     return Draft202012Validator(schema, format_checker=Draft202012Validator.FORMAT_CHECKER)
