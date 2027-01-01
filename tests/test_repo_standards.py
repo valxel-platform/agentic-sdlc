@@ -394,11 +394,12 @@ def test_managed_workflows_that_differ_or_are_missing_come_back_by_pull_request(
     assert gh.files[(lane, branch, ".github/scripts/report.py")] == rs.standard_file("report.py")
     assert "agentic-sdlc" in pr["body"]
     # Once it merges, the repo is on standard again.
+    run_contract = "contracts/run.finished.v1.schema.json"
+    gh.files[(lane, "main", "contracts/events/run.finished.v1.schema.json")] = rs.standard_file(run_contract)
     pr["state"] = "merged"
     gh.files[(lane, "main", ".github/workflows/security.yml")] = rs.standard_file("security.yml")
     gh.files[(lane, "main", ".github/scripts/report.py")] = rs.standard_file("report.py")
     gh.files[(lane, "main", ".github/scripts/conformance.py")] = rs.standard_file("conformance.py")
-    gh.files[(lane, "main", "contracts/events/run.finished.v1.schema.json")] = rs.standard_file("contracts/run.finished.v1.schema.json")
     for name in ("valxel.events.v1", "valxel.flag_cohorts.v1"):
         gh.files[(lane, "main", f"contracts/events/{name}.schema.json")] = rs.standard_file(f"contracts/{name}.schema.json")
     assert not [d for d in rs.reconcile(gh, target(svc, lane), apply=False).drift if d.area == "workflows"]
