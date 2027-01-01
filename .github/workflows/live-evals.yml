@@ -16,9 +16,9 @@ on:
   workflow_dispatch:
     inputs:
       suite:
-        description: "steering: inception and triage cases, this config against the one in use. intake: matching by meaning."
+        description: "steering: inception and triage. discovery: proposed rules and sources. intake: matching by meaning."
         type: choice
-        options: [sign-in, steering, intake]
+        options: [sign-in, steering, discovery, intake]
         default: sign-in
       config_sha:
         description: "The sdlc-config commit to test, all 40 characters"
@@ -98,6 +98,16 @@ jobs:
             python -c 'import anthropic; print(anthropic.Anthropic().messages.create(model="claude-haiku-5-5", max_tokens=5,
               messages=[{"role": "user", "content": "Reply with ok"}]).usage.output_tokens, "tokens: the sign-in works")' \
               | tee -a "$GITHUB_STEP_SUMMARY"
+          elif [ "$SUITE" = discovery ]; then
+            VALXEL_CONFIG_DIR="$PWD/sdlc-config/config" python scripts/discovery_evidence.py --out current.json
+            VALXEL_CONFIG_DIR="$PWD/.candidate/config" python scripts/discovery_evidence.py --out candidate.json
+            jq -n --slurpfile a current.json --slurpfile b candidate.json \
+              '{current: $a[0], candidate: $b[0]}' > result.json
+            echo 'Discovery screening only. Review the proposed rules and sources in result.json.' >> "$GITHUB_STEP_SUMMARY"
+            jq -r 'to_entries[] | .key as $config | .value.cases | to_entries[] |
+              "- " + $config + " / " + .key + " — " +
+              (if .value.failures == [] then "screen passed" else "review required" end)' result.json >> "$GITHUB_STEP_SUMMARY"
+            jq -e '.current.mode == "live" and .candidate.mode == "live" and .candidate.passed' result.json
           elif [ "$SUITE" = intake ]; then
             VALXEL_CONFIG_DIR="$PWD/.candidate/config" \
               python -m evals.knowledge.intake --live --mode names --strict | tee result.json
