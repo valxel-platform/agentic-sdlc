@@ -1,0 +1,121 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.valxel.dev/events/run.finished.v1.schema.json",
+  "x-version": "1.0.0",
+  "title": "run.finished v1",
+  "description": "Deduplicate delivery by workspace, product, environment, component, workload, scheduled window, run_id and attempt. Aggregate by scope and window. Compare timestamps as instants. Coverage cannot exceed window_end and only committed output advances the watermark.",
+  "type": "object",
+  "additionalProperties": false,
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "time": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})$"
+    },
+    "optionalTime": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/time"
+        }
+      ]
+    }
+  },
+  "required": [
+    "type",
+    "workspace",
+    "product",
+    "environment",
+    "component",
+    "workload",
+    "window_start",
+    "window_end",
+    "run_id",
+    "attempt",
+    "manual",
+    "outcome",
+    "covered_through",
+    "watermark"
+  ],
+  "properties": {
+    "type": {
+      "const": "run.finished.v1"
+    },
+    "workspace": {
+      "$ref": "#/$defs/id"
+    },
+    "product": {
+      "$ref": "#/$defs/id"
+    },
+    "environment": {
+      "$ref": "#/$defs/id"
+    },
+    "component": {
+      "$ref": "#/$defs/id"
+    },
+    "workload": {
+      "$ref": "#/$defs/id"
+    },
+    "window_start": {
+      "$ref": "#/$defs/time"
+    },
+    "window_end": {
+      "$ref": "#/$defs/time"
+    },
+    "run_id": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "attempt": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "manual": {
+      "type": "boolean"
+    },
+    "outcome": {
+      "enum": [
+        "succeeded",
+        "failed",
+        "stopped",
+        "dry_run"
+      ]
+    },
+    "covered_through": {
+      "$ref": "#/$defs/optionalTime"
+    },
+    "watermark": {
+      "$ref": "#/$defs/optionalTime"
+    }
+  },
+  "if": {
+    "properties": {
+      "outcome": {
+        "const": "succeeded"
+      }
+    }
+  },
+  "then": {
+    "properties": {
+      "covered_through": {
+        "$ref": "#/$defs/time"
+      }
+    }
+  },
+  "else": {
+    "properties": {
+      "covered_through": {
+        "type": "null"
+      },
+      "watermark": {
+        "type": "null"
+      }
+    }
+  }
+}

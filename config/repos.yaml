@@ -102,6 +102,7 @@ defaults:
   #     the product owns and changes (no file there: nothing checked). The platform never compares a
   #     product's contract with its own, nor keeps a copy of one.
   contracts:
+    contracts/events/run.finished.v1.schema.json: contracts/run.finished.v1.schema.json
     contracts/audit/valxel.audit.v1.schema.json: github:valxel-shared-services/ss-audit-sink/src/audit_sink/valxel.audit.v1.schema.json
     contracts/events/valxel.events.v1.schema.json: contracts/valxel.events.v1.schema.json
     contracts/events/valxel.flag_cohorts.v1.schema.json: contracts/valxel.flag_cohorts.v1.schema.json
