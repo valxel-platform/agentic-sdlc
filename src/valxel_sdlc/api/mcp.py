@@ -27,6 +27,7 @@ from typing import Any
 from urllib.request import Request, build_opener
 
 from ..web.auth import SESSION_COOKIE, AuthConfig, SessionSigner
+from ..web.identity import subject_of
 
 USERINFO_TTL = 300  # seconds a token's verified email is reused for
 
@@ -192,7 +193,8 @@ class PersonVerifier:
             raise NotAPerson("the person's email address isn't verified")
         if str(info.get("sub") or "") != str(claims["sub"]):
             raise NotAPerson("the user pool answered for someone else")
-        person = {"login": email, "email": email, "name": str(info.get("name") or email.split("@", 1)[0]),
+        person = {"login": email, "email": email, "issuer": self.issuer, "subject": subject_of(claims),
+                  "name": str(info.get("name") or email.split("@", 1)[0]),
                   # Approvers sign in again every four hours: counted from this token's sign-in.
                   "signed_in_at": int(claims.get("auth_time") or claims["iat"]),
                   # An access token carries no proof of a passkey: never two factors here.
@@ -442,12 +444,17 @@ def build(app: Any, signer: SessionSigner, verifier: PersonVerifier, resource: s
         return await call("GET", f"/features/{feature_id}/decisions/{interrupt_id}/brief")
 
     @server.tool()
-    async def decide(feature_id: str, interrupt_id: str, decision: str, feedback: str = "") -> dict:
+    async def decide(feature_id: str, interrupt_id: str, decision: str, feedback: str = "",
+                     rule_answers: list[dict] | None = None) -> dict:
         """Decide a gate you are an approver of, as yourself: approve, revise (with feedback) or abort.
 
-        Ask the person first and pass their words as feedback: the decision is recorded as theirs."""
+        Ask the person first and pass their words as feedback: the decision is recorded as theirs. Where the gate has
+        rule_proposals, ask about each, at most three at a time, and pass what they said in rule_answers:
+        [{id, answer: keep|change|drop|unsure, statement (change), who (unsure), checked (true only if they say they
+        read the source and it says this)}]. Never answer one for them."""
         return await call("POST", f"/features/{feature_id}/decisions/{interrupt_id}",
-                          {"decision": decision, "feedback": feedback})
+                          {"decision": decision, "feedback": feedback,
+                           **({"rule_answers": rule_answers} if rule_answers else {})})
 
     @server.tool()
     async def trace(feature_id: str) -> dict:

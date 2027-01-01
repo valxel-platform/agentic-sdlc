@@ -33,6 +33,10 @@ def _discovery(text: str, ctx: dict) -> list[str]:
     cap = section(text, "Capability")
     if "Extends:" not in cap and "New capability:" not in cap:
         out.append("Brief must declare 'Extends: CAP-x' or 'New capability: <why>' (VX-6)")
+    if ctx.get("knowledge"):
+        from ..knowledge.proposals import problems
+
+        out += problems(text, ctx["knowledge"])
     return out + _product_goal(text, ctx)
 
 
@@ -86,7 +90,10 @@ def _spec(text: str, ctx: dict) -> list[str]:
         from ..knowledge.rules import problems
 
         out += problems(text, ctx["knowledge"], ctx["feature_id"])
-    return out
+    from ..knowledge.proposals import unkept
+
+    # What the owner decided is in the brief itself: it holds whether or not the product's record can be read.
+    return out + unkept(text, (ctx.get("parent_texts") or {}).get("OPP", ""))
 
 
 def _instrumentation(text: str, ctx: dict) -> list[str]:
@@ -733,11 +740,29 @@ def _plan(text: str, ctx: dict) -> list[str]:
     for t in tasks:
         if affected and t.get("repo") not in affected:
             out.append(f"{t.get('id')} targets {t.get('repo')}, which is not in the HLD's affected repos")
+    out += _task_components(tasks, ctx)
     out += _screens(tasks, ctx)
     out += _permission_cases(text, tasks, ctx)
     from .. import acceptance
 
     out += acceptance.check_plan(text, {**ctx, "plan_tasks": tasks})
+    return out
+
+
+def _task_components(tasks: list[dict], ctx: dict) -> list[str]:
+    """In a repo with several components, a task says which it is in: its coder is given that one's rules."""
+    pack = ctx.get("knowledge") or {}
+    if not pack.get("selector"):
+        return []
+    from ..knowledge import reach
+    from ..knowledge.selector import records
+
+    out = []
+    for t in tasks:
+        task = {"repos": [str(t.get("repo") or "")], "components": [t["component"]] if t.get("component") else []}
+        scope, why = reach.scope_of(pack, task)
+        if why := why or reach.misplaced(records(pack, task), pack, scope, "coder"):
+            out.append(f"{t.get('id')}: {why}")
     return out
 
 

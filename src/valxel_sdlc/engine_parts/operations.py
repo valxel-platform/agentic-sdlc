@@ -15,32 +15,22 @@ class OperationsMixin:
     """FeatureEngine's operations methods (valxel_sdlc.engine)."""
 
     # --- operations: production signals and incidents --------------------------------------
-    def ingest(self, signals: list[dict], background: bool = False) -> list[str]:
+    def ingest(self, signals: list[dict], background: bool = False, replay: int | None = None) -> list[str]:
         """Attach each signal to the open incident it belongs to (same alert, issue or component),
         or open a new incident for a firing one, paging on-call. Returns the incidents touched.
-        With background, triage runs after this returns (webhooks answer at once)."""
-        import logging
-
+        With background, triage runs after this returns (webhooks answer at once). `replay` is the
+        record a kept finding is placed again from (ops/signals.py retry_unplaced)."""
         from ..ops import correlate, test_triage
-        from ..ops.signals import resolve_product, unmatched_reason
+        from ..ops.signals import page_finding
 
         touched: list[str] = []
-        for sig in signals:
-            product_id, repo = resolve_product(self.services, sig)
-            if not product_id:
-                # Kept, not dropped: a mislabelled alert source shows up in the unmatched list.
-                reason = unmatched_reason(self.services, sig)
-                logging.getLogger(__name__).warning("signal %s matched no product: %s", sig.get("fingerprint"), reason)
-                keep = getattr(self.services.signals, "add_unmatched", None)
-                if callable(keep):
-                    keep(sig, reason)
-                self.bus.publish({"type": "signal.unmatched", "fingerprint": sig.get("fingerprint", "")})
-                continue
+        for sig, product_id, repo in self._placed(signals, replay):
             sig = {**sig, "product_id": product_id, "component": repo or sig.get("component", "")}
             if not test_triage.is_production(sig.get("env")):
                 # Dev, staging, a change set's environment: no incident and no page. The signal goes in
                 # the environment's health record, which the non-production triage reads.
                 test_triage.record(getattr(self, "cluster", None), sig)
+                page_finding(self.services, sig, (product_id,), f"it is in {sig['env']}")
                 continue
             sig = self._with_traces(sig)
             joined, others = "", []
@@ -62,6 +52,8 @@ class OperationsMixin:
                     created = True
                 if iid is None:
                     continue  # a resolution for an incident already closed
+                if replay and not created and sig["status"] == "firing" and not self.started(iid):
+                    created = True  # the last try stopped after storing the signal, before its incident ran
                 self.services.signals.add(iid, product_id, sig)
             for other in others:  # this signal ties them together: one incident
                 self.merge_incidents(other, iid, approver="agent:correlate",
@@ -78,6 +70,33 @@ class OperationsMixin:
                 (self.poke if background else self.poke_now)(iid)  # a resolution may end its recovery wait
             touched.append(iid)
         return list(dict.fromkeys(touched))
+
+    def _placed(self, signals: list[dict], replay: int | None = None) -> list[tuple[dict, str, str]]:
+        """(signal, product_id, repo) for each product each signal is about. One that isn't fully placed
+        is kept, not dropped, and a critical finding pages someone."""
+        import logging
+
+        from ..ops.signals import page_finding, place
+
+        services = self.services
+        out: list[tuple[dict, str, str]] = []
+        for sig in signals:
+            at = place(services, sig)
+            out += at.found
+            kept = None
+            if at.why:
+                logging.getLogger(__name__).warning("signal %s isn't placed: %s", sig.get("fingerprint"), at.why)
+                keep = getattr(services.signals, "add_unmatched", None)
+                if callable(keep):
+                    kept = keep({**sig, **({"unread": list(at.unread)} if at.unread else {})}, at.why)
+            forget = getattr(services.signals, "forget_unmatched", None)
+            if sig.get("status") == "resolved" and callable(forget):
+                forget(sig.get("fingerprint", ""), before=replay or kept)  # what came before it is over
+            if not at.why:
+                continue
+            self.bus.publish({"type": "signal.unmatched", "fingerprint": sig.get("fingerprint", "")})
+            page_finding(services, sig, at.owners, at.why)
+        return out
 
     def _page(self, iid: str, product_id: str, repo: str, sig: dict) -> dict:
         """A new incident: tell on-call (low urgency) if its severity calls for a heads-up while the

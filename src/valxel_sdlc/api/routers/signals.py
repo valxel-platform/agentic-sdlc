@@ -10,9 +10,9 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
+from ... import authz
 from ...web.auth import (
     User,
-    can_decide,
 )
 
 
@@ -156,7 +156,7 @@ def build(ctx: SimpleNamespace) -> APIRouter:
         if case is None:
             raise HTTPException(404, "No such case")
         approvers = agent_evals.deciders(eng().services.snapshot(product_id).product, case)
-        if not can_decide(user, {"approvers": approvers}):
+        if not ctx.approves(user, "eval_case.decide", case_id, approvers, product_id=product_id):
             raise HTTPException(403, "Only the product's eval plan approvers (G4) decide this case; a safety "
                                      "case goes to its security approvers")
         confirm_decider(user, approvers)
@@ -209,7 +209,7 @@ def build(ctx: SimpleNamespace) -> APIRouter:
 
         member_of(user, product_id)
         who = oncall_approvers(eng().services.snapshot(product_id).product)
-        if not can_decide(user, {"approvers": who}):
+        if not ctx.approves(user, "incident.edit", product_id, who, product_id=product_id):
             raise HTTPException(403, "Only the product's on-call can merge or split incidents")
         confirm_decider(user, who)
 
@@ -218,7 +218,8 @@ def build(ctx: SimpleNamespace) -> APIRouter:
         """Signals that matched no product (the last 30 days, newest first), with why: a mislabelled
         alert, an unregistered component. They may come from any product, so only members of the
         platform's org see them."""
-        if not user.member_of(eng().services.settings.platform.org):
+        org = eng().services.settings.platform.org
+        if not ctx.allowed(user, "signals.unmatched", authz.Resource("platform", org), None, user.member_of(org)):
             raise HTTPException(403, "Only members of the platform's organization see unmatched signals")
         rows = eng().unmatched_signals(max(1, min(limit, 500)))
         keep = ("source", "title", "component", "product_id", "severity", "env", "status", "fingerprint", "url",

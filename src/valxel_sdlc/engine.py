@@ -35,6 +35,7 @@ from .events import EventBus
 from .gateway import summarize
 from .graph import build_pipeline
 from .graph.pipeline import normalize
+from .knowledge import proposals
 from .services import Services
 from .waits import WaitChecker
 from .worksync import InMemoryLinkStore, WorkSync
@@ -270,6 +271,14 @@ class FeatureEngine(WatchingMixin, RoadmapMixin, OperationsMixin, CostsMixin, Re
         return (thread_id in self.running or self.cluster.busy(thread_id)
                 or (self.queue is not None and bool(self.queue.queued_among([thread_id]))))
 
+    def saved(self, thread_id: str) -> bool:
+        """Whether the thread has a first checkpoint: a stop no longer loses it."""
+        return bool(self._state(thread_id))
+
+    def started(self, thread_id: str) -> bool:
+        """Whether the thread is saved or about to be, so it isn't started twice."""
+        return self.saved(thread_id) or self.is_running(thread_id)
+
     def busy_among(self, threads: list[str]) -> set[str]:
         out = (self.running & set(threads)) | self.cluster.busy_among(threads)
         return out | (self.queue.queued_among(threads) if self.queue is not None else set())
@@ -425,19 +434,25 @@ class FeatureEngine(WatchingMixin, RoadmapMixin, OperationsMixin, CostsMixin, Re
     def _submit(self, feature_id: str, payload) -> None:
         from .cluster import stamp
 
-        if self.queue is not None:  # a worker runs it; the queue's row says it's running meanwhile
-            if isinstance(payload, dict) and not self._g(feature_id).get_state(self._config(feature_id)).values:
+        # Running from the moment the work is queued, not when a worker picks it up: otherwise a
+        # caller (or a second decision) can see the old state between the two.
+        if self.queue is None:
+            self.running.add(feature_id)
+        try:
+            if isinstance(payload, dict) and not self._state(feature_id):
                 # A new thread: its first state is its first checkpoint, so its page shows it while it
-                # waits, and the worker carries on from there.
+                # waits, a stop before it runs doesn't lose it (engine_parts/recovery.py), and whoever
+                # runs it carries on from there.
                 self._g(feature_id).update_state(self._config(feature_id), payload, as_node="__start__")
                 payload = None
+        except Exception:
+            self.running.discard(feature_id)
+            raise
+        if self.queue is not None:  # a worker runs it; the queue's row says it's running meanwhile
             self.queue.enqueue(feature_id, payload, workspace=self.workspace_of(feature_id) or "")
             self.queued[feature_id] = stamp()
             self.bus.publish({"type": "feature.running", "feature_id": feature_id})
             return
-        # Running from the moment the work is queued, not when a worker picks it up: otherwise a
-        # caller (or a second decision) can see the old state between the two.
-        self.running.add(feature_id)
         self.queued[feature_id] = stamp()  # other replicas see it's queued (engine_parts/recovery.py)
 
         def run():
@@ -520,10 +535,12 @@ class FeatureEngine(WatchingMixin, RoadmapMixin, OperationsMixin, CostsMixin, Re
                background: bool = False, not_duplicate_reason: str = "", initiative_id: str = "",
                track: str = "standard", hotfix: dict | None = None, pilot: bool = False,
                profile: str = "", attachments: tuple[str, list[dict]] | None = None, ui: bool | None = None,
-               eval_seed: dict | None = None) -> str:
+               eval_seed: dict | None = None, enhances: dict | None = None) -> str:
         from . import profiles
         from .duplicates import DuplicateIntent
 
+        if enhances and enhances.get("product_id") != product_id:
+            raise ValueError(f"{enhances.get('id')} isn't in {product_id}")
         seeded = _seed(eval_seed)  # an eval install's seeded case only (ADR 0018); the seed node checks again
 
         # Read and validate the product's governance from its own org, and pin the commits.
@@ -557,6 +574,7 @@ class FeatureEngine(WatchingMixin, RoadmapMixin, OperationsMixin, CostsMixin, Re
                # A share of a product's new features pins its merged governance change first (canary_ref).
                "governance_variant": gov_variant,
                "related_features": similar, "not_duplicate_reason": not_duplicate_reason.strip(),
+               "enhances": dict(enhances or {}),
                "initiative_id": initiative_id, "track": track, "hotfix": dict(hotfix or {}), "pilot": bool(pilot),
                "profile": profile, "profile_note": safe_note, "ship": ship,
                # Whether it changes what people see (UX design and G3 run only then); G2 can change it.
@@ -742,6 +760,7 @@ class FeatureEngine(WatchingMixin, RoadmapMixin, OperationsMixin, CostsMixin, Re
 
             raise InvalidDecision("Accepting a security risk needs a reason")
         self._unread(item, d)
+        proposals.check(item, d)
         asked = self.services.effort.asked_at(feature_id, interrupt_id)
         if asked:  # how long the question waited for a person
             from .pilot import minutes_between
@@ -844,6 +863,7 @@ class FeatureEngine(WatchingMixin, RoadmapMixin, OperationsMixin, CostsMixin, Re
                    "accepted_risk": d["decision"] == "accept_risk", "via": d.get("via"),
                    "separation": d.get("separation"), "rewritten_by": d.get("rewritten_by"),
                    "waiver_reason": d.get("waiver_reason"), "accepted_unread": d.get("accept_unread") or [],
+                   "rule_answers": {k: a["answer"] for k, a in (d.get("rule_answers") or {}).items()},
                    "active_minutes": d.get("active_minutes")}
         self.services.audit.record("gate.decide", actor=str(d.get("approver") or "unknown"),
                                    resource=(kind_of(feature_id), [feature_id]), workspace=self._cached_workspace(feature_id),

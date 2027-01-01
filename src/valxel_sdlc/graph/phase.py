@@ -32,7 +32,7 @@ from ..agents import formats, structured, untrusted
 from ..agent_calls import NO_LESSON_ROLES, call_agent, handoff_text  # noqa: F401  (the core's; patched and read here)
 from ..knowledge import design_knowledge  # the core's; inception reads it too
 from ..knowledge import rules as business
-from ..knowledge.selector import for_agent, keep, read_by, unresolved_reason
+from ..knowledge.selector import for_agent, keep, read_by
 from ..graph_events import event, now  # the core's; kept importable from here
 from ..repo_roles import REPO_ORDER
 from .spec_rules import at_release
@@ -457,6 +457,10 @@ def document_tail(phase: str, ctx: dict, previous: str = "") -> str:
                         + (f"\nThe feature's initiative serves {ctx['initiative_goal']}." if ctx.get("initiative_goal") else ""))
         else:
             tail.append("The product has no goals in roadmap/goals.yaml yet: write '- None: <why>' under Product goal.")
+    if phase == "discovery":
+        from ..knowledge.proposals import guide
+
+        tail.append(guide(ctx.get("knowledge") or {}))
     if ctx.get("feedback"):
         tail.append(f"Human feedback to address: {ctx['feedback']}")
     if ctx.get("prior_findings"):
@@ -1561,7 +1565,7 @@ def make_phase_node(phase: str, services):
                 chosen = for_agent(services, c, role, skills)
                 if chosen is not None and chosen.unresolved:
                     keep(services, chosen, c, phase=phase, role=role, escalated=True)
-                    return stop(unresolved_reason(chosen))
+                    return stop(chosen.why)
         all_tasks = list(ctx["tasks"])
         if phase == "build" and state.get("rerun_repos"):
             # CI failed in some repos: only their tasks go back to the coder, with the failures.

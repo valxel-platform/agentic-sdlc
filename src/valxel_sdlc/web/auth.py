@@ -23,6 +23,8 @@ from typing import Callable
 from urllib.parse import urlencode
 from urllib.request import Request, build_opener
 
+from ..authz import names
+
 SESSION_COOKIE = "valxel_session"
 STATE_COOKIE = "valxel_oauth_state"
 NEXT_COOKIE = "valxel_next"  # the page to return to after sign-in
@@ -30,6 +32,8 @@ SESSION_TTL = 12 * 3600
 # A workspace's admins and approvers sign in again after 4 hours (the sign-in design, A4): their
 # session can approve a release or change who else can.
 PRIVILEGED_TTL = 4 * 3600
+LINK_COOKIE = "valxel_link"  # which account asked to add another way to sign in
+LINK_SIGNIN_S = 900  # and it must have signed in this recently
 OIDC_COOKIE = "valxel_oidc"  # state, nonce and PKCE verifier between the redirect and the callback
 
 # Who may act on an escalation: the approvers of the gate that phase leads to.
@@ -52,20 +56,17 @@ class User:
     # admins and group approvers need it to act (api/app.py).
     strong: bool = True
     signed_in_at: int = 0  # epoch seconds
+    # Which account this is, whatever its login or email become: what a membership is bound to
+    # (valxel_sdlc.workspaces). Empty for dev sign-in.
+    issuer: str = ""
+    subject: str = ""
     # Read from the workspaces on every request, never trusted from the cookie (valxel_sdlc.workspaces):
     groups: list[str] = field(default_factory=list)  # "<workspace>/<group>"
     roles: dict[str, str] = field(default_factory=dict)  # workspace -> role
     products: dict[str, list[str]] = field(default_factory=dict)  # workspace -> its products they may see ([] = all)
 
     def matches(self, approver: str) -> bool:
-        a = approver.strip().lstrip("@").lower()
-        if a.startswith("group:"):  # a workspace's approver group
-            return a[len("group:"):] in {g.lower() for g in self.groups}
-        if a.startswith("idp:"):  # a group in the team's own identity provider, read at sign-in
-            return a in {t.lower() for t in self.teams}
-        if "/" in a:
-            return a in {t.lower() for t in self.teams}
-        return a == self.login.lower()
+        return names(approver, self.login, self.teams, self.groups)
 
     def member_of(self, org: str) -> bool:
         return org.lower() in {o.lower() for o in self.orgs}
@@ -134,7 +135,8 @@ class SessionSigner:
         return payload
 
 
-IDENTITY = ("login", "name", "avatar_url", "orgs", "teams", "email", "idp", "strong", "signed_in_at")  # the cookie's
+IDENTITY = ("login", "name", "avatar_url", "orgs", "teams", "email", "idp", "strong", "signed_in_at",
+            "issuer", "subject")  # the cookie's
 
 
 def session_payload(user: User, sid: str = "") -> dict:
@@ -177,10 +179,20 @@ class AuthConfig:
     oidc_profile: str = ""  # google | entra: a known provider's defaults (web/identity.py OIDC_PROFILES)
     oidc_hosted_domain: str = ""  # google: the Workspace domain whose accounts may sign in
     oidc_tenant: str = ""  # entra: the tenant ID, when VALXEL_OIDC_ISSUER isn't set
+    oidc_workspaces: tuple = ()  # the workspaces this provider vouches for (VALXEL_OIDC_WORKSPACES)
 
     @property
     def oidc_enabled(self) -> bool:
         return bool(self.oidc_issuer and self.oidc_client_id and self.oidc_client_secret)
+
+    @property
+    def confined(self) -> dict[str, frozenset[str]]:
+        """{issuer: the only workspaces it vouches for}. Beside the shared sign-in, one company's
+        provider could otherwise assert another company's addresses, so there it vouches for none
+        until VALXEL_OIDC_WORKSPACES names them."""
+        if not self.oidc_enabled or not (self.oidc_workspaces or self.cognito_enabled):
+            return {}
+        return {self.oidc_issuer.rstrip("/"): frozenset(self.oidc_workspaces)}
 
     @property
     def github_enabled(self) -> bool:
@@ -224,7 +236,9 @@ class AuthConfig:
                                         if a.strip()),
                   oidc_profile=(os.environ.get("VALXEL_OIDC_PROFILE") or "").lower(),
                   oidc_hosted_domain=os.environ.get("VALXEL_OIDC_HOSTED_DOMAIN", "").strip().lower(),
-                  oidc_tenant=os.environ.get("VALXEL_OIDC_TENANT", "").strip().lower())
+                  oidc_tenant=os.environ.get("VALXEL_OIDC_TENANT", "").strip().lower(),
+                  oidc_workspaces=tuple(w.strip() for w in os.environ.get("VALXEL_OIDC_WORKSPACES", "").split(",")
+                                        if w.strip()))
         cfg.apply_profile({k for k in ("VALXEL_OIDC_ISSUER", "VALXEL_OIDC_LABEL", "VALXEL_OIDC_EMAIL_VERIFIED",
                                        "VALXEL_OIDC_GROUPS_CLAIM") if os.environ.get(k)})
         if mode not in ("github", "cognito", "oidc", "dev"):
@@ -349,7 +363,8 @@ class GitHubOAuth:
         except Exception:  # an app installed before user:email was asked for
             email = ""
         return User(login=me["login"], name=me.get("name") or "", avatar_url=me.get("avatar_url") or "",
-                    orgs=orgs, teams=teams, email=(email or "").lower())
+                    orgs=orgs, teams=teams, email=(email or "").lower(),
+                    issuer=self.web if me.get("id") else "", subject=str(me.get("id") or ""))
 
 
 def new_state() -> str:

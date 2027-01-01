@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from ...web.auth import User, can_decide
+from ...web.auth import User
 
 
 def build(ctx: SimpleNamespace) -> APIRouter:
@@ -22,7 +22,7 @@ def _security_approver(ctx: SimpleNamespace, user: User, pid: str) -> None:
 
     ctx.member_of(user, pid)
     security = bg.approvers(ctx.eng(), pid)
-    if not can_decide(user, {"approvers": security}):
+    if not ctx.approves(user, "break_glass.decide", pid, security, product_id=pid):
         raise HTTPException(403, "Only the product's security approvers can do this")
     ctx.confirm_decider(user, security)
 

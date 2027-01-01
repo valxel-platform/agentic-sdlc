@@ -1,0 +1,124 @@
+# The tool's evals against real models, without a staging deployment (docs/evals.md): the committed
+# sample cases only, so no product, customer data or cluster is reachable from here.
+#
+# - Started by hand, from main. The `live-evals` environment asks a person first, and the Claude
+#   Console rule trusts that environment alone: a branch or a pull request gets no model access.
+# - No stored key: the run's GitHub identity is exchanged for a short-lived Claude token. Set the
+#   environment's ANTHROPIC_FEDERATION_RULE_ID, ANTHROPIC_ORGANIZATION_ID, ANTHROPIC_SERVICE_ACCOUNT_ID
+#   and ANTHROPIC_WORKSPACE_ID variables from the Console's "Connect workload" wizard.
+# - The code that runs is main's. `config_sha` picks only the sdlc-config commit under test: a whole
+#   commit, so what the person agrees to is what runs.
+# - First run: the `sign-in` suite, one small call that shows the Console rule matches.
+name: live-evals
+run-name: "live-evals: ${{ inputs.suite }}, sdlc-config ${{ inputs.config_sha }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: "steering: inception and triage. discovery: proposed rules and sources. intake: matching by meaning."
+        type: choice
+        options: [sign-in, steering, discovery, intake]
+        default: sign-in
+      config_sha:
+        description: "The sdlc-config commit to test, all 40 characters"
+        type: string
+        required: true
+
+permissions: {}
+
+concurrency:
+  group: live-evals
+
+jobs:
+  run:
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment: live-evals
+    permissions:
+      contents: read
+      id-token: write  # the GitHub identity exchanged for a Claude token
+    steps:
+      - name: The config is one exact commit
+        env:
+          CONFIG_SHA: ${{ inputs.config_sha }}
+        run: |
+          [[ "$CONFIG_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::config_sha must be a whole commit SHA"; exit 1; }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true  # sdlc-config: the config in use
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: valxel-platform/sdlc-config
+          ref: ${{ inputs.config_sha }}
+          path: .candidate
+          persist-credentials: false
+      - name: What is compared
+        env:
+          SUITE: ${{ inputs.suite }}
+          CONFIG_SHA: ${{ inputs.config_sha }}
+        run: |
+          set -euo pipefail
+          current=$(git -C sdlc-config rev-parse HEAD)
+          [ "$current" = "$(git rev-parse HEAD:sdlc-config)" ]  # what main pins, and so what a release of it runs
+          [ "$(git -C .candidate rev-parse HEAD)" = "$CONFIG_SHA" ]
+          jq -n --arg tool "$(git rev-parse HEAD)" --arg current_config "$current" --arg candidate_config "$CONFIG_SHA" \
+            --arg suite "$SUITE" --arg run "$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT" '$ARGS.named' | tee run.json
+          { echo '```json'; cat run.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.lock && pip install -e ".[live]"
+      - name: Run
+        env:
+          SUITE: ${{ inputs.suite }}
+          ANTHROPIC_FEDERATION_RULE_ID: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
+          ANTHROPIC_ORGANIZATION_ID: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
+          ANTHROPIC_SERVICE_ACCOUNT_ID: ${{ vars.ANTHROPIC_SERVICE_ACCOUNT_ID }}
+          ANTHROPIC_WORKSPACE_ID: ${{ vars.ANTHROPIC_WORKSPACE_ID }}
+        run: |
+          set -euo pipefail
+          for v in ANTHROPIC_FEDERATION_RULE_ID ANTHROPIC_ORGANIZATION_ID ANTHROPIC_SERVICE_ACCOUNT_ID ANTHROPIC_WORKSPACE_ID; do
+            [ -n "${!v}" ] || { echo "::error::Set $v in the live-evals environment's variables"; exit 1; }
+          done
+          export ANTHROPIC_IDENTITY_TOKEN_FILE="$RUNNER_TEMP/identity"
+          identity() {
+            curl -fsS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+              "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=https://api.anthropic.com" | jq -er .value > "$ANTHROPIC_IDENTITY_TOKEN_FILE.new"
+            mv "$ANTHROPIC_IDENTITY_TOKEN_FILE.new" "$ANTHROPIC_IDENTITY_TOKEN_FILE"
+          }
+          umask 077
+          identity
+          # GitHub's token lasts about five minutes, and the client reads the file again at each renewal.
+          while sleep 120; do identity || true; done &
+          trap 'kill %1' EXIT
+          if [ "$SUITE" = sign-in ]; then
+            python -c 'import anthropic; print(anthropic.Anthropic().messages.create(model="claude-haiku-5-5", max_tokens=5,
+              messages=[{"role": "user", "content": "Reply with ok"}]).usage.output_tokens, "tokens: the sign-in works")' \
+              | tee -a "$GITHUB_STEP_SUMMARY"
+          elif [ "$SUITE" = discovery ]; then
+            VALXEL_CONFIG_DIR="$PWD/sdlc-config/config" python scripts/discovery_evidence.py --out current.json
+            VALXEL_CONFIG_DIR="$PWD/.candidate/config" python scripts/discovery_evidence.py --out candidate.json
+            jq -n --slurpfile a current.json --slurpfile b candidate.json \
+              '{current: $a[0], candidate: $b[0]}' > result.json
+            echo 'Discovery screening only. Review the proposed rules and sources in result.json.' >> "$GITHUB_STEP_SUMMARY"
+            jq -r 'to_entries[] | .key as $config | .value.cases | to_entries[] |
+              "- " + $config + " / " + .key + " — " +
+              (if .value.failures == [] then "screen passed" else "review required" end)' result.json >> "$GITHUB_STEP_SUMMARY"
+            jq -e '.current.mode == "live" and .candidate.mode == "live" and .candidate.passed' result.json
+          elif [ "$SUITE" = intake ]; then
+            VALXEL_CONFIG_DIR="$PWD/.candidate/config" \
+              python -m evals.knowledge.intake --live --mode names --strict | tee result.json
+          else
+            python scripts/live_evals.py --candidate .candidate/config --out result.json | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: live-evals-${{ github.run_attempt }}
+          path: |
+            run.json
+            result.json
+          retention-days: 30

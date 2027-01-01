@@ -1691,6 +1691,19 @@ describe("worth knowing and checks sections", () => {
     expect(screen.getByText("Likely the same")).toBeInTheDocument();
   });
 
+  it("says what the creator chose to enhance, not that it is different from it", async () => {
+    const parent = { kind: "capability", id: "CAP-1", title: "Refunds" } as const;
+    renderPanel(
+      gateItem({
+        enhances: parent,
+        not_duplicate_reason: "It enhances CAP-1",
+        related_features: [{ ...parent, status: "live", stage: "", score: 0.9, duplicate: true }],
+      }),
+    );
+    expect(await screen.findByText(/The creator chose to enhance/)).toHaveTextContent("CAP-1 “Refunds”");
+    expect(screen.queryByText(/The creator says it's different/)).not.toBeInTheDocument();
+  });
+
   it("shows the design review against the existing design", async () => {
     renderPanel(
       gateItem({

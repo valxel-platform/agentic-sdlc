@@ -11,6 +11,7 @@ which satisfy the checks.
 from __future__ import annotations
 
 from .. import diary as _diary
+from ..knowledge.proposals import CONTRACT as _PROPOSED
 
 _COMMON = ("Write Markdown. Use exactly these '## ' section headings (other sections may be added) and "
            "write the bullet lines in exactly the forms shown; checks read them by machine.")
@@ -25,6 +26,7 @@ Extends: CAP-<id> (<name>)        or        New capability: <why nothing existin
 - GOAL-<id>: <how this feature moves it>          or          - None: <why no product goal applies>
 ## Success metrics
 - M1: <metric with a number or threshold>
+""" + _PROPOSED + """
 ## Constitution articles
 - VX-<n>""",
     "spec": """# PRD: <title>
@@ -44,11 +46,14 @@ Extends: CAP-<id> (<name>)        or        New capability: <why nothing existin
                              binding on later features. How the system is built is a decision, not a rule)
 - BR-<feature id>-1: <one rule, in one sentence> (AC-1)
     why: <the reason, naming the incident or decision behind it if there is one>
+        every rule under the brief's Agreed rules is here in exactly its words; none under Open or Dropped rules is
 - BR-<feature id>-2: <a rule that replaces one in force> (AC-2). Supersedes BR-<id>
 - Relies on BR-<id>              (a rule in force this feature depends on)
                         (or '- None: <why>')
 ## Terms                       (only words the business uses that the product hasn't defined yet; omit when none)
 - <term>: <meaning>
+    also: <another name people use for it>, <another>        (optional)
+    records: CAP-<id>, BR-<id>                               (optional: existing records it is about)
 ## Instrumentation             (the events that show whether the feature moves the brief's product goal)
 - <event_name> (GOAL-<id>): fires when <what happened>; properties: <property>, <property>
                         lowercase names; properties are categories and numbers, never a person's name,
@@ -255,6 +260,8 @@ customProperties:
 (every task lists the criteria it implements; a task that implements none directly says why in "why";
  "adrs" lists the HLD's decisions the task carries out: its coder and reviewer see only those, its
  criteria and its repo's lines of the HLD;
+ in a repo that holds several components of the product's catalog.yaml, "component" says which one the task is in,
+ as "<org>/<repo>/<part>";
  a web or mobile task (consumer, mobile) lists the UX spec's screens it builds under "screens", and
  together they build every screen)
 ## Traceability

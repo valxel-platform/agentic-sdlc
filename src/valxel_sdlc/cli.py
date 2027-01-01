@@ -324,9 +324,8 @@ def _verify_changes(log=None) -> int:
 
 def _workspaces(args, engine=None) -> int:
     """valxel workspaces owner <ws> --github LOGIN | list: bootstrapping, before anyone can sign in as
-    admin. pause <ws> --reason: a Valxel operator stops a workspace's agents (fix 8)."""
-    from .workspaces import WorkspaceError
-
+    admin. pause <ws> --reason: a Valxel operator stops a workspace's agents (fix 8). confirm <ws>
+    --email --issuer --subject: which account is a member's (S35); list names who still needs it."""
     if engine is None:
         if not _database_url():
             print("Set DATABASE_URL to the tool's database.", file=sys.stderr)
@@ -343,16 +342,35 @@ def _workspaces(args, engine=None) -> int:
         for n in names:
             owners = [m["github_login"] or m["email"] for m in ws.members(n) if m["role"] == "owner"]
             print(f"{n:<28} products: {', '.join(ws.products(n)) or '-':<20} owners: {', '.join(owners) or 'none'}")
+            print("".join(f"  to confirm: {m['email'] or m['github_login']} ({m['role']})\n"
+                          for m in ws.unconfirmed(n)), end="")
         return 0
+    return _name_account(ws, args)
+
+
+def _name_account(ws, args) -> int:
+    """valxel workspaces owner and confirm: whose workspace it is, and which account is theirs."""
+    from .workspaces import WorkspaceError
+
     if not args.workspace or not (args.github or args.email):
-        print("Name the workspace and the owner's --github login or --email.", file=sys.stderr)
+        print("Name the workspace and the person's --github login or --email.", file=sys.stderr)
         return 2
     try:
-        m = ws.bootstrap_owner(args.workspace, {"name": args.name, "github_login": args.github, "email": args.email})
+        if args.action == "confirm":
+            m = ws.confirm(args.workspace, args.email or args.github, args.issuer, args.subject, actor="valxel-cli")
+            done = f"{m['name']} signs in to {args.workspace} with that account, and no other."
+        else:
+            m = ws.bootstrap_owner(args.workspace, {"name": args.name, "github_login": args.github,
+                                                    "email": args.email, "issuer": args.issuer.rstrip("/"),
+                                                    "subject": args.subject})
+            done = f"{m['name']} owns {args.workspace} and is in every approver group."
+            if not args.subject:
+                done += (" Have them sign in: they are shown their account, and "
+                         "`valxel workspaces confirm` lets them in.")
     except WorkspaceError as exc:
         print(str(exc), file=sys.stderr)
         return 1
-    print(f"{m['name']} owns {args.workspace} and is in every approver group.")
+    print(done)
     return 0
     
     
@@ -801,12 +819,15 @@ def _main(argv: list[str] | None = None, *, github=None) -> int:
     lc.add_argument("directory", nargs="?", default="lessons")
     wk = sub.add_parser("workspaces", help="Give a workspace its first owner (an existing deployment's), or list them "
                                            "(DATABASE_URL)")
-    wk.add_argument("action", choices=["owner", "list", "pause"])
+    wk.add_argument("action", choices=["owner", "list", "pause", "confirm"],
+                    help="confirm: say which account is a member's, after checking with them")
     wk.add_argument("workspace", nargs="?", default="")
     wk.add_argument("--reason", default="",
                     help="pause: why (its people see it); resuming is an admin's, in the web app")
-    wk.add_argument("--github", default="", help="The owner's GitHub login")
-    wk.add_argument("--email", default="", help="The owner's email")
+    wk.add_argument("--github", default="", help="The person's GitHub login")
+    wk.add_argument("--email", default="", help="The person's email")
+    wk.add_argument("--issuer", default="", help="confirm, owner: who runs their account, as their sign-in showed it")
+    wk.add_argument("--subject", default="", help="confirm, owner: their account's permanent ID there")
     wk.add_argument("--name", default="")
     us = sub.add_parser("usage", help="How full agents' context gets and where it goes, by week and role (DATABASE_URL)")
     us.add_argument("action", choices=["context"])

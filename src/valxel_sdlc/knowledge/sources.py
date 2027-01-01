@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from typing import Protocol
 
-from . import owners
+from . import owners, proposals
 from .contracts import parse_openapi
 from .record import parse_adr
 from .rules import parse_glossary, parse_rule
@@ -43,6 +43,9 @@ class GovernanceArchitecture:
                 adr = parse_adr(src.read(gov.org, gov.repo, path, sha) or "", path)
                 if adr:
                     adrs.append({**adr, "lane": lane.product_id})
+        # What the owner was asked when the product started: open questions, and rules not wanted.
+        asked = proposals.outcome(src.read(gov.org, gov.repo, f"{base}/brief.md", sha, optional=True) or "",
+                                  "the product's brief")
         rules, terms, unreadable = [], [], []
         for path in src.list(gov.org, gov.repo, "rules", sha):
             if path.endswith((".yaml", ".yml")):
@@ -55,7 +58,8 @@ class GovernanceArchitecture:
         except ValueError as exc:
             unreadable.append({"path": "glossary.yaml", "error": str(exc)})
         return {"repo": gov.full_name, "sha": sha, "overview": overview, "adrs": sorted(adrs, key=lambda a: a["id"]),
-                "rules": sorted(rules, key=lambda r: r["id"]), "terms": terms, "unreadable": unreadable}
+                "rules": sorted(rules, key=lambda r: r["id"]), "terms": terms, "unreadable": unreadable,
+                "asked": asked}
 
     def _components(self, lane) -> list[str] | None:
         """The parts of repos catalog.yaml names, which can own a rule. None when it can't be read."""

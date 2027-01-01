@@ -23,10 +23,11 @@ from typing import Annotated, Any, TypedDict
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
 
+from ..knowledge import proposals
 from ..state import last, merge_dict
 from . import Vision
 from . import setup as setup_mod
-from .run import draft
+from .run import draft, record_of
 from .run import research as research_note
 
 log = logging.getLogger(__name__)
@@ -54,6 +55,7 @@ class InceptionState(TypedDict, total=False):
     roadmap: Annotated[str, last]
     reports: Annotated[dict, merge_dict]  # doc -> the draft's report (status, attempts, findings, checklist, cost)
     feedback: Annotated[dict, merge_dict]  # doc -> what the gate asked to change
+    rule_answers: Annotated[dict, merge_dict]  # the owner's answers to the proposed rules (knowledge/proposals.py)
     status: Annotated[str, last]  # researching | drafting_brief | brief_gate | drafting_plan | product_gate | set_up | dropped
     gate_decisions: Annotated[list[dict], operator.add]
     diagrams: Annotated[list[dict], operator.add]  # the architecture's published diagrams, each version
@@ -177,19 +179,26 @@ def build_inception_graph(services, checkpointer=None):
         rep = (state.get("reports") or {}).get("research")
         preview = state["brief"] + (f"\n\n# The research behind it\n\n_{summary(rep)}_\n\n"
                                     + state["research"].split("\n", 1)[-1] if state.get("research") else "")
-        d = gate(state, "brief", preview, {"docs": ["brief"], "research": summary(rep)})
+        have = record_of(services, Vision(**state["vision"]))
+        asked = proposals.view(state["brief"], have, state.get("rule_answers"), research=state.get("research", ""))
+        d = gate(state, "brief", preview, {"docs": ["brief"], "research": summary(rep), "rule_proposals": asked})
         _label(services, state, ("brief",), d)
         rec = {"gate": "brief", "at": now(), **d}
+        said = d.get("rule_answers") or {}
         if d["decision"] == "revise":
-            return Command(goto="brief", update={"gate_decisions": [rec], "feedback": {"brief": d.get("feedback", "")},
-                                                 "status": "drafting_brief",
+            fb = d.get("feedback", "") + (f"\n\n{proposals.KEEP}" if said else "")
+            return Command(goto="brief", update={"gate_decisions": [rec], "feedback": {"brief": fb},
+                                                 "rule_answers": said, "status": "drafting_brief",
                                                  "events": [event("brief_gate", "revise", d.get("feedback", ""),
                                                                   approver=d.get("approver", ""))]})
         if d["decision"] == "abort":
             return Command(goto=END, update={"gate_decisions": [rec], "status": "dropped",
                                              "events": [event("brief_gate", "dropped", d.get("feedback", ""),
                                                               approver=d.get("approver", ""))]})
-        return Command(goto="plan", update={"gate_decisions": [rec], "status": "drafting_plan",
+        # What the owner answered goes into the brief, so the architecture and the product gate read it.
+        text = proposals.settle(state["brief"], {**(state.get("rule_answers") or {}), **said}, brief=True,
+                                research=state.get("research", ""))
+        return Command(goto="plan", update={"gate_decisions": [rec], "status": "drafting_plan", "brief": text,
                                             "events": [event("brief_gate", "approved", approver=d.get("approver", ""))]})
 
     def plan(state: InceptionState) -> dict:

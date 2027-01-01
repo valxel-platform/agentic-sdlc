@@ -382,7 +382,11 @@ export interface PendingItem {
   design_review?: DesignReview | null;
   knowledge?: KnowledgeShown | null;
   rules?: SpecRules | null;
+  /** G1 and the brief gate: rules the agents propose, for the owner to answer. */
+  rule_proposals?: RuleProposals | null;
   related_features?: SimilarItem[];
+  /** What the creator chose to enhance. */
+  enhances?: Enhanced;
   kind?: "feature" | "initiative" | "release";
   initiative?: InitiativeDraft;
   roadmap_fit?: RoadmapFit | null;
@@ -846,10 +850,52 @@ export interface RuleRef {
   note: string;
 }
 /** The business rules a spec sets, for the person whose approval approves them. */
+/** One rule nobody has said yet, with why it matters and where it comes from. */
+export interface RuleProposal {
+  id: string;
+  key: string;
+  area: string;
+  impact: "high" | "normal";
+  statement: string;
+  why: string;
+  source: string;
+  kind: string;
+  ask: string;
+  conflicts: { id: string; statement: string }[];
+  /** Somebody else requires it (a regulation, a network), so its source has to be checked. */
+  outside: boolean;
+  /** The research passages it cites. Empty: the tool couldn't read what it says. */
+  support: { id: string; claim: string; confidence: string; url: string }[];
+  /** Passages it cites that aren't in the research with a source that can be opened. */
+  lost: string[];
+  /** Still open: who was asked. */
+  who: string;
+  answered: { answer: RuleAnswer["answer"]; by: string; statement?: string; who?: string } | null;
+}
+export interface RuleProposals {
+  rows: RuleProposal[];
+  open: { statement: string; from: string; who: string }[];
+  /** Costly ones nobody has answered: approving needs an answer to each. */
+  must_answer: string[];
+  /** The spec's gate, asking about what G1 left open. */
+  late: boolean;
+}
+export interface RuleAnswer {
+  id: string;
+  answer: "keep" | "change" | "drop" | "unsure";
+  /** change: the rule in the person's words. */
+  statement?: string;
+  /** unsure: who should decide it. */
+  who?: string;
+  /** keep or change: the person read the source, and it says this. */
+  checked?: boolean;
+}
 export interface SpecRules {
+  /** Discovery was skipped, so nobody looked for the rules nobody had said. */
+  not_proposed?: boolean;
   new: { id: string; statement: string; why: string; criteria: string[]; supersedes: RuleRef[] }[];
   relies_on: RuleRef[];
-  terms: { term: string; meaning: string }[];
+  terms: { term: string; meaning: string; aliases?: string[]; records?: string[] }[];
   none: string;
   /** Rules in force closest to the request that the spec doesn't mention. */
   closest: RuleRef[];
@@ -867,6 +913,8 @@ export interface KnowledgeShown {
   /** Unread sources of what binds the design: approving needs `accept_unread`. */
   must_accept?: string[];
   left_out: { kind: string; id: string }[];
+  /** Not given to these agents on purpose: about other components, or not for their role. */
+  outside?: { kind: string; id: string }[];
   unread: string[];
 }
 export interface RuleOwner {
@@ -1629,7 +1677,12 @@ export interface SimilarItem {
   stage: string;
   score: number;
   duplicate: boolean;
+  /** Matched by meaning: the request is the same as this, or adds to it, and why. */
+  relation?: "same" | "extends";
+  reason?: string;
+  product_id?: string;
 }
+export type Enhanced = Partial<Pick<SimilarItem, "id" | "kind" | "title" | "product_id" | "relation">>;
 export interface Draft {
   product_id: string;
   title: string;
@@ -1639,6 +1692,10 @@ export interface Draft {
   related_capability: string;
   similar: SimilarItem[];
   not_duplicate_reason: string;
+  /** The existing work the person said this enhances. */
+  enhances?: Enhanced;
+  /** How it was compared with what exists; `note` says when something may have been missed. */
+  match?: { mode?: "embeddings" | "names" | "words"; note?: string };
   // The intent changes what people see: the experience round applies, and its brief.
   ui: boolean;
   experience: Partial<Record<ExperienceKey, string>>;
@@ -2131,6 +2188,7 @@ export const api = {
     }>("GET", "/auth/config"),
   devLogin: (login: string, teams: string[], orgs: string[], email = "") =>
     request<Me>("POST", "/auth/dev-login", { login, teams, orgs, email }),
+  linkSignIn: () => request<{ ok: boolean }>("POST", "/auth/link", {}),
   logout: () => request<{ ok: boolean }>("POST", "/auth/logout", {}),
   logoutEverywhere: () => request<{ ok: boolean }>("POST", "/auth/logout-everywhere", {}),
   me: () => request<Me>("GET", "/me"),

@@ -27,6 +27,47 @@ const EXTRA_GATES: Record<string, string> = {
 };
 const gateName = (g: string) => GATES[g]?.name ?? EXTRA_GATES[g] ?? g;
 const isAdmin = (r?: Role) => r === "owner" || r === "admin";
+/** Another account of theirs (a passkey beside Google, say) that should sign them in too. */
+function AddSignIn() {
+  const [ways, setWays] = useState<{ id: string; label: string }[] | null>(null);
+  const [err, setErr] = useState("");
+  const start = async () => {
+    setErr("");
+    try {
+      await api.linkSignIn();
+      const found = (await api.authConfig()).providers ?? [];
+      setWays(
+        found.some((p) => p.id === "email") ? [...found, { id: "passkey", label: "Use a passkey" }] : found,
+      );
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+  };
+  if (!ways)
+    return (
+      <div>
+        <button type="button" className="linkish small" onClick={() => void start()}>
+          Add another way to sign in
+        </button>
+        {err && (
+          <p className="error-note small" role="alert">
+            {err}
+          </p>
+        )}
+      </div>
+    );
+  return (
+    <div className="small">
+      <p>Within 10 minutes, sign in the other way, with the same address:</p>
+      {ways.map((p) => (
+        <a key={p.id} className="linkish" href={`/api/auth/login?provider=${p.id}&next=%2Fworkspaces`}>
+          {p.label}
+        </a>
+      ))}
+    </div>
+  );
+}
+
 const who = (m: Member) => [m.email, m.github_login && `@${m.github_login}`].filter(Boolean).join(" · ");
 
 /** The workspaces you belong to, and a new one (you become its owner). */
@@ -296,6 +337,7 @@ function People({ w, me, admin, run }: { w: WorkspaceView; me: Me; admin: boolea
                           {who(m)}
                           {m.github_id ? " · GitHub linked" : ""}
                         </div>
+                        {self && <AddSignIn />}
                         {self && !m.github_id && (
                           // Approvals in GitHub (AWS permission changes) count only from a linked account.
                           <a className="small" href="/api/me/github/link">

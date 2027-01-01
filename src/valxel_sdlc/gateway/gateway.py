@@ -6,6 +6,7 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from typing import Any
 
 from ..config import Settings
 from .ledger import Ledger, UsageRecord
@@ -113,6 +114,20 @@ class ModelGateway:
         resp = self._provider_for(role.provider).complete(req)
         return self._record(tags, role.runtime, role.provider, role.model, role.ttl, layers, resp,
                             duration_s=time.monotonic() - started)
+
+    def embed(self, tags: CallTags, texts: list[str]) -> list[list[float]]:
+        """One vector for each text, in order: priced, recorded and held to the data class as every other call."""
+        role = self.settings.role(tags.role)
+        if not self.allowed(role.provider, tags.data_class):
+            raise PolicyViolation(f"{tags.data_class} data may not be sent to provider {role.provider!r} "
+                                  f"(role {tags.role}, product {tags.product_id})")
+        started = time.monotonic()
+        provider: Any = self._provider_for(role.provider)  # not every provider has embeddings
+        vectors, resp = provider.embed(role.model, texts)
+        nothing = PromptLayers("", "", "", "", "", "")
+        self._record(tags, role.runtime, role.provider, role.model, role.ttl, nothing, resp,
+                     duration_s=time.monotonic() - started)
+        return vectors
 
     def record_external(
         self, tags: CallTags, *, runtime: str, model: str, layers: PromptLayers, response: ModelResponse,

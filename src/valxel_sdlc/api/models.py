@@ -211,6 +211,15 @@ class AlertVerdict(BaseModel):
     verdict: str = Field(pattern="^(useful|noise|missed)$")
 
 
+class RuleAnswer(BaseModel):
+    """The owner's answer to one proposed rule (knowledge/proposals.py). Nothing is assumed for one left out."""
+    id: str = Field(min_length=2, max_length=10, description="The proposal's id, e.g. R1")
+    answer: str = Field(pattern="^(keep|change|drop|unsure)$")
+    statement: str = Field("", max_length=600, description="change: the rule in the owner's words")
+    who: str = Field("", max_length=200, description="unsure: who should decide it")
+    checked: bool = Field(False, description="keep or change: the owner read the source and it says this")
+
+
 class DecisionIn(BaseModel):
     decision: str = Field(examples=["approve", "revise", "takeover", "handback", "resolved", "retry", "abort"])
     feedback: str = ""
@@ -235,6 +244,8 @@ class DecisionIn(BaseModel):
     accept_unread: bool = Field(False, description="Approve although the rules, decisions or API contracts that bind "
                                 "the work couldn't be read (the gate's knowledge.must_accept and "
                                 "rules.must_accept name them). Recorded.")
+    rule_answers: list[RuleAnswer] | None = Field(default=None, max_length=50, description="G1 and the brief gate: the "
+                                                  "owner's answers to the proposed rules (the gate's rule_proposals)")
     retire: list[str] | None = Field(default=None, description="Initiative reviews, stop: the proposed features to "
                                      "retire (each opens a retire intent)")
     review_by: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$",

@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import functools
 import logging
 from types import SimpleNamespace
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse
 
+from ... import authz
 from ...duplicates import DuplicateIntent
 from ...gateway import PolicyViolation
 from ...governance import GovernanceError
@@ -27,12 +29,16 @@ def build(ctx: SimpleNamespace) -> APIRouter:
     eng = ctx.eng
     current_user = ctx.current_user
     lanes_for = ctx.lanes_for
+    sees, approves = ctx.sees, ctx.approves
     founder_of = ctx.founder_of
 
     # --- intake chat ---
+    def agent(user: User) -> IntakeAgent:
+        return IntakeAgent(eng().services, functools.cache(lambda p: sees(user, p)))
+
     def intake_session(sid: str, user: User):
-        try:
-            return stores["intakes"].get(sid, user.login)
+        try:  # without what the person may no longer see
+            return agent(user).current(stores["intakes"].get(sid, user.login))
         except KeyError as exc:
             raise HTTPException(404, str(exc)) from exc
 
@@ -42,7 +48,9 @@ def build(ctx: SimpleNamespace) -> APIRouter:
         ws = (body.workspace if body else "") or ""
         if ws:  # a self-serve workspace's admin starts its (first) product
             founder_of(user, ws)
-        elif not lanes:
+        elif not ctx.allowed(user, "intake.start", authz.Resource("intake", "new"),
+                             {"products": [ctx.product_facts(p) for p in eng().services.settings.registry]},
+                             bool(lanes)):
             raise HTTPException(403, "You aren't a member of any product organization")
         starters = list((eng().services.settings.inception or {}).get("starters") or [])
         s = stores["intakes"].create(user.login, lanes, starter=bool(ws) or can_decide(user, {"approvers": starters}),
@@ -55,7 +63,8 @@ def build(ctx: SimpleNamespace) -> APIRouter:
 
     @api.get("/intake")
     def intake_list(user: User = Depends(current_user)) -> list[dict]:
-        return [s.to_dict() for s in stores["intakes"].list(user.login)]
+        mine = agent(user)
+        return [mine.current(s).to_dict() for s in stores["intakes"].list(user.login)]
 
     @api.get("/intake/{sid}")
     def intake_get(sid: str, user: User = Depends(current_user)) -> dict:
@@ -65,18 +74,22 @@ def build(ctx: SimpleNamespace) -> APIRouter:
     def intake_message(sid: str, body: MessageIn, user: User = Depends(current_user)) -> dict:
         s = intake_session(sid, user)
         try:
-            IntakeAgent(eng().services).respond(s, body.text)
+            agent(user).respond(s, body.text)
         except PolicyViolation as exc:
             raise HTTPException(403, str(exc)) from exc
         finally:
-            stores["intakes"].save(s)
+            if not s.feature_id:  # a submitted one isn't changed, and may be a copy with parts left out
+                stores["intakes"].save(s)
         return s.to_dict()
 
     @api.patch("/intake/{sid}/draft")
     def intake_draft(sid: str, body: DraftIn, user: User = Depends(current_user)) -> dict:
         s = intake_session(sid, user)
+        if body.product_id:  # today: the products they saw when the chat began
+            resource, facts = ctx.product_facts(body.product_id)
+            ctx.allowed(user, "product.see", resource, facts, body.product_id in s.lanes)
         try:
-            IntakeAgent(eng().services).update_draft(s, body.model_dump(exclude_none=True))
+            agent(user).update_draft(s, body.model_dump(exclude_none=True))
         except PermissionError as exc:
             raise HTTPException(403, str(exc)) from exc
         except ValueError as exc:
@@ -151,7 +164,7 @@ def build(ctx: SimpleNamespace) -> APIRouter:
             raise HTTPException(404, str(exc)) from exc
         if not state:
             raise HTTPException(404, f"No feature {feature_id}")
-        if state.get("product_id") not in lanes_for(user):
+        if not sees(user, state.get("product_id")):
             raise HTTPException(403, f"You aren't a member of {state.get('product_id')}'s organization")
         meta = next((a for a in state.get("attachments") or [] if a["id"] == aid), None)
         if meta is None:
@@ -178,7 +191,7 @@ def build(ctx: SimpleNamespace) -> APIRouter:
         measure = "" if d.success_metric == AGENT_PROPOSES else d.success_metric
         try:
             if d.size == "initiative":
-                if d.product_id not in lanes_for(user):
+                if not sees(user, d.product_id):
                     raise HTTPException(403, f"You aren't a member of {d.product_id}'s organization")
                 s.feature_id = eng().create_initiative(
                     product_id=d.product_id, title=d.title, request=d.request(), measure=measure,
@@ -191,7 +204,7 @@ def build(ctx: SimpleNamespace) -> APIRouter:
                 starters = list((eng().services.settings.inception or {}).get("starters") or [])
                 if s.workspace:
                     founder_of(user, s.workspace)
-                elif not can_decide(user, {"approvers": starters}):
+                elif not approves(user, "inception.start", s.id, starters):
                     raise HTTPException(403, f"Only {', '.join(starters) or 'the inception starters'} can start a product")
                 from ...intake import installation_cloud
 
@@ -227,20 +240,28 @@ def build(ctx: SimpleNamespace) -> APIRouter:
             raise HTTPException(422, f"Still needed: {', '.join(s.draft.missing())}")
         if s.draft.size in ("initiative", "product"):
             return submit_sized(s, user)
-        if s.draft.product_id not in lanes_for(user):
+        if not sees(user, s.draft.product_id):
             raise HTTPException(403, f"You aren't a member of {s.draft.product_id}'s organization")
+        compared = s.compared
+        if (asked := agent(user).recheck(s)) and s.compared != compared:  # not the comparison they answered
+            s.messages.append({"role": "agent", "text": asked, "at": s.messages[-1]["at"], "options": list(s.options)[:4]})
+            stores["intakes"].save(s)
+            raise HTTPException(409, {"message": "What already exists was compared again. Answer in the chat first.",
+                                      "similar": s.draft.similar})
         if s.duplicate:
             raise HTTPException(409, {"message": "This looks like an existing feature. Add to it, or say how this one is "
                                       "different.", "similar": s.draft.similar})
         try:
             s.feature_id = eng().create(product_id=s.draft.product_id, title=s.draft.title,
                                         description=s.draft.description(), created_by=user.login, background=True,
-                                        not_duplicate_reason=s.draft.not_duplicate_reason, pilot=bool(body and body.pilot),
+                                        not_duplicate_reason=s.draft.not_duplicate_reason or (
+                                            f"It enhances {s.draft.enhances['id']}" if s.draft.enhances else ""),
+                                        enhances=s.draft.enhances or None, pilot=bool(body and body.pilot),
                                         profile=(body.profile if body else ""),
                                         attachments=(s.id, list(s.attachments)),
                                         ui=s.draft.ui if s.ui_checked else None)
         except DuplicateIntent as exc:  # a matching feature appeared since the check
-            s.draft.similar, s.overlap_checked = exc.matches, True
+            s.draft.similar = [{**m, "product_id": s.draft.product_id} for m in exc.matches]
             stores["intakes"].save(s)
             raise HTTPException(409, {"message": str(exc), "similar": exc.matches}) from exc
         except GovernanceError as exc:

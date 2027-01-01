@@ -6,11 +6,14 @@ import logging
 import os
 from dataclasses import asdict
 from types import SimpleNamespace
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response, RedirectResponse
 
+from ... import authz
 from ...web.auth import (
+    LINK_SIGNIN_S,
     User,
 )
 from ..context import CONNECT_COOKIE
@@ -63,7 +66,8 @@ def build(ctx: SimpleNamespace) -> APIRouter:
             raise HTTPException(400, f"The {body.plan} plan isn't offered")
         return ws_call(wsx().create, body.id, name=body.name, actor=user.login, plan=body.plan,
                        owner={"name": user.name or user.login, "email": user.email,
-                              "github_login": user.login if user.idp == "github" else ""},
+                              "github_login": user.login if user.idp == "github" else "",
+                              "issuer": user.issuer, "subject": user.subject},
                        self_serve=True)
 
     @api.get("/plans")
@@ -92,7 +96,8 @@ def build(ctx: SimpleNamespace) -> APIRouter:
         """Owners move a workspace between the offered paid plans (none are offered by default)."""
         from ...billing import offered
 
-        if role_in(user, workspace) != "owner":
+        if not ctx.allowed(user, "workspace.plan", authz.Resource("workspace", workspace, workspace), None,
+                           role_in(user, workspace) == "owner"):
             raise HTTPException(403, f"Only {workspace}'s owners change its plan")
         if body.plan not in offered():
             raise HTTPException(400, f"The {body.plan} plan isn't offered")
@@ -107,7 +112,6 @@ def build(ctx: SimpleNamespace) -> APIRouter:
         """Stop the tool's agents in the workspace and keep them stopped: no new session, running
         ones end within seconds, gate decisions wait. People keep reading. Any admin, from any
         sign-in (or their assistant with the decide scope): stopping should never be hard."""
-        from ... import authz
         from ...workspaces import rank
 
         today = rank(role_in(user, workspace)) >= rank("admin")
@@ -127,7 +131,6 @@ def build(ctx: SimpleNamespace) -> APIRouter:
         """Let the workspace's agents run again: an admin who signed in within the last hour, with a reason."""
         import time as _time
 
-        from ... import authz
         from ...workspaces import rank
 
         recent = user.idp != "mcp" and _time.time() - (user.signed_in_at or 0) <= RESUME_SIGNIN_S
@@ -159,7 +162,8 @@ def build(ctx: SimpleNamespace) -> APIRouter:
         from ...cloud import onboarding
         from ...intake import installation_cloud
 
-        if workspace not in user.roles:
+        if not ctx.allowed(user, "workspace.see", authz.Resource("workspace", workspace, workspace), None,
+                           workspace in user.roles):
             raise HTTPException(403, f"You're not a member of {workspace}")
         cloud = installation_cloud()
         got = onboarding.shared_accounts(wsx().get(workspace) or {})
@@ -205,7 +209,8 @@ def build(ctx: SimpleNamespace) -> APIRouter:
 
     @api.post("/workspaces/{workspace}/join/{token}")
     def join_workspace(workspace: str, token: str, user: User = Depends(current_user)) -> dict:
-        return ws_call(wsx().accept, workspace, token, login=user.login, email=user.email)
+        return ws_call(wsx().accept, workspace, token, login=user.login, email=user.email,
+                       issuer=user.issuer, subject=user.subject)
 
     @api.patch("/workspaces/{workspace}/members/{member_id}")
     def update_member(workspace: str, member_id: str, body: MemberUpdate, user: User = Depends(current_user)) -> dict:
@@ -309,6 +314,10 @@ def build(ctx: SimpleNamespace) -> APIRouter:
         c = conns()
         if c.github is None:
             raise HTTPException(409, "Linking GitHub isn't set up on this Valxel")
+        if user.idp != "dev" and _time.time() - (user.signed_in_at or 0) > LINK_SIGNIN_S:
+            # A linked GitHub account signs them in too.
+            return RedirectResponse("/workspaces?error=" + quote("Sign out and in again first: linking GitHub needs a "
+                                                                 "sign-in from the last 15 minutes"), status_code=302)
         state = signer.dumps({"link": user.login, "n": _secrets.token_urlsafe(8), "exp": int(_time.time()) + 900})
         back = str(request.url_for("linked_github"))
         try:
@@ -334,7 +343,8 @@ def build(ctx: SimpleNamespace) -> APIRouter:
             if user.idp == "github" and got["login"].lower() != user.login.lower():
                 raise WorkspaceError(f"You signed in to Valxel as {user.login} on GitHub: link that account, "
                                      f"not {got['login']}")
-            wsx().link_github(login=user.login, email=user.email, github_login=got["login"], github_id=got["id"])
+            wsx().link_github(login=user.login, email=user.email, github_login=got["login"], github_id=got["id"],
+                              issuer=user.issuer, subject=user.subject)
         except (ConnectionError_, WorkspaceError) as exc:
             return RedirectResponse("/workspaces?error=" + q(str(exc)), status_code=302)
         return RedirectResponse("/workspaces?note=" + q(f"Linked your GitHub account {got['login']}"), status_code=302)

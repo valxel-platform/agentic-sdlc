@@ -13,6 +13,7 @@ from fastapi import HTTPException, Request
 from .. import authz
 from ..engine import FeatureEngine
 from ..intake import IntakeStore
+from ..workspaces import IdentityRefused
 from ..web.auth import (
     SESSION_COOKIE,
     PRIVILEGED_TTL,
@@ -50,10 +51,16 @@ def make_context(engine: FeatureEngine | None, auth: AuthConfig | None, oauth: G
     def with_memberships(user: User) -> User:
         """The person's workspaces, roles and groups, read now (valxel_sdlc.workspaces): a member
         removed or suspended loses them on their next request, whatever their cookie says."""
-        ws = eng().services.workspaces
+        ws: Any = eng().services.workspaces
         if ws is None:
             return user
-        mine = ws.memberships(user.login, user.email)
+        ws.confined = auth.confined
+        if auth.mode != "dev" and not user.issuer:  # a session from before accounts were kept
+            raise HTTPException(401, "Sign in again to continue")
+        try:
+            mine = ws.memberships(user.login, user.email, user.issuer, user.subject)
+        except IdentityRefused as exc:
+            raise HTTPException(401, str(exc), headers={"Cache-Control": "no-store"}) from exc
         user.roles = {m["workspace"]: m["role"] for m in mine}
         user.products = {m["workspace"]: list(m.get("products") or []) for m in mine}
         user.groups = ws.groups_of({m["id"] for m in mine}, set(user.roles))
@@ -70,7 +77,10 @@ def make_context(engine: FeatureEngine | None, auth: AuthConfig | None, oauth: G
     def signed_in(request: Request) -> User | None:
         """Who sent this request, with their memberships, or None: no checks beyond the session."""
         user = user_from_payload(session(request))
-        return with_memberships(user) if user is not None else None
+        try:
+            return with_memberships(user) if user is not None else None
+        except HTTPException:  # another account with a member's address: nobody
+            return None
 
     def current_user(request: Request) -> User:
         user = user_from_payload(session(request))
@@ -214,10 +224,32 @@ def make_context(engine: FeatureEngine | None, auth: AuthConfig | None, oauth: G
             raise HTTPException(404, "Workspaces are off")
         return ws
 
+    def allowed(user: User, action: str, resource: authz.Resource, context: dict | None, today: bool) -> bool:
+        """Today's answer. The action's rule runs beside it, and a disagreement is recorded (ADR 0015, stage 2)."""
+        authz.shadow(action, authz.Subject.of(user), resource, context, today)
+        return today
+
+    def product_facts(product_id: str) -> tuple[authz.Resource, dict]:
+        """The product as a rule sees it: its workspace and the GitHub org that owns it."""
+        e = eng().services.settings.registry.get(product_id)
+        return (authz.Resource("product", str(product_id or ""), e.workspace if e else ""),
+                {"registered": e is not None, "org": e.governance.org if e else "", "open": auth.mode == "dev"})
+
+    def sees(user: User, product_id: str, action: str = "product.see") -> bool:
+        resource, facts = product_facts(product_id)
+        return allowed(user, action, resource, facts, product_id in lanes_for(user))
+
+    def approves(user: User, action: str, thing: str, approvers: list[str], *, product_id: str = "",
+                 created_by: str | None = None) -> bool:
+        """One of `approvers`, or the person who asked for it where the caller passes `created_by`."""
+        today = (created_by is not None and created_by == user.login) or can_decide(user, {"approvers": approvers})
+        resource = authz.Resource(action.split(".", 1)[0], thing, product_facts(product_id)[0].workspace)
+        return allowed(user, action, resource, {"approvers": approvers, "created_by": created_by}, today)
+
     def member_of(user: User, product_id: str) -> None:
-        if product_id not in lanes_for(user):
+        if not sees(user, product_id):
             if product_id not in eng().services.settings.registry:
                 raise HTTPException(404, f"Unknown product {product_id}")
             raise HTTPException(403, f"You aren't a member of {product_id}'s organization")
 
-    return SimpleNamespace(state=state, auth=auth, signer=signer, oauth=oauth, stores=stores, eng=eng, with_memberships=with_memberships, signed_in=signed_in, session=session, confirm_decider=confirm_decider, current_user=current_user, lanes_for=lanes_for, role_in=role_in, may_start=may_start, founder_of=founder_of, admin_of=admin_of, decorate=decorate, local_path=local_path, independent_review=independent_review, wsx=wsx, member_of=member_of)
+    return SimpleNamespace(state=state, auth=auth, signer=signer, oauth=oauth, stores=stores, eng=eng, with_memberships=with_memberships, signed_in=signed_in, session=session, confirm_decider=confirm_decider, current_user=current_user, lanes_for=lanes_for, role_in=role_in, may_start=may_start, founder_of=founder_of, admin_of=admin_of, decorate=decorate, local_path=local_path, independent_review=independent_review, wsx=wsx, member_of=member_of, allowed=allowed, product_facts=product_facts, sees=sees, approves=approves)

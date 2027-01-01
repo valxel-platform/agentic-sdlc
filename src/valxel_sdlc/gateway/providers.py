@@ -236,25 +236,40 @@ class OpenAICompatibleProvider:
         import httpx  # lazy: live mode only
 
         self.name = name
-        self._url = base_url.rstrip("/") + "/chat/completions"
+        self._base = base_url.rstrip("/")
         self._headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
         self._client = client or httpx.Client(timeout=timeout_s)
 
-    def complete(self, req: ModelRequest) -> ModelResponse:
+    def _post(self, path: str, body: dict) -> dict:
         import httpx
 
-        lay = req.layers.layers()
-        system = "\n\n".join(lay[k] for k in ("L1", "L2", "L3", "L4", "L5") if lay[k])
-        body = {"model": req.model.split("/", 1)[-1], "max_completion_tokens": req.max_tokens,
-                "messages": [{"role": "system", "content": system}, {"role": "user", "content": _openai_content(req)}]}
         try:
-            r = self._client.post(self._url, json=body, headers=self._headers)
+            r = self._client.post(self._base + path, json=body, headers=self._headers)
         except httpx.TransportError as exc:  # connection refused, reset, timed out
             raise ProviderUnavailable(f"{self.name}: {exc}") from exc
         if r.status_code in (429, 500, 502, 503, 504):
             raise ProviderUnavailable(f"{self.name}: HTTP {r.status_code}: {r.text[:200]}")
         r.raise_for_status()
-        data = r.json()
+        return r.json()
+
+    def embed(self, model: str, texts: list[str], batch: int = 128) -> tuple[list[list[float]], ModelResponse]:
+        out: list[list[float]] = []
+        used = 0
+        for at in range(0, len(texts), batch):
+            part = texts[at:at + batch]
+            data = self._post("/embeddings", {"model": model.split("/", 1)[-1], "input": part})
+            rows = {int(d["index"]): d["embedding"] for d in data["data"]}
+            out += [rows[i] for i in range(len(part))]
+            used += int((data.get("usage") or {}).get("prompt_tokens") or 0)
+        return out, ModelResponse(text="", input_tokens=used, cache_creation_input_tokens=0,
+                                  cache_read_input_tokens=0, output_tokens=0)
+
+    def complete(self, req: ModelRequest) -> ModelResponse:
+        lay = req.layers.layers()
+        system = "\n\n".join(lay[k] for k in ("L1", "L2", "L3", "L4", "L5") if lay[k])
+        body = {"model": req.model.split("/", 1)[-1], "max_completion_tokens": req.max_tokens,
+                "messages": [{"role": "system", "content": system}, {"role": "user", "content": _openai_content(req)}]}
+        data = self._post("/chat/completions", body)
         text = "".join((c.get("message") or {}).get("content") or "" for c in data.get("choices") or [])
         u = data.get("usage") or {}
         cached = int((u.get("prompt_tokens_details") or {}).get("cached_tokens") or 0)

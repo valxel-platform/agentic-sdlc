@@ -51,6 +51,7 @@ auth:
     label: Sign in with your company account
     groupsClaim: ""                 # e.g. groups: each becomes an approver, idp:<group>
     emailVerified: claim            # claim | issuer (Entra ID sends no email_verified; trust only your own tenant)
+    workspaces: []                  # the workspaces it may sign people in to; needed beside Cognito, else all
     stepUpAcr: ""                   # acr_values asked for when someone must sign in again with two factors
     strongAcr: []                   # acr values that mean two factors (amr mfa, hwk or swk always do)
 

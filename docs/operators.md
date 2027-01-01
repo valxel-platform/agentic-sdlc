@@ -126,6 +126,26 @@ a verified email signs anyone in. Entra ID sends no `email_verified`: set
 `VALXEL_OIDC_EMAIL_VERIFIED=issuer` only when the issuer is the team's own single tenant, so every
 address in it is one the team controls.
 
+**Whose account it is.** A person is a member through their account (its issuer and permanent ID), not
+their email or GitHub login: those can pass to someone else. Accepting an invitation records the
+account. Any other account with that address is refused, for MCP and A2A assistants too.
+
+- **Upgrading: members from before this can't sign in until they are confirmed.** Someone who had linked
+  GitHub can sign in with GitHub at once. For the rest, before you deploy, tell them and plan who
+  confirms the first owner:
+  1. `valxel workspaces list` names who still needs it.
+  2. They sign in, are refused, and are shown their issuer and subject. They send those to you.
+  3. **Check with them another way** (a call, in person) that it was them. The address proves nothing.
+  4. `valxel workspaces confirm <workspace> --email <address> --issuer <issuer> --subject <subject>`.
+
+  An admin can instead remove and invite again anyone who isn't the only owner.
+- **Two ways to sign in** (Google and a passkey can be two Cognito accounts): on the workspace page, "Add
+  another way to sign in", then sign in the other way. It needs a sign-in from the last 15 minutes.
+- **An account that is gone:** `workspaces confirm` with the new one, checked the same way. Every sign-in
+  they had stops working, a linked GitHub account too. They can link one again.
+- **A company's provider beside Cognito:** set `VALXEL_OIDC_WORKSPACES=<workspace>,...`. It signs people
+  in to those only, and to none until it is set, so one company can't assert another's addresses.
+
 **Two factors.** A sign-in counts as two factors when the token's `amr` says `mfa`, `hwk` or `swk`,
 or its `acr` is one listed in `VALXEL_OIDC_STRONG_ACR`. When someone must step up (a group approver
 or admin who signed in with one factor), the tool sends them back to the provider with

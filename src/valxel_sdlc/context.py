@@ -109,7 +109,7 @@ def fit_problems(settings, roles) -> list[str]:
     caps = settings.context_caps
     need = sum(int(caps.get(k) or 0) for k in CAPPED) + int(caps.get("reserve") or 0)
     out = []
-    for role in sorted(roles):
+    for role in sorted(set(roles) - {"embedder"}):  # it is given names, not a prompt
         model = settings.role(role).model
         window = settings.context_window(model)
         if window and need > window:

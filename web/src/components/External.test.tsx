@@ -381,6 +381,22 @@ describe("SimilarList", () => {
   });
 });
 
+it("says what may be an enhancement, and why", () => {
+  const item = {
+    kind: "capability",
+    id: "CAP-5",
+    title: "Refunds",
+    status: "live",
+    stage: "",
+    score: 1,
+  } as const;
+  renderWithRouter(
+    <SimilarList items={[{ ...item, duplicate: false, relation: "extends", reason: "It adds a reason." }]} />,
+  );
+  expect(screen.getByText("May be an enhancement")).toBeInTheDocument();
+  expect(screen.getByText(/It adds a reason/)).toBeInTheDocument();
+});
+
 it("falls back to in progress for an unknown status with no stage", () => {
   renderWithRouter(
     <SimilarList
@@ -410,6 +426,7 @@ describe("KnowledgePanel", () => {
           shown: 12,
           titles_only: ["ADR-7"],
           left_out: [{ kind: "feature", id: "FEAT-3" }],
+          outside: [{ kind: "rule", id: "BR-9" }],
           unread: ["incidents"],
           must_accept: ["incidents"],
         }}
@@ -418,6 +435,7 @@ describe("KnowledgePanel", () => {
     expect(screen.getByText(/shown 12 records from this product; 1 left out/)).toBeInTheDocument();
     expect(screen.getByText(/By title only: ADR-7/)).toBeInTheDocument();
     expect(screen.getByText(/FEAT-3/)).toBeInTheDocument();
+    expect(screen.getByText(/About other components.*BR-9/)).toBeInTheDocument();
     expect(
       screen.getByText(/worked without: incidents\. Approving needs you to accept that/),
     ).toBeInTheDocument();

@@ -11,9 +11,12 @@ from types import SimpleNamespace
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 
+from ... import authz
 from ...governance import GovernanceError
 from ...intake import IntakeAgent
 from ...web.auth import (
+    LINK_COOKIE,
+    LINK_SIGNIN_S,
     SESSION_COOKIE,
     SESSION_TTL,
     NEXT_COOKIE,
@@ -22,7 +25,9 @@ from ...web.auth import (
     User,
     new_state,
     session_payload,
+    user_from_payload,
 )
+from ...workspaces import IdentityRefused, WorkspaceError
 from ..models import AssistantIn, DevLoginIn
 
 
@@ -58,13 +63,48 @@ def build(ctx: SimpleNamespace) -> APIRouter:
             out["teams"] = sorted(teams)
         return out
 
-    def _signin(action: str, outcome: str, idp: str, actor: str = "", reason: str = "") -> None:
+    def _signin(action: str, outcome: str, idp: str, actor: str = "", reason: str = "", **account: str) -> None:
         """Sign-ins, refused ones too, to the audit trail (valxel_sdlc.audit_events)."""
         who = actor or "anonymous"
         eng().services.audit.record(action, actor=who, resource=("person", [who]), outcome=outcome,
-                                    reason=reason, details={"idp": idp})
+                                    reason=reason, details={"idp": idp, **account})
+
+    def _admit(request: Request, user: User) -> None:
+        """Refuse an account that isn't the one a member's address belongs to. One the signed-in person
+        asked to add (/auth/link) is added first, if they are still signed in as who asked."""
+        account = {"issuer": user.issuer, "subject": user.subject}
+        asked = signer.loads(request.cookies.get(LINK_COOKIE)) or {}
+        old = user_from_payload(ctx.session(request)) if asked.get("adds") else None  # not a session's own cookie
+        try:
+            if old is not None and (old.issuer, old.subject) == (asked.get("issuer"), asked.get("subject")) \
+                    and (old.issuer, old.subject) != (user.issuer, user.subject):
+                who = ("login", "email", "issuer", "subject")
+                eng().services.workspaces.link_sign_in({k: getattr(old, k) for k in who},
+                                                       {k: getattr(user, k) for k in who})
+            ctx.with_memberships(user)
+        except (HTTPException, IdentityRefused, WorkspaceError) as exc:
+            _signin("signin", "denied", user.idp, user.login, reason="not a member's known account", **account)
+            raise exc if isinstance(exc, HTTPException) else HTTPException(
+                401, str(exc), headers={"Cache-Control": "no-store"}) from exc
+        _signin("signin", "success", user.idp, user.login, **account)
+
+    @api.post("/auth/link")
+    def link_sign_in(request: Request, user: User = Depends(current_user)) -> JSONResponse:
+        """Let the signed-in person add another way to sign in: their next sign-in within ten minutes, in
+        this browser and with the same address. Their own must be recent, so a session left open can't."""
+        if user.idp in ("dev", "mcp") or not user.roles:
+            raise HTTPException(404, "Only a member's own sign-in can be added to")
+        if time.time() - (user.signed_in_at or 0) > LINK_SIGNIN_S:
+            raise HTTPException(403, "Sign out and in again first: adding a way to sign in needs a sign-in from the "
+                                     "last 15 minutes")
+        resp = JSONResponse({"ok": True})
+        resp.set_cookie(LINK_COOKIE, signer.dumps({"adds": "sign-in", "issuer": user.issuer, "subject": user.subject,
+                                                   "exp": int(time.time()) + 600}),
+                        max_age=600, httponly=True, samesite="lax", secure=auth.secure_cookies, path="/api/auth")
+        return resp
 
     def _set_session(resp, user: User) -> None:
+        resp.delete_cookie(LINK_COOKIE, path="/api/auth")
         resp.set_cookie(SESSION_COOKIE, signer.dumps(session_payload(user)), max_age=SESSION_TTL,
                         httponly=True, samesite="lax", secure=auth.secure_cookies, path="/")
 
@@ -97,7 +137,7 @@ def build(ctx: SimpleNamespace) -> APIRouter:
         except PermissionError as exc:
             _signin("signin", "denied", "github", reason="not allowed")
             raise HTTPException(401, str(exc)) from exc
-        _signin("signin", "success", "github", user.login)
+        _admit(request, user)
         resp = RedirectResponse(local_path(request.cookies.get(NEXT_COOKIE) or "/"), status_code=302)
         resp.delete_cookie(STATE_COOKIE, path="/api/auth")
         resp.delete_cookie(NEXT_COOKIE, path="/api/auth")
@@ -157,12 +197,13 @@ def build(ctx: SimpleNamespace) -> APIRouter:
         except OSError as exc:  # the provider's token endpoint can't be reached
             _signin("signin", "failure", idp, reason=str(exc)[:100])
             raise HTTPException(502, "The identity provider can't be reached; try again shortly") from exc
-        _signin("signin", "success", idp, who.email)
-        # The person is their verified email: invitations, groups and approvals find them by it,
-        # whichever way they signed in (GitHub's verified email links the same way). An identity
-        # provider's groups come as idp:<group>, approvers a gate can name.
+        # Invitations and approver lists find a person by their verified email; a membership, once used,
+        # by the account itself (issuer and subject). An identity provider's groups come as
+        # idp:<group>, approvers a gate can name.
         user = User(login=who.email, name=who.name or who.email.split("@", 1)[0], avatar_url=who.picture,
-                    email=who.email, idp=idp, strong=who.strong, teams=[f"idp:{g}" for g in who.groups])
+                    email=who.email, idp=idp, strong=who.strong, teams=[f"idp:{g}" for g in who.groups],
+                    issuer=provider.issuer, subject=who.subject)
+        _admit(request, user)
         resp = RedirectResponse(local_path(saved.get("next") or "/"), status_code=302)
         resp.delete_cookie(OIDC_COOKIE, path="/api/auth")
         _set_session(resp, user)
@@ -215,7 +256,8 @@ def build(ctx: SimpleNamespace) -> APIRouter:
         return sorted({x.lower() for x in (user.email, user.login) if x})
 
     def _assistant_call(user: User) -> None:
-        if user.idp == "mcp":  # an assistant can't manage assistants, its own grant included
+        if not ctx.allowed(user, "assistant.manage", authz.Resource("assistant", user.login), None,
+                           user.idp != "mcp"):  # an assistant can't manage assistants, its own grant included
             raise HTTPException(403, "Manage assistants in the web app, not through an assistant")
 
     @api.get("/me/assistants")
@@ -284,4 +326,6 @@ def build(ctx: SimpleNamespace) -> APIRouter:
 
 def tool_owner(user) -> bool:
     owners = {t for t in os.environ.get("VALXEL_EVAL_APPROVERS", "").split(",") if t}
-    return bool(owners & set(user.teams)) or user.login in owners
+    today = bool(owners & set(user.teams)) or user.login in owners
+    authz.shadow("tool.own", authz.Subject.of(user), authz.Resource("tool", "valxel"), {"owners": owners}, today)
+    return today

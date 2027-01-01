@@ -701,6 +701,10 @@ to; one that names no repo applies to the whole product.
 - **A spec states them** under `## Business rules`: new ones (`- BR-<feature>-1: <rule> (AC-1)`), ones it
   replaces (`... Supersedes BR-x`) and ones it depends on (`- Relies on BR-x`), or `- None: <why>`. New words go
   under `## Terms`. The tool checks that a cited rule exists and is in force, and that a new one names a criterion.
+- **A term can carry its other names** (`also: money back, return funds`) and the records it is about (`records:
+  CAP-PAY-4`), in the PRD or in `glossary.yaml` (`aliases`, `records`). With `selector: on`, a request that uses any of
+  the names finds what the others would, those records first. It never makes a record binding. A name two terms share
+  is ignored, because guessing would bring in the wrong records. Each id in a PRD has to exist.
 - **G2 approves them with the spec** (G4 under the express profile). It shows what the spec sets and replaces,
   and the rules in force closest to the request that it doesn't mention. The critic looks for conflicts, but it is
   a model and can miss one, so read those. A G2 that sets rules is never approved in a batch.
@@ -713,17 +717,55 @@ to; one that names no repo applies to the whole product.
   recorded until it is fixed.
 - A hotfix sets no rules. A new product's first ones come from its brief.
 
+**Rules nobody has said yet.** An owner rarely knows every rule a product needs. So the brief of a new product, and each
+feature's discovery, propose them under `## Proposed rules`: the rule, what goes wrong without it, and where it comes
+from (a regulation, a network or partner, common practice, or the owner's own words). One that somebody else requires
+has to give a link or the research that found it.
+
+- **The owner answers at the brief gate, or at G1**, three at a time, the costliest first: keep it, change its words,
+  say it isn't a rule here, or name who should decide. Nothing is chosen for them. Approving needs an answer to every
+  one marked costly; any other left out stays open.
+- **The tool writes the answers into the document**, in exactly those words, with no agent in between. A spec has to
+  state each agreed rule word for word, and can't use an open or a dropped one, even while the product's record can't
+  be read. If one is approved in the spec anyway, it isn't recorded and binds nobody else. They still become rules only at the product gate or G2, like any other.
+- **What is still open is asked again at the gate that approves the spec.** To go ahead without a costly one, the
+  approver names who still decides it. To keep one, they send the spec back with that answer.
+- **Open and dropped ones are remembered.** Later gates list what is still open, and agents don't propose a dropped one
+  again. An answer given before the document was sent back stands only while the proposal is the same: its words, area,
+  cost, reason, source, and what the research said.
+- **A source is a claim until somebody checks it.** In a brief, every claim it cites has to be in the research with a link, and
+  be about the rule; the critic reads it too. The tool can't read a bare link, so the rule is recorded as not verified
+  unless the owner says they read the source and it says this. A rule from a regulation always needs a compliance check.
+- The express profile skips discovery, so nobody looks for missing rules; the gate says so.
+
 **What agents get.** Every design and build agent's prompt carries the business rules and
 terms, the accepted decisions, the current API versions and operations, live and in-flight capabilities, and the overview, bounded
 in size with rules first. Design knowledge is read at the governance repo's current head, not
 the feature's pin, so it is current; the constitution stays pinned.
 
-**With `selector: on`** in `knowledge.yaml` (off by default, ADR 0019), each agent gets the records its work
-needs instead of the first 12,000 characters. The rules and accepted decisions on the repos it touches and
-the APIs it changes are always there, at least by title. The rest is ranked by words and repos shared with the request,
-with a minimum for each kind. The prompt and the gate name what was left out and what couldn't be read. When
-that is the decisions or the API contracts, approving takes accepting it (recorded with the decision). If
-the decisions that bind the work don't fit even as titles, the phase stops and asks a person. The architect
+**With `selector: on`** in `knowledge.yaml` (off by default, ADRs 0019 and 0021), each agent gets the records its
+work needs instead of the first 12,000 characters, and nothing after that:
+
+| Role | Reads |
+| --- | --- |
+| Discovery | The rules that share a word with the request, the other rules by title; terms, capabilities, features, roadmap |
+| Spec | Every rule and term in full; capabilities, features |
+| Architect | What the whole product must keep, in full; then the rest of the record, closest first |
+| Planner | The product's rules and those of the components it plans for, their APIs and the ones they call; decisions by title |
+| Coder | The product's rules and decisions and its component's; its API, the operations it calls, its incidents |
+| Reviewer | The same as the coder, and by title the rules of the components that call this one |
+| Operations | The component's incidents, capabilities and decisions |
+
+What a component calls comes from the approved designs and `catalog.yaml` (`valxel links rebuild`), and from the
+feature's own design. When the operation isn't recorded, the agent gets that whole API and is told so. When no call is
+recorded, it is told that too.
+
+The phase stops and asks a person when a rule, decision or API the work must follow doesn't fit in full (discovery and
+the designer aside), when a record can't be read, or when a rule is kept by a component that isn't in `catalog.yaml`.
+In a repo that holds several components with rules of their own, each task in the plan names its `component`.
+
+The prompt and the gate name what didn't fit and what couldn't be read; the gate also lists what was about other
+components. When the API contracts couldn't be read, approving takes accepting it (recorded with the decision). The architect
 also answers for every accepted decision on a repo it changes: cited under `## Builds on`, or
 `- ADR-x doesn't apply: <why>`, which G4 shows.
 
@@ -757,9 +799,33 @@ progress, released or stopped) and every live capability:
 | `POST /api/features` | A likely duplicate is refused (409, with the matches) unless `not_duplicate_reason` is given |
 | G1 | The approver sees the matches and the creator's reason, and decides |
 
-Matching uses shared words (title words weighted double, common words ignored, word endings
-reduced), so it catches repeats and rewordings. A request that describes the same thing in
-entirely different words gets through to G1, where the approver sees the closest matches.
+This check uses shared words (title words weighted double, common words ignored, word endings
+reduced), so it catches repeats and rewordings.
+
+**In other words.** The intake chat also compares by meaning, so "give shoppers their money back" finds
+"Refunds". It looks at the product's features (not stopped ones) and at the live capabilities of every product the
+person can see:
+
+1. An embedding model picks the five closest. It only chooses what is read next: a score can't tell a refund from a
+   bank dispute.
+2. A small model (the `router` role) says which of them the request is the same as, or extends, and why.
+3. The person chooses: enhance it, or it's something new. Only a plain choice counts: anything else is asked again.
+
+An enhancement starts in the product that has what it extends, and names it, so the agents start from it and the G1
+approver sees it. "Something new" needs a reason, and the G1 approver sees that reason and what was suggested from the
+same product. Nothing from the person's other products is shown there, as its readers may not see them.
+
+An answer holds only for that request. Changing the product, title or problem, in the chat or the draft, drops the
+answer and compares again; submitting checks this too.
+
+If the person loses access to a product they had when the chat began, the agent's earlier replies are removed with the
+comparison, since each was written with all their products in view. So is any part of the draft the agent had worded: it
+is asked for again. What the person said or typed stays. A submitted chat isn't changed, only shown without those parts.
+
+The embedding model is optional: add a role named `embedder` to `sdlc-config/config/models.yaml`, with a price. Its
+provider needs an OpenAI-compatible `/embeddings` API and must be allowed `phi`, as everything typed at intake is held
+to the strictest class. Without one, the small model reads the names of everything itself (the closest 200 by words when
+there are more), and the draft says so. If that fails too, the chat says it compared by words only.
 
 **After release.** The capability goes live in the catalog with its decisions and API changes, and
 the pipeline opens a pull request in the governance repo that adds the feature's ADRs (accepted),
@@ -1174,6 +1240,16 @@ warning and keeps it for 30 days with the reason, such as "component billing-cro
 product's repos or OpenChoreo components". Members of the platform's org see them at the bottom of
 the Incidents page and at `GET /api/signals/unmatched`, so the source can be fixed before it
 matters. They may come from any product, so nobody else sees them.
+
+**Security findings are placed by where they came from, not by name.** A threat (GuardDuty, Security
+Command Center, Defender) goes to the product whose `runtime.cloud` names that account, project or
+subscription, so set it for every product. If one account holds several environments, the workload's
+OpenChoreo namespace says which. A vulnerable image goes to each product whose production runs that
+digest. A finding nothing can place is kept as unmatched; if that is because a product's configuration
+or cluster couldn't be read, the tool places it once it can. If it is a critical threat, on-call
+is paged: the account's products when one workspace has them all, otherwise the platform team, through
+the `platform` key in `VALXEL_PAGERDUTY_ROUTING_KEYS`. Without that key nobody is paged for those, and
+the tool logs an error.
 
 **Paging on-call (PagerDuty).** Each product has a PagerDuty service; the tool sends it events with
 the service's Events API v2 integration key (`ops/paging.py`). Two kinds of page, each its own

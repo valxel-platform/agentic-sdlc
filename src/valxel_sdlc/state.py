@@ -59,6 +59,7 @@ class GateDecision(TypedDict, total=False):
     batch: bool  # approved with other low-risk decisions at once
     separation: str  # "checked": the rule applied and the decider passed it; "waived": the author approved
     accepted_unread: list[str]  # approved although these binding sources couldn't be read (ADR 0019)
+    rule_answers: dict  # what the owner said about each proposed rule (knowledge/proposals.py)
     waiver_reason: str  # with "waived": why no one else could approve it
     rewritten_by: str  # a second approval: whose rewritten document it approved
 
@@ -78,6 +79,7 @@ class FeatureState(TypedDict, total=False):
     # {"phase", "artifacts": {kind: {"phase", "content"}}, "gates": [...]} (ADR 0018).
     eval_seed: dict
     related_features: list[dict]  # similar features and capabilities found when it was created
+    enhances: dict  # the existing feature or capability the creator chose to enhance: id, kind, product_id, title
     not_duplicate_reason: str  # why the creator says it isn't a duplicate, when it looked like one
     initiative_id: str  # the approved initiative this feature delivers ('' = unplanned work)
     track: str  # standard | hotfix (an incident's fix: starts at planning, on-call approves G5 and G6)
@@ -131,6 +133,7 @@ class FeatureState(TypedDict, total=False):
     findings: Annotated[dict[str, list[str]], merge_dict]
     loop_count: Annotated[dict[str, int], merge_dict]
     feedback: Annotated[dict[str, str], merge_dict]  # phase -> latest human feedback
+    rule_answers: Annotated[dict, merge_dict]  # the owner's answers to proposed rules (knowledge/proposals.py)
     escalations: Annotated[dict[str, dict], merge_dict]
     approvals: Annotated[dict[str, bool], merge_dict]
     # Whether the feature changes what people see: when it doesn't, UX design and G3 are skipped.

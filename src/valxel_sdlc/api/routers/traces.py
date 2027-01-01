@@ -19,7 +19,7 @@ from ... import trace_links
 
 def build(ctx: SimpleNamespace) -> APIRouter:
     api = APIRouter()
-    eng, current_user, lanes_for = ctx.eng, ctx.current_user, ctx.lanes_for
+    eng, current_user = ctx.eng, ctx.current_user
     cache: dict = {}
 
     def templates() -> trace_links.Templates:
@@ -44,7 +44,7 @@ def build(ctx: SimpleNamespace) -> APIRouter:
             raise HTTPException(400, str(exc)) from exc
         if product not in eng().services.settings.registry:
             raise HTTPException(404, f"No product {product}")
-        if product not in lanes_for(user):
+        if not ctx.sees(user, product):
             raise HTTPException(403, f"You can't see {product}")
         rt = runtime_of(product)
         out: dict = {"trace_id": tid, "xray_id": trace_links.to_xray(tid), "product": product, "env": env,

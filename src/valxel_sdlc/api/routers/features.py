@@ -74,7 +74,7 @@ def build(ctx: SimpleNamespace) -> APIRouter:
     api = APIRouter()
     eng = ctx.eng
     current_user = ctx.current_user
-    lanes_for = ctx.lanes_for
+    sees, approves = ctx.sees, ctx.approves
     may_start = ctx.may_start
     confirm_decider = ctx.confirm_decider
     decorate = ctx.decorate
@@ -113,7 +113,7 @@ def build(ctx: SimpleNamespace) -> APIRouter:
 
     @api.post("/features", status_code=201)
     def create_feature(body: FeatureIn, user: User = Depends(current_user)) -> dict:
-        if body.product_id not in lanes_for(user):
+        if not sees(user, body.product_id):
             if body.product_id not in eng().services.settings.registry:
                 raise HTTPException(404, f"Unknown product {body.product_id}")
             raise HTTPException(403, f"You aren't a member of {body.product_id}'s organization")
@@ -357,7 +357,7 @@ def build(ctx: SimpleNamespace) -> APIRouter:
             log.warning("%s", exc)
             raise HTTPException(503, "The product's approvers can't be read right now; try again shortly") from exc
         approvers = item["approvers"]
-        if not can_decide(user, {"approvers": approvers}):
+        if not approves(user, "gate.decide", f"{feature_id}/{interrupt_id}", approvers):
             raise HTTPException(403, PASSKEY_NEEDED if needs_passkey(user, approvers)
                                 else f"Only {', '.join(approvers) or 'the listed approvers'} can decide this")
         confirm_decider(user, approvers)  # a recent sign-in, and GitHub still lists their team
@@ -370,7 +370,7 @@ def build(ctx: SimpleNamespace) -> APIRouter:
                                     + "; ".join((trace.get("gaps") or [])[:5])
                                     + ". Release only with an override and its reason.")
             who = trace.get("override_approvers") or []
-            if not can_decide(user, {"approvers": who}):
+            if not approves(user, "gate.override", f"{feature_id}/{interrupt_id}", who):
                 raise HTTPException(403, f"Only {', '.join(who) or 'the traceability approvers'} can release "
                                     "with traceability gaps")
             confirm_decider(user, who)
@@ -408,7 +408,7 @@ def build(ctx: SimpleNamespace) -> APIRouter:
             state = eng()._state(feature_id)
         except KeyError as exc:
             raise HTTPException(404, str(exc)) from exc
-        if state.get("product_id") not in lanes_for(user):
+        if not sees(user, state.get("product_id")):
             raise HTTPException(403, f"You aren't a member of {state.get('product_id')}'s organization")
         page = mockups.page(eng().services, state, sid)
         if page is None:
@@ -426,7 +426,7 @@ def build(ctx: SimpleNamespace) -> APIRouter:
             state = eng()._state(feature_id)
         except KeyError as exc:
             raise HTTPException(404, str(exc)) from exc
-        if state.get("product_id") not in lanes_for(user):
+        if not sees(user, state.get("product_id")):
             raise HTTPException(403, f"You aren't a member of {state.get('product_id')}'s organization")
         page = sketch.page(eng().services, {**state, "feature_id": feature_id})
         if page is None:
@@ -441,7 +441,7 @@ def build(ctx: SimpleNamespace) -> APIRouter:
             state = eng()._state(feature_id)
         except KeyError as exc:
             raise HTTPException(404, str(exc)) from exc
-        if state.get("product_id") not in lanes_for(user):
+        if not sees(user, state.get("product_id")):
             raise HTTPException(403, f"You aren't a member of {state.get('product_id')}'s organization")
         return {"steps": eng().agent_steps(feature_id)}
 
@@ -455,7 +455,7 @@ def build(ctx: SimpleNamespace) -> APIRouter:
             state = eng()._state(feature_id)
         except KeyError as exc:
             raise HTTPException(404, str(exc)) from exc
-        if state.get("product_id") not in lanes_for(user):
+        if not sees(user, state.get("product_id")):
             raise HTTPException(403, f"You aren't a member of {state.get('product_id')}'s organization")
         page = prototype.page(eng().services, state)
         if page is None:
@@ -475,7 +475,7 @@ def build(ctx: SimpleNamespace) -> APIRouter:
             state = eng()._state(feature_id)
         except KeyError as exc:
             raise HTTPException(404, str(exc)) from exc
-        if state.get("product_id") not in lanes_for(user):
+        if not sees(user, state.get("product_id")):
             raise HTTPException(403, f"You aren't a member of {state.get('product_id')}'s organization")
         today = state.get("today_screens") or {}
         shot = (today.get("screens") or {}).get(sid) or {}
@@ -496,7 +496,7 @@ def build(ctx: SimpleNamespace) -> APIRouter:
             state = eng()._state(feature_id)
         except KeyError as exc:
             raise HTTPException(404, str(exc)) from exc
-        if state.get("product_id") not in lanes_for(user):
+        if not sees(user, state.get("product_id")):
             raise HTTPException(403, f"You aren't a member of {state.get('product_id')}'s organization")
         data = screens.screenshot(eng().services, state, sid, width)
         if not data:
@@ -514,7 +514,7 @@ def build(ctx: SimpleNamespace) -> APIRouter:
             v = eng().view(feature_id)
         except KeyError as exc:
             raise HTTPException(404, str(exc)) from exc
-        if v["product_id"] not in lanes_for(user) and v["product_id"] != "INCEPTION":
+        if v["product_id"] != "INCEPTION" and not sees(user, v["product_id"]):
             raise HTTPException(403, f"You aren't a member of {v['product_id']}'s organization")
         ref = item.get("artifact")
         if ref:
@@ -538,7 +538,7 @@ def build(ctx: SimpleNamespace) -> APIRouter:
             pid = eng().view(feature_id)["product_id"]
         except KeyError as exc:
             raise HTTPException(404, str(exc)) from exc
-        if pid not in lanes_for(user):
+        if not sees(user, pid, "feature.resume"):
             raise HTTPException(403, f"Only members of {pid}'s organization can resume its work")
         try:
             return eng().resume(feature_id, by=user.login)
@@ -552,7 +552,7 @@ def build(ctx: SimpleNamespace) -> APIRouter:
             pid = eng().view(feature_id)["product_id"]
         except KeyError as exc:
             raise HTTPException(404, str(exc)) from exc
-        if pid not in lanes_for(user):
+        if not sees(user, pid, "feature.sync"):
             raise HTTPException(403, f"Only members of {pid}'s organization can sync its tracker")
         result = eng().sync_work(feature_id)
         eng().bus.publish({"type": "feature.updated", "feature_id": feature_id})

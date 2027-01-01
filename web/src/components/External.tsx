@@ -268,6 +268,13 @@ export function SimilarList({ items }: { items: SimilarItem[] }) {
               <span className="chip stop">Likely the same</span>
             </>
           )}
+          {m.relation === "extends" && (
+            <>
+              {" "}
+              <span className="chip wait">May be an enhancement</span>
+            </>
+          )}
+          {m.reason && <span className="small"> {m.reason}</span>}
         </li>
       ))}
     </ul>
@@ -299,6 +306,11 @@ export function KnowledgePanel({ knowledge: k }: { knowledge: KnowledgeShown }) 
               </li>
             ))}
           </ul>
+        )}
+        {(k.outside ?? []).length > 0 && (
+          <p className="small">
+            About other components, or not for these agents: {(k.outside ?? []).map((r) => r.id).join(", ")}
+          </p>
         )}
       </details>
     </div>
@@ -433,6 +445,11 @@ export function RulesPanel({ rules: r }: { rules: SpecRules }) {
       ) : (
         <p className="small">This spec sets no new rules{r.none ? `: ${r.none}` : ""}.</p>
       )}
+      {r.not_proposed && (
+        <p className="small">
+          Discovery was skipped, so nobody was asked about rules this may need and doesn&apos;t say.
+        </p>
+      )}
       {r.terms.length > 0 && (
         <>
           <p className="small">New terms:</p>
@@ -440,6 +457,12 @@ export function RulesPanel({ rules: r }: { rules: SpecRules }) {
             {r.terms.map((t) => (
               <li key={t.term}>
                 <b>{t.term}</b>: {t.meaning}
+                {(t.aliases ?? []).length > 0 && (
+                  <span className="muted"> Also called {t.aliases!.join(", ")}.</span>
+                )}
+                {(t.records ?? []).length > 0 && (
+                  <span className="muted"> About {t.records!.join(", ")}.</span>
+                )}
               </li>
             ))}
           </ul>
