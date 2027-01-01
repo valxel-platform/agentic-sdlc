@@ -103,8 +103,8 @@ defaults:
   #     product's contract with its own, nor keeps a copy of one.
   contracts:
     contracts/audit/valxel.audit.v1.schema.json: github:valxel-shared-services/ss-audit-sink/src/audit_sink/valxel.audit.v1.schema.json
-    contracts/events/valxel.events.v1.schema.json: contracts/valxel.events.v1.schema.json
-    contracts/events/valxel.flag_cohorts.v1.schema.json: contracts/valxel.flag_cohorts.v1.schema.json
+    contracts/events/product.events.v1.schema.json: contracts/product.events.v1.schema.json
+    contracts/events/product.flag_cohorts.v1.schema.json: contracts/product.flag_cohorts.v1.schema.json
 
 # Repos that belong to no lane but follow the same standards (`valxel repos check`). Lane repos
 # come from each governance manifest, and each product's governance repo from registry.yaml.

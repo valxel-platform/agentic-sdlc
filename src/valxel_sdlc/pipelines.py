@@ -32,7 +32,7 @@ pipelines on Valxel" says why.
                reach it. A Postgres transform on a cloud without postgres-login, or whose datasets
                aren't loaded into exactly one postgres resource of the design, fails G4
                (`login_findings`).
-  staging      reconcile.py reads each transform's valxel.transform.run lines.
+  staging      reconcile.py reads each transform's product.transform.run lines.
 """
 
 from __future__ import annotations

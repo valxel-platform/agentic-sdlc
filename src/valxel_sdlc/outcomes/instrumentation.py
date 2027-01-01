@@ -3,11 +3,12 @@
     brief (OPP)   ## Product goal       - GOAL-CLN-1: <how this feature moves it>   (or - None: <why>)
     PRD           ## Instrumentation    - checkin_completed (GOAL-CLN-1): fires when ...; properties: a, b
     HLD           ## Instrumentation    - checkin_completed: acme-clinic/cln-intake-api
-    build         the emitting repo records each event (OpenTelemetry counter valxel.events,
-                  attribute event=<name>) and names it after 'Instrumentation:' in its patch summary
+    build         the emitting repo records each event (OpenTelemetry counter <component>.events,
+                  attribute event=<name>) and names it after
+                  'Instrumentation:' in its patch summary
     staging       the templates log one summary line a minute, counted here after staging passes:
 
-        valxel.events {"checkin_completed": 12, "checkin_abandoned": 1}
+        product.events {"checkin_completed": 12, "checkin_abandoned": 1}
 
 An event that never fired in staging means the goal can't be measured once the feature ships: G6
 shows it, and the people at the gate decide. Properties are for aggregates: none may name or
@@ -20,7 +21,7 @@ import json
 import re
 from datetime import datetime, timedelta, timezone
 
-MARKER = "valxel.events"
+MARKER = "product.events"
 EVENT_NAME = re.compile(r"^[a-z][a-z0-9_]*(\.[a-z0-9_]+)*$")
 
 # Properties that name or reach a person, in any product.

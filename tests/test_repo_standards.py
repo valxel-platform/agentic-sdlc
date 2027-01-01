@@ -40,9 +40,9 @@ def existing(gh: StubGitHub, repo: str, *, ghas: bool = True, files: bool = True
                            ".github/scripts/odcs-json-schema-v3.2.0.json": "odcs-json-schema-v3.2.0.json",
                            ".github/scripts/report.py": "report.py",
                            ".github/scripts/conformance.py": "conformance.py",
-                           "contracts/events/valxel.events.v1.schema.json": "contracts/valxel.events.v1.schema.json",
-                           "contracts/events/valxel.flag_cohorts.v1.schema.json":
-                               "contracts/valxel.flag_cohorts.v1.schema.json"}.items():
+                           "contracts/events/product.events.v1.schema.json": "contracts/product.events.v1.schema.json",
+                           "contracts/events/product.flag_cohorts.v1.schema.json":
+                               "contracts/product.flag_cohorts.v1.schema.json"}.items():
             gh.files[(repo, "main", path)] = rs.standard_file(name)
     gh.repos[repo] = {"state": {"visibility": "public", "allow_squash_merge": True, "allow_merge_commit": True, "allow_rebase_merge": True,
                                 "delete_branch_on_merge": False, "default_branch": "main", "has_wiki": True,
@@ -397,7 +397,7 @@ def test_managed_workflows_that_differ_or_are_missing_come_back_by_pull_request(
     gh.files[(lane, "main", ".github/workflows/security.yml")] = rs.standard_file("security.yml")
     gh.files[(lane, "main", ".github/scripts/report.py")] = rs.standard_file("report.py")
     gh.files[(lane, "main", ".github/scripts/conformance.py")] = rs.standard_file("conformance.py")
-    for name in ("valxel.events.v1", "valxel.flag_cohorts.v1"):
+    for name in ("product.events.v1", "product.flag_cohorts.v1"):
         gh.files[(lane, "main", f"contracts/events/{name}.schema.json")] = rs.standard_file(f"contracts/{name}.schema.json")
     assert not [d for d in rs.reconcile(gh, target(svc, lane), apply=False).drift if d.area == "workflows"]
     # The platform's copy changes later: a new branch and pull request, never the merged one again.

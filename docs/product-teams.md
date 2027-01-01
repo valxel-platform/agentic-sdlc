@@ -467,7 +467,7 @@ SQL and fails one declared below the data it's made from. Lowering a column's `d
 removing a control total, counts as weakening a check: it goes to the people at the gate, never on
 the reviewer's say-so.
 
-**In staging**, each run logs a `valxel.transform.run` line. A transform that ran and never
+**In staging**, each run logs a `product.transform.run` line. A transform that ran and never
 published, or a run that failed the data-class check, holds the release with the dataset problems.
 G6 shows each transform's published runs, tests and control totals.
 
@@ -514,7 +514,7 @@ What's approved is enforced three times (`connectors.py`):
 In staging, each approved pull source is reconciled from the connector's `valxel.pulls` line
 (`reconcile.py`): a parked record, or a source whose every run failed, holds the release like a
 dataset that doesn't reconcile. What a pull published is reconciled with its consumers through
-`valxel.datasets`.
+`product.datasets`.
 
 Vendor secrets are mounted files, never environment variables. Its post-deploy suite checks from
 outside that:
@@ -627,7 +627,7 @@ extensions (owner, events, compacted, retention, tenant, consumers) in its `cust
   the same module (`.github/scripts/datasets.py`) on every change, comparing with `main`.
 - The schema components validate against is generated from the contract (`json_schema`), and
   refuses any property the contract doesn't have, so nothing unclassified is published.
-- **Reconciliation.** Templates log `valxel.datasets {"<dataset>":{"<outcome>":n}}` once a minute
+- **Reconciliation.** Templates log `product.datasets {"<dataset>":{"<outcome>":n}}` once a minute
   (counts only). After staging passes, `reconcile.py` sums these per component. Whatever a
   contract's owner published must have reached every consumer, and nothing may have broken the
   contract (refused or parked). Otherwise the release is held like a failed suite: the agents fix
@@ -1043,7 +1043,7 @@ goals:
 
 The product names its sources in product.yaml, and adds no new tool by default: most outcomes are
 already business records, so `sql` reads the product's read replica; `prometheus` reads behaviour
-counters (`valxel_events_total`) where the platform already keeps the product's metrics; `posthog`
+counters (`<component>_events_total`) where the platform already keeps the product's metrics; `posthog`
 is optional; `manual` needs nothing (the owner types the number in).
 
 ```yaml
@@ -1085,7 +1085,7 @@ The HLD names the repo that records each event, the coder records it with its te
 (`ProductEvents.record` in the Java service and worker, `events.record` in the Python agent and
 MCP server, `track` in the web and mobile apps, relayed by the BFF) and says so in the patch summary, and after staging passes
 the tool counts the events from the templates' per-minute summary line
-(`valxel.events {"checkin_completed": 12}`, read through the OpenChoreo observer). G6 shows which
+(`product.events {"checkin_completed": 12}`, read through the OpenChoreo observer). G6 shows which
 fired and which never did: a goal fed only by silent events can't be measured once it ships.
 
 **Readouts after release.** Once a feature reaches everyone (the pipeline's finalize step), the
@@ -1371,7 +1371,7 @@ with each feature. A template missing one makes every repo of its role ship with
 | Security | `security-scans` (Semgrep, gitleaks, Trivy IaC, SonarQube), `dependency-review`, `dependency-updates` (Dependabot with a week's cooldown), `security-policy`, `image-scan` (SBOM, Grype), `supply-chain-pins` |
 | Observability | `tracing` (OpenTelemetry), `error-reports` (Sentry or GlitchTip), `json-logs`, `post-deploy` (the stage's suite after each deploy) |
 | Audit trail | `audit` (`valxel.audit.v1` events, ids only) |
-| Business metrics | `product-events` (`valxel.events`, for goal metrics), `flags` (OpenFeature), `flag-cohorts`, `dataset-counts` |
+| Business metrics | `product-events` (`product.events`, for goal metrics), `flags` (OpenFeature), `flag-cohorts`, `dataset-counts` |
 
 Each template says where it implements its capabilities in `.valxel/capabilities.yaml`
 (`<capability>: <path>`). `valxel repos check` reads that file from every template in
@@ -2047,7 +2047,7 @@ the rollout too, so off is off for everyone.
 **Users with it on against users with it off.** Time alone can miss a feature that hurts only
 the users who have it: at 5% its errors are a small share of the component's. The templates
 count, per flag, the work that evaluated it and how much failed, apart for users who got it on and
-off, and log one `valxel.flag_cohorts {...}` line per flag a minute:
+off, and log one `product.flag_cohorts {...}` line per flag a minute:
 
 | Template | Counts | A failure is |
 |---|---|---|

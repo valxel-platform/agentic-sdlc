@@ -477,3 +477,17 @@ def test_a_project_made_before_the_platforms_type_is_reported_not_changed():
     said = oc.ensure_project(project="shop", pipeline="shop")
     assert said.startswith("exists, but as ClusterProjectType default") and "recreate" in said
     assert oc.ensure_project(project="old", pipeline="old") == "exists"  # the server didn't say its type
+
+
+def test_a_scheduled_job_learns_its_workspace_and_product_so_its_run_records_are_scoped():
+    job = {"component_type": "cronjob/scheduled-task"}
+    assert component_parameters(job, "phi", "job", workspace="ws-acme", product="EMR") == {
+        "role": "job", "dataClass": "phi", "workspace": "ws-acme", "product": "EMR"}
+    # Other types don't declare them, so they aren't sent.
+    assert "workspace" not in component_parameters({"component_type": "deployment/service"}, "phi", workspace="w")
+    t = TYPES["scheduled-task"]
+    props = t["spec"]["parameters"]["openAPIV3Schema"]["properties"]
+    assert props["workspace"]["default"] == "" and props["product"]["default"] == ""
+    env = _pod(t)["spec"]["containers"][0]["env"]
+    assert '{"name": "JOB_WORKSPACE", "value": parameters.workspace}' in env
+    assert '{"name": "JOB_PRODUCT", "value": parameters.product}' in env

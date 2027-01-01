@@ -3,8 +3,8 @@
 Schemas prove each event has the right shape; this proves none went missing. Every template logs
 one summary line a minute of the events it counted per dataset (counts only, never content):
 
-    valxel.datasets {"emr.notes":{"published":12}}                      a producer (template-service)
-    valxel.datasets {"emr.notes":{"applied":11,"duplicate":1}}          a consumer (event worker, knowledge)
+    product.datasets {"emr.notes":{"published":12}}                     a producer (template-service)
+    product.datasets {"emr.notes":{"applied":11,"duplicate":1}}         a consumer (event worker, knowledge)
 
 After staging passes, the tool sums these per component since the staging deploy and checks every
 data contract the design names: whatever its owner published, each consumer received (applied,
@@ -21,11 +21,11 @@ went (counts only):
 For each source the HLD's Integrations line approves: a record parked (it broke its contract or
 its handler) or a source that ran in staging and never succeeded holds the release. A source that
 didn't run in staging isn't exercised, as for a dataset nobody published. What a pull published
-reaches the valxel.datasets reconciliation above like any producer's events.
+reaches the product.datasets reconciliation above like any producer's events.
 
 Transforms (the HLD's Pipelines section) log one line per run:
 
-    valxel.transform.run {"component":"emr-transform","published":true,"tests":{"passed":9,"failed":0},
+    product.transform.run {"component":"emr-transform","published":true,"tests":{"passed":9,"failed":0},
                           "control_totals":3,"classes_ok":true,...}
 
 A transform that ran in staging and never published, or any run whose data-class check failed (a
@@ -39,9 +39,9 @@ import json
 
 from .outcomes.instrumentation import _since
 
-MARKER = "valxel.datasets"
+MARKER = "product.datasets"
 PULLS = "valxel.pulls"
-TRANSFORMS = "valxel.transform.run"
+TRANSFORMS = "product.transform.run"
 RECEIVED = ("applied", "duplicate", "skipped", "parked")
 
 

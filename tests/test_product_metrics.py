@@ -119,7 +119,7 @@ def test_triage_fills_an_empty_http_view_and_keeps_a_full_one():
     assert "no HTTP metrics" in failed["metrics"]["http_note"]
 
 
-def _metric(query="sum(increase(valxel_events_total{event=\"checkin_completed\"}[$window]))"):
+def _metric(query="sum(increase(emr_api_events_total{event=\"checkin_completed\"}[$window]))"):
     return Metric(goal_id="GOAL-1", source="prometheus", query=query, unit="count", direction="up")
 
 

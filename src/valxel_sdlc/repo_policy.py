@@ -9,6 +9,7 @@ provisioner that applies a plan through GitHub and OpenChoreo stays with deliver
 
 from __future__ import annotations
 
+import contextlib
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -18,6 +19,23 @@ import yaml
 from .repo_roles import ROLES
 
 PERMISSIONS = ("pull", "triage", "push", "maintain", "admin")
+
+# ADR 0013: a customer component's own metrics start with its id, normalized once at G4 and written
+# into the repo as a literal; these prefixes belong to the platform and the frameworks.
+METRIC_RESERVED = ("valxel_", "http_", "spring_", "jvm_", "process_", "kafka_", "otel_")
+
+
+def metric_prefix(component: str) -> str:
+    """The component's metric prefix: its id lowercased, `-` and `.` as `_`. Raises ValueError
+    for one that isn't a valid metric name or is the platform's or a framework's."""
+    p = component.lower().replace("-", "_").replace(".", "_")
+    if not re.fullmatch(r"[a-z][a-z0-9_]{0,39}", p):
+        raise ValueError(f"{component!r} can't start metric names: it needs a letter first and at most 40 "
+                         "letters, digits, '-' or '.'")
+    if (p + "_").startswith(METRIC_RESERVED):
+        raise ValueError(f"{component!r} can't start metric names: {p}_ belongs to the platform or a framework "
+                         f"({', '.join(METRIC_RESERVED)})")
+    return p
 
 
 @dataclass(frozen=True)
@@ -124,6 +142,25 @@ def check_proposal(policy: dict, proposals: list[dict], existing: set[str]) -> l
         out += _kind_named(p)
         if not p.get("purpose"):
             out.append(f"New repo {p['name']} needs a one-line purpose")
+    return out + _prefix_findings(proposals, existing)
+
+
+def _prefix_findings(proposals: list[dict], existing: set[str]) -> list[str]:
+    """ADR 0013: each new repo's metric prefix is valid, not reserved, and no other repo's."""
+    taken: dict[str, str] = {}  # metric prefix -> the repo that has it
+    for repo in sorted(existing):
+        with contextlib.suppress(ValueError):
+            taken.setdefault(metric_prefix(repo.rpartition("/")[2]), repo)
+    out = []
+    for p in proposals:
+        try:
+            mp = metric_prefix(p["name"].rpartition("/")[2])
+        except ValueError as exc:
+            out.append(f"New repo {p['name']}: {exc}")
+            continue
+        if taken.setdefault(mp, p["name"]) != p["name"]:
+            out.append(f"New repo {p['name']} would name its metrics {mp}_..., like {taken[mp]}; choose a name "
+                       "that differs by more than '-' and '.'")
     return out
 
 

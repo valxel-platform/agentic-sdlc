@@ -19,7 +19,7 @@ def _validator(name):
 
 
 def test_the_tools_own_events_line_meets_the_contract_and_reads_back():
-    v = _validator("valxel.events.v1")
+    v = _validator("product.events.v1")
     line = instrumentation.line({"checkin_completed": 12, "checkin.abandoned": 1})
     payload = json.loads(line.split(instrumentation.MARKER, 1)[1])
     assert list(v.iter_errors(payload)) == []
@@ -35,7 +35,7 @@ def test_the_tools_own_events_line_meets_the_contract_and_reads_back():
      ' "off": {"requests": 2, "errors": 0, "events": {"checkin_completed": 120}}}'),
 ])
 def test_the_cohort_lines_the_tool_documents_meet_the_contract_and_read_back(line):
-    v = _validator("valxel.flag_cohorts.v1")
+    v = _validator("product.flag_cohorts.v1")
     rec = json.loads(line)
     assert list(v.iter_errors(rec)) == []
     got = cohorts.parse([f"{cohorts.MARKER} {line}"], [rec["flag"]])[rec["flag"]]
@@ -43,7 +43,7 @@ def test_the_cohort_lines_the_tool_documents_meet_the_contract_and_read_back(lin
 
 
 def test_a_cohort_line_that_drifts_is_caught():
-    v = _validator("valxel.flag_cohorts.v1")
+    v = _validator("product.flag_cohorts.v1")
     assert list(v.iter_errors({"flag": "f", "on": {"requests": 1}, "off": {"requests": 1, "errors": 0}}))
     assert list(v.iter_errors({"flag": "f", "on": {"requests": 1, "errors": 0}, "off": {"requests": 1, "errors": 0},
                                "user": "u-1"}))  # never a person
@@ -56,6 +56,6 @@ def test_the_platform_names_its_own_contracts_and_where_they_come_from():
 
     cfg = yaml.safe_load((Path(rs.__file__).resolve().parents[2] / "config" / "repos.yaml").read_text())
     contracts = cfg["defaults"]["contracts"]
-    assert contracts["contracts/events/valxel.events.v1.schema.json"] == "contracts/valxel.events.v1.schema.json"
+    assert contracts["contracts/events/product.events.v1.schema.json"] == "contracts/product.events.v1.schema.json"
     assert contracts["contracts/audit/valxel.audit.v1.schema.json"].startswith("github:valxel-shared-services/ss-audit-sink/")
     assert not [k for k in cfg["defaults"]["managed_files"] if k.startswith("contracts/")]  # never for every repo

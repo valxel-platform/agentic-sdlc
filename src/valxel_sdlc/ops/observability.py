@@ -24,6 +24,7 @@ from typing import Any
 
 import yaml
 
+from ..repo_policy import metric_prefix
 from ..state import FeatureState
 
 # Roles whose repos run nothing the tool can watch: no plan for them.
@@ -151,9 +152,9 @@ PANELS = {
     "dead-letters": ("Events parked on the dead-letter topic",
                      "sum by (topic) (increase(worker_dead_lettered_total{{{sel}}}[1h]))", "short"),
     "dataset-events": ("Events read, by dataset and outcome",
-                       "sum by (dataset, outcome) (rate(reporting_dataset_events_total{{{sel}}}[5m]))", "ops"),
+                       "sum by (dataset, outcome) (rate({prefix}_dataset_events_total{{{sel}}}[5m]))", "ops"),
     "product-events": ("Product events (the goals' counts)",
-                       "sum by (event) (increase(valxel_events_total{{{sel}}}[1h]))", "short"),
+                       "sum by (event) (increase({prefix}_events_total{{{sel}}}[1h]))", "short"),
 }
 _COUNT_METRIC = {"http": "http_server_requests_seconds_count", "messaging": "spring_kafka_listener_seconds_count"}
 
@@ -366,6 +367,7 @@ def choose(recommendations: list[dict], choices: list[dict] | None, *, approver:
         if tpl.get("sli") and lat not in BUCKETS_MS:
             raise ObservabilityError(f"{repo}: the latency budget is one of {', '.join(map(str, BUCKETS_MS))} ms, "
                                      "the boundaries every component measures its latency in")
+        smoke, floor = _smoke_url(repo, c.get("smoke_url")), _traffic_floor(repo, c.get("traffic_floor"), tpl)
         changed = bool(c) and (tid != rec["template"] or avail != rec["availability_pct"] or lat != rec["latency_ms"])
         out[repo] = {"role": rec["role"], "template": tid,
                      "version": int(draft["version"] if draft else tpl.get("version", 1)),
@@ -373,8 +375,37 @@ def choose(recommendations: list[dict], choices: list[dict] | None, *, approver:
                      "sli": tpl.get("sli", ""),
                      "choice": ("changed" if changed else rec["choice"]),
                      **({"draft_template": draft} if draft else {}),
+                     **({"smoke_url": smoke} if smoke else {}),
+                     **({"traffic_floor": floor} if floor else {}),
                      **({"approved_by": approver} if approver else {})}
     return {"components": out}
+
+
+def _smoke_url(repo: str, raw) -> str:
+    """O10: the public, read-only HTTPS GET route the production check calls for a low-volume
+    component. The same rules the probe applies, so G4 can't approve one it would refuse."""
+    if not raw:
+        return ""
+    from urllib.parse import urlsplit
+
+    u = urlsplit(str(raw)) if isinstance(raw, str) and len(raw) <= 2000 else None
+    if not u or u.scheme != "https" or not u.hostname or u.username or u.password or u.query or u.fragment \
+            or "#" in str(raw) or "?" in str(raw):
+        raise ObservabilityError(f"{repo}: the production check's route is an https URL with no credentials, "
+                                 "query or fragment")
+    return str(raw)
+
+
+def _traffic_floor(repo: str, raw, tpl: dict) -> float:
+    """O10: warn when an HTTP component's traffic falls under this share of the same hour a week before."""
+    if raw is None:
+        return 0.0
+    if tpl.get("sli") != "http":
+        raise ObservabilityError(f"{repo}: a traffic floor needs an HTTP component's request counts")
+    floor = float(raw)
+    if not 0 < floor < 1:
+        raise ObservabilityError(f"{repo}: the traffic floor is a share between 0 and 1 (0.1 is 10%)")
+    return floor
 
 
 def merged(product: dict, plan: dict) -> dict:
@@ -419,7 +450,8 @@ def dashboard(product_id: str, plan: dict, catalog: dict, *, native: bool = Fals
         panels.append({"type": "row", "title": f"{comp} ({p['template']} v{p['version']})", "id": pid,
                        "gridPos": {"h": 1, "w": 24, "x": 0, "y": y}, "collapsed": False})
         pid, y = pid + 1, y + 1
-        fill = {"component": comp, "sel": sel, "budget": f"{1 - p['availability_pct'] / 100:.6g}",
+        fill = {"component": comp, "sel": sel, "prefix": metric_prefix(comp),
+                "budget": f"{1 - p['availability_pct'] / 100:.6g}",
                 "count_metric": _COUNT_METRIC.get(t.get("sli", ""), "")}
         if q:
             budget = int(p.get("latency_ms") or t.get("latency_ms") or BUCKETS_MS[-1])
@@ -498,7 +530,22 @@ def alert_rules(product_id: str, plan: dict, catalog: dict, capacity: dict | Non
                           "labels": {**labels, "severity": a["severity"], "valxel_alert": a["name"]},
                           "annotations": {"summary": f"{comp}: {a['says']}",
                                           "target": f"{p['availability_pct']:g}% available"}})
+        if p.get("traffic_floor") and t.get("sli") == "http":
+            rules.append(_traffic_floor_rule(comp, sel, labels, float(p["traffic_floor"])))
     return {"groups": [{"name": f"valxel-{product_id.lower()}-slo", "rules": rules}]}
+
+
+def _traffic_floor_rule(comp: str, sel: str, labels: dict, floor: float) -> dict:
+    """O10 (ADR 0013): requests this hour under `floor` of the same hour a week before, for 30
+    minutes. Only when the week-ago hour had at least 100 requests: below that, or with no
+    baseline, the ratio says nothing and no alert fires."""
+    now = f"sum(increase({_ALERT_COUNT_METRIC['http']}{{{sel}}}[1h]))"
+    before = f"sum(increase({_ALERT_COUNT_METRIC['http']}{{{sel}}}[1h] offset 1w))"
+    return {"alert": f"{comp}-traffic-floor",
+            "expr": f"(({now}) / ({before}) < {floor:.6g}) and ({before} >= 100)",
+            "for": "30m", "every": "1m",
+            "labels": {**labels, "severity": "warning", "valxel_alert": "traffic-floor"},
+            "annotations": {"summary": f"{comp}: traffic is under {floor:.0%} of the same hour last week"}}
 
 
 # -- the pull request

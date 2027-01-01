@@ -12,7 +12,8 @@ what it was asked to:
   audit     an audit record, one JSON line on stdout, that meets the shared schema
             (contracts/audit/valxel.audit.v1.schema.json)
   tracing   spans reach an OpenTelemetry collector (OTLP over HTTP)
-  events    /metrics has valxel_events_total
+  events    /metrics has the component's goal-event counter (<component>_events_total, with an
+            event label)
   flags     a flag is evaluated through OFREP (the product's Flipt)
 
 Around it: an OTLP collector, an OFREP flag service, an OpenID provider whose tokens the app accepts
@@ -20,7 +21,7 @@ Around it: an OTLP collector, an OFREP flag service, an OpenID provider whose to
 `model_reply`. An app that serves no HTTP names a line its output prints once it's up instead
 (`ready_log`). A step may send a record to Kafka instead of a request (`produce: {topic, key,
 value}`; needs confluent-kafka). A job says `once: true`: it runs to the end (exit 0) instead of serving, and
-`events_from: logs` looks for its valxel.events summary line instead of /metrics. `ready` and `metrics` (a path, or a whole URL for a management port) say where the
+`events_from: logs` looks for its product.events summary line instead of /metrics. `ready` and `metrics` (a path, or a whole URL for a management port) say where the
 app answers when it's up and where its metrics are. In conformance.yaml, env values may name them: {otlp}, {ofrep}, {issuer}, {jwks},
 {model}, {audience}, {files} (a folder holding conformance.yaml's `files`, one file each: synthetic
 values the app reads from a folder, as it reads its mounted secrets when deployed), and in later steps any value an earlier step saved (save: {name: "header:<name>"
@@ -47,6 +48,7 @@ import argparse
 import http.client
 import json
 import os
+import re
 import secrets
 import shlex
 import subprocess
@@ -397,18 +399,19 @@ def check(name: str, svc: Services, app: App, base: str, problems: list[str]) ->
             problems.append("tracing: no spans reached the collector")
         return f"{n} exports"
     if name == "events" and app.spec.get("events_from") == "logs":
-        lines = [ln for ln in app.logs().splitlines() if "valxel.events {" in ln]
+        lines = [ln for ln in app.logs().splitlines() if "product.events {" in ln]
         if not lines:
-            problems.append("events: no valxel.events summary line in the app's output")
+            problems.append("events: no product.events summary line in the app's output")
             return "missing"
         return f"{len(lines)} summary lines"
     if name == "events":
         url = app.spec.get("metrics", "/metrics")
         status, text, _ = _http("GET", url if url.startswith("http") else base + url)
-        if status != 200 or "valxel_events_total" not in text:
-            problems.append(f"events: /metrics ({status}) has no valxel_events_total")
+        found = GOAL_EVENTS.search(text) if status == 200 else None
+        if not found:
+            problems.append(f"events: /metrics ({status}) has no <component>_events_total series with an event label")
             return "missing"
-        return "valxel_events_total present"
+        return f"{found.group(1)} present"
     if name == "flags":
         n = svc.ofrep.count("/ofrep/v1/evaluate")
         if not n:
@@ -416,6 +419,10 @@ def check(name: str, svc: Services, app: App, base: str, problems: list[str]) ->
         return f"{n} evaluations"
     problems.append(f"{name}: not a check this suite knows")
     return "unknown"
+
+
+# A goal-event series (ADR 0013): <component>_events_total{event=...}; the platform's names don't count.
+GOAL_EVENTS = re.compile(r'(?m)^((?!valxel_)[a-z][a-z0-9_]*_events_total)\{[^}\n]*\bevent="')
 
 
 PG_PORT, KAFKA_PORT, REDIS_PORT, TEMPORAL_PORT = 55432, 59092, 56379, 57233
