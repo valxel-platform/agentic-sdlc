@@ -13,8 +13,7 @@ cloud IAM remain the last layer: this is the first.
 
 **Shadow mode** (ADR 0015, stage 2). Today's checks still decide. Each calls `shadow(...)` with
 its own answer; `decide` runs beside it, and a disagreement is logged (`authz.disagree`, with the
-action, the subject and both answers) and counted, never acted on. After two weeks of real traffic
-without disagreements, routes switch to `decide` (stage 3).
+action, the subject and both answers) and counted, never acted on. Enforcement requires separate review.
 """
 
 from __future__ import annotations
@@ -131,17 +130,21 @@ def shadow(action: str, subject: Subject, resource: Resource, context: dict | No
     """Compare today's answer with decide()'s, record a disagreement, and return decide()'s answer
     without acting on it. Never raises."""
     try:
+        from .rules import POLICY_ID
+
         got = decide(subject, action, resource, context)
     except Exception:  # never let the shadow break the real check
         log.exception("authz shadow %s", action)
         return deny("shadow failed")
     agree = bool(got) == bool(today)
+    log.info("authz.shadow policy=%s action=%s kind=%s allowed=%s agree=%s",
+             POLICY_ID, action, subject.kind, got.allowed, agree)
     with _lock:
         counts[(action, "agree" if agree else "disagree")] += 1
         if not agree:
             row = {"at": time.time(), "action": action, "subject": subject.login, "kind": subject.kind,
                    "resource": f"{resource.kind}:{resource.id}", "today": bool(today), "decide": bool(got),
-                   "reason": got.reason}
+                   "reason": got.reason, "policy_id": POLICY_ID}
             recent.append(row)
             del recent[:-RECENT]
     if not agree:
@@ -153,7 +156,7 @@ def shadow(action: str, subject: Subject, resource: Resource, context: dict | No
                 audit.record("authz.disagree", actor=subject.login, resource=(resource.kind, [resource.id]),
                              workspace=resource.workspace or None,
                              details={"action": action, "today": bool(today), "decide": bool(got),
-                                      "reason": got.reason})
+                                      "reason": got.reason, "policy_id": POLICY_ID})
             except Exception:  # the record is best effort; the log line above stands
                 log.exception("authz.disagree not recorded")
     return got
@@ -161,7 +164,10 @@ def shadow(action: str, subject: Subject, resource: Resource, context: dict | No
 
 def report() -> dict:
     """Agreement per action, and the latest disagreements: what stage 3 waits on."""
+    from .rules import POLICY_ID
+
     with _lock:
         actions = sorted({a for a, _ in counts})
-        return {"actions": {a: {"agree": counts[(a, "agree")], "disagree": counts[(a, "disagree")]} for a in actions},
+        return {"policy_id": POLICY_ID,
+                "actions": {a: {"agree": counts[(a, "agree")], "disagree": counts[(a, "disagree")]} for a in actions},
                 "recent": list(recent)}

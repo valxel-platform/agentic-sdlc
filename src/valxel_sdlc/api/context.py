@@ -158,7 +158,8 @@ def make_context(engine: FeatureEngine | None, auth: AuthConfig | None, oauth: G
         """Viewers see a product but don't start work on it."""
         ws = eng().services.settings.registry[product_id].workspace
         today = role_in(user, ws) != "viewer"
-        authz.shadow("product.start", authz.Subject.of(user), authz.Resource("product", product_id, ws), None, today)
+        resource, facts = product_facts(product_id)
+        authz.shadow("product.start", authz.Subject.of(user), resource, facts, today)
         if not today:
             raise HTTPException(403, "Viewers can't start features; ask an admin for the member role")
 

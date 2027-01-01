@@ -85,7 +85,8 @@ def test_assistant_scopes():
 
 def test_a_failing_rule_denies(monkeypatch):
     broken = RULES["product.start"]
-    monkeypatch.setitem(RULES, "product.start", type(broken)(broken.action, "", "", lambda s, r, c: 1 / 0))
+    failure = type(broken)(broken.action, "", "", lambda s, r, c: 1 / 0)
+    monkeypatch.setattr(authz.rules, "RULES", {"product.start": failure})
     assert not decide(person("member"), "product.start", Resource("product", "CLN", "acme"))
 
 
@@ -151,7 +152,7 @@ def test_no_new_route_decides_on_its_own():
 
 
 # --- the routes' rules against today's answers -----------------------------------------------------
-PEOPLE = {
+PEOPLE: dict[str, dict] = {
     "org": {"orgs": ["Acme"]},
     "member": {"roles": {"ws": "member"}},
     "narrowed": {"roles": {"ws": "member"}, "products": {"ws": ["OTHER"]}},
