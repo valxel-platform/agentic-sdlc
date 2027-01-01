@@ -35,7 +35,7 @@ def product(mapped=True, heavy=False):
     for d in ("all", *DOMAINS):
         repos = services(d) if d != "all" else []
         if mapped and repos:
-            domains[d] = dict(purpose=f"Purpose-{d}", components=repos)
+            domains[d] = dict(name=d.title(), purpose=f"Purpose-{d}", components=repos)
         owner = f"domain:{d}" if mapped and repos else "product"
         terms.append(dict(term=f"Term-{d}", meaning=f"Meaning-{d}", owner=owner))
         if repos:
@@ -59,6 +59,16 @@ def product(mapped=True, heavy=False):
     pack = dict(architecture=dict(rules=rules, adrs=decisions, terms=terms, components=list(apis)),
                 contracts=dict(apis=apis), capabilities=dict(live=caps))
     if mapped:
+        # Keep the bindings explicit and independent of the selector's reach logic.
+        for suffix, binding in [
+            ("CROSS-01", dict(owner="clinic/billing-01", repos=["clinic/billing-01", "clinic/scheduling-03"])),
+            ("LEGACY-01", dict(repos=["clinic/scheduling-04"])),
+            ("GLOBAL-01", dict(repos=[])),
+        ]:
+            rules.append(dict(id=f"BR-{suffix}", statement=f"Constraint-{suffix}", status="in_force",
+                              why=f"Evidence for BR-{suffix}.", **binding))
+            decisions.append(dict(id=f"ADR-{suffix}", title=f"Decision-{suffix}", status="accepted",
+                                  decision=f"Rationale for ADR-{suffix}.", **binding))
         pack["domains"] = domains
         pack["links"] = [dict(type="calls", from_kind="repo", from_id="clinic/scheduling-01",
                               to_kind="repo", to_id="clinic/billing-01", note="POST /fees")]
@@ -67,6 +77,10 @@ def product(mapped=True, heavy=False):
 
 def cases():
     yield Case("no-map", "architect", product(False), DOMAINS)
+    broken_map = product(False)
+    broken_map["errors"] = {"domains": "invalid domains.yaml"}
+    yield Case("unreadable-map", "spec", broken_map, PAIR, hold=True)
+    yield Case("labs-spec", "spec", product(), ("labs",))
     yield Case("combined-spec", "spec", product(), PAIR)
     for d in DOMAINS:
         yield Case(f"design-{d}", "architect", product(), PAIR if d in PAIR else (d,), d)
@@ -85,10 +99,17 @@ def expected(case):
     design = case.role == "architect"
     domains = (case.focus,) if case.focus else case.scope
     owners = {"product", *(f"domain:{d}" for d in domains), *(r for d in domains for r in services(d))}
+
+    def applies(record):
+        bindings = set(record.get("repos", []))
+        if record.get("owner"):
+            bindings.add(record["owner"])
+        return not bindings or bool(bindings & owners)
+
     for r in arch["rules"]:
-        yield "rule", r["id"], r["owner"] in owners, (r["statement"], r["why"])
+        yield "rule", r["id"], applies(r), (r["statement"], r["why"])
     for a in arch["adrs"]:
-        yield "decision", a["id"], design and a["owner"] in owners, (a["title"], a["decision"])
+        yield "decision", a["id"], design and applies(a), (a["title"], a["decision"])
     for t in arch["terms"]:
         yield "term", t["term"], t["owner"] in owners, (t["meaning"],)
     for c in case.pack["capabilities"]["live"]:
@@ -104,9 +125,21 @@ def summaries(case):
             if d not in ((case.focus,) if case.focus else case.scope)]
 
 
+def grade_hold(case, view):
+    sources = [item["source"] for item in view.unread]
+    if case.name == "unreadable-map":
+        evidence = "domains" in sources
+    elif case.name == "unreadable":
+        evidence = "architecture record rules/BR-BILLING-01.yaml" in sources
+    else:
+        evidence = not sources and any(word in view.why.lower() for word in ("fit", "budget", "overflow"))
+    return {"pass": bool(view.unresolved and view.why.strip() and evidence), "held": view.unresolved,
+            "reason": view.why, "unread": sources}
+
+
 def grade(case, view):
     if case.hold:
-        return {"pass": bool(view.unresolved and view.why), "held": view.unresolved, "reason": view.why}
+        return grade_hold(case, view)
     missing, extra, mismatch = [], [], []
     shown = {(r["kind"], r["id"]): r["full"] for r in view.shown}
     for kind, key, wanted, markers in expected(case):
