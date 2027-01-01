@@ -80,8 +80,14 @@ def test_missing_map_uses_real_single_domain_and_holds_cannot_pass_as_empty():
             view = reference(case)
             assert not ev.grade(case, view)["pass"]
             view.unresolved, view.why = True, "Cannot fit"
-            assert ev.grade(case, view)["pass"]
-
+            assert ev.grade(case, view)["pass"] == case.name.endswith("overflow")
+            view.unread = [{"source": "architecture record rules/BR-BILLING-01.yaml", "error": "invalid"}]
+            view.why = "Cannot read input"
+            assert ev.grade(case, view)["pass"] == (case.name == "unreadable")
+            view.unread = [{"source": "domains", "error": "invalid domains.yaml"}]
+            assert ev.grade(case, view)["pass"] == (case.name == "unreadable-map")
+            view.unread, view.why = [], "anything"
+            assert not ev.grade(case, view)["pass"]
 
 
 @pytest.mark.parametrize("owner", ["billing", "scheduling"])
@@ -92,3 +98,29 @@ def test_both_architects_must_see_only_the_agreed_version_and_operation(owner, l
     view = reference(case)
     view.text += "\n" + line
     assert not ev.grade(case, view)["pass"]
+
+
+@pytest.mark.parametrize("name", ["design-scheduling", "design-billing", "design-labs",
+                                  "fit-scheduling", "fit-billing", "labs-spec"])
+def test_additional_bindings_and_legacy_ownership(name):
+    case = next(c for c in ev.cases() if c.name == name)
+    for prefix in ("BR", "ADR"):
+        applicable = prefix == "BR" or case.role == "architect"
+        for suffix, local in [("CROSS-01", "labs" not in name), ("LEGACY-01", "scheduling" in name),
+                              ("GLOBAL-01", True)]:
+            key = f"{prefix}-{suffix}"
+            view = reference(case)
+            if applicable and local:
+                assert key in view.text
+                row = next(r for r in view.shown if r["id"] == key)
+                row["full"] = False
+            else:
+                assert key not in view.text
+                view.text += key
+            assert not ev.grade(case, view)["pass"]
+
+
+def test_bad_map_is_distinct_from_no_map():
+    case = next(c for c in ev.cases() if c.name == "unreadable-map")
+    assert "domains" not in case.pack and case.pack["errors"]["domains"]
+    assert not ev.grade(case, Selection())["pass"]
