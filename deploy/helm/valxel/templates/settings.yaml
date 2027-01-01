@@ -67,6 +67,9 @@ data:
   VALXEL_OIDC_CLIENT_ID: {{ required "auth.oidc.clientId" .Values.auth.oidc.clientId | quote }}
   VALXEL_OIDC_LABEL: {{ .Values.auth.oidc.label | quote }}
   VALXEL_OIDC_EMAIL_VERIFIED: {{ .Values.auth.oidc.emailVerified | quote }}
+  {{- with .Values.auth.oidc.workspaces }}
+  VALXEL_OIDC_WORKSPACES: {{ join "," . | quote }}
+  {{- end }}
   {{- with .Values.auth.oidc.groupsClaim }}
   VALXEL_OIDC_GROUPS_CLAIM: {{ . | quote }}
   {{- end }}

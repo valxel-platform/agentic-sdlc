@@ -76,7 +76,7 @@ CAPS = [
         "intake",
         "Guided intake",
         "The one front door for requests: the intake chat and the files people attach.",
-        ["intake", "attachments"],
+        ["intake", "attachments", "matching"],
     ),
     (
         "intake",

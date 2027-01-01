@@ -16,12 +16,17 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 import threading
+import time
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timezone
 from typing import Protocol
 
 from .firing import resolves, still_firing  # noqa: F401  (the core's; re-exported)
+
+log = logging.getLogger(__name__)
 
 SEVERITIES = ("sev1", "sev2", "sev3", "sev4")
 _ALERT_SEV = {"critical": "sev1", "page": "sev1", "high": "sev2", "error": "sev2", "major": "sev2",
@@ -617,23 +622,231 @@ def _defender_alert(payload: dict, item: dict) -> list[dict]:
          "namespace": named("k8s-namespace"), "subscription": subscription})]
 
 
+# The label holding where a cloud's finding came from, checked against the queue or the sender's token.
+FINDING_SCOPE = {"inspector": "account", "guardduty": "account", "scc": "project", "defender": "subscription"}
+
+
+def finding_account(signal: dict) -> str:
+    """The account, project or subscription a cloud's security finding came from; "" for anything else."""
+    label = FINDING_SCOPE.get(str(signal.get("source") or "")) if signal.get("category") == "security" else None
+    return str((signal.get("labels") or {}).get(label) or "").lower() if label else ""
+
+
+@dataclass
+class Placement:
+    """Where a cloud's security finding belongs. `found` holds what is proven; `why` says what isn't,
+    and then the finding is also kept for a person."""
+
+    found: list[tuple[dict, str, str]] = field(default_factory=list)  # (signal, product_id, repo)
+    why: str = ""
+    owners: tuple[str, ...] = ()  # whose on-call a critical one pages; empty is the platform's
+    unread: tuple[str, ...] = ()  # products that couldn't be checked: tried again (retry_unplaced)
+
+
+def _products(services) -> tuple[dict, list[str]]:
+    """({product_id: product}, those whose configuration can't be read)."""
+    out, unread = {}, []
+    for pid in services.settings.registry:
+        try:
+            out[pid] = services.snapshot(pid).product
+        except Exception as exc:  # noqa: BLE001 - unknown, which is not the same as absent
+            log.warning("placing a signal: %s is unreadable: %s", pid, type(exc).__name__)
+            unread.append(pid)
+    return out, unread
+
+
+def _names(product) -> dict[str, str]:
+    """{repo or OpenChoreo component name: repo}, lowercase."""
+    names = {r.name.split("/", 1)[-1].lower(): r.name for r in product.repos}
+    return names | {str(c).lower(): repo for repo, c in ((product.runtime or {}).get("components") or {}).items()}
+
+
+def _named(services, component: str, products) -> list[tuple[str, str]]:
+    """Every (product, repo) whose repo or OpenChoreo component has this name."""
+    readable = _products(services)[0] if component else {}
+    return [(pid, _names(p)[component.lower()]) for pid, p in readable.items()
+            if pid in products and component.lower() in _names(p)]
+
+
+def _environments(product, account: str) -> list[str]:
+    """The product's environments in this account, project or subscription (product.yaml's runtime.cloud)."""
+    rt = product.runtime or {}
+    accounts = (rt.get("cloud") or rt.get("aws") or {}).get("accounts") or {}
+    return sorted(str(env) for env, a in accounts.items() if str(a).lower() == account)
+
+
+def _env_of_namespace(services, product, envs: list[str], namespace: str) -> str:
+    """Which of these environments a workload's Kubernetes namespace is; "" when none. OpenChoreo names
+    it dp-<namespace>-<project>-<environment>-<hash of those>, with the parts cut to fit."""
+    rt = product.runtime or {}
+    ns = rt.get("namespace") or getattr(services.openchoreo, "default_namespace", "default")
+    for env in envs:
+        name = f"dp-{ns}-{rt.get('openchoreo_project')}-{env}"
+        if namespace.startswith("dp-") and namespace.endswith("-" + hashlib.sha256(name.encode()).hexdigest()[:8]):
+            return env
+    return ""
+
+
+# shortcut: what production runs is read component by component and kept a minute; build it from
+# deployments as they happen once reading it slows a webhook.
+RUNNING_S = 60
+
+
+def running_images(services) -> tuple[dict[str, list[tuple[str, str]]], list[str]]:
+    """({image digest: [(product, repo)]} for every production component, the products whose
+    components couldn't all be read). Only a complete read is kept."""
+    kept = getattr(services, "_running_images", None)
+    if kept and time.monotonic() - kept[0] < RUNNING_S:
+        return kept[1], []
+    products, unread = _products(services)
+    images: dict[str, list[tuple[str, str]]] = {}
+    for pid, product in products.items():
+        rt = product.runtime or {}
+        for repo in dict.fromkeys([*(r.name for r in product.repos), *(rt.get("components") or {})]):
+            at = {"component": (rt.get("components") or {}).get(repo, repo), "project": rt.get("openchoreo_project"),
+                  "namespace": rt.get("namespace")}
+            try:
+                release = services.openchoreo.deployment(env="production", **at).get("release")
+                image = services.openchoreo.release_image(release=release, **at)["image"] if release else ""
+            except Exception as exc:  # noqa: BLE001 - unknown, which is not the same as absent
+                log.warning("placing a finding: %s of %s is unreadable: %s", repo, pid, type(exc).__name__)
+                unread.append(pid)
+                continue
+            if image:
+                images.setdefault(image.rsplit("@", 1)[-1], []).append((pid, repo))
+    if not unread:
+        services._running_images = (time.monotonic(), images)
+    return images, list(dict.fromkeys(unread))
+
+
+def _place_threat(services, sig: dict, account: str) -> Placement:
+    """A threat is about what runs in the account it came from: one product's, in one environment."""
+    products, unread = _products(services)
+    if unread:  # any of them may run there too
+        return Placement(why=f"these products' configuration couldn't be read: {', '.join(unread)}",
+                         unread=tuple(unread))
+    here = {pid: envs for pid, p in products.items() if (envs := _environments(p, account))}
+    comp = str(sig.get("component") or "")
+    found = [(pid, repo) for pid in here if (repo := _names(products[pid]).get(comp.lower()))]
+    if not found and len(here) == 1:
+        found = [(next(iter(here)), "")]  # a key, a bucket, the cluster: the account is one product's
+    if len(found) != 1:
+        one = len({services.workspaces.workspace_of(p) for p in here}) == 1
+        return Placement(why=f"nothing proves which product {comp or 'this'} in {account} belongs to "
+                             f"(products that run there: {len(here)})", owners=tuple(sorted(here)) if one else ())
+    [(pid, repo)] = found
+    envs = here[pid]
+    env = envs[0] if len(envs) == 1 else _env_of_namespace(
+        services, products[pid], envs, str((sig.get("labels") or {}).get("namespace") or ""))
+    if not env:
+        return Placement(why=f"{pid} runs {' and '.join(envs)} in {account}, and nothing says which this is in",
+                         owners=(pid,))
+    return Placement([({**sig, "env": env}, pid, repo)])
+
+
+def _digest(sig: dict) -> str:
+    return str(sig["labels"].get("image") or "").rsplit("@", 1)[-1]
+
+
+def _own_words(sig: dict, repo: str) -> dict:
+    """The finding as a product that runs the image sees it: the image and the CVE. The rest is about
+    the account that keeps the image, which may be another workspace's."""
+    cve, name = sig["labels"]["vulnerability"], repo.split("/", 1)[-1]
+    fix = " A fixed version exists: rebuild with it." if sig["severity"] == "sev2" else ""
+    return {**sig, "component": name, "title": f"{name}: {cve}", "url": "",
+            "detail": f"The image it runs in production has {cve}.{fix} Image {_digest(sig)}.",
+            "fingerprint": f"image:{_digest(sig)}:{cve}", "labels": {"vulnerability": cve, "image": _digest(sig)}}
+
+
+def _place_vulnerability(services, sig: dict, account: str) -> Placement:
+    """A vulnerable image is kept in the account that built it and pulled by the ones that run it, under
+    any component name: the digest a product's production runs is the proof, and each one is told."""
+    if sig.get("status") == "resolved":  # fixed: production may no longer run that image
+        told = [({**sig, "fingerprint": fp}, pid, "") for pid in services.settings.registry
+                for fp in (sig["fingerprint"], _own_words(sig, "")["fingerprint"])
+                if services.signals.open_incident_for(pid, fp, "")]
+        return Placement([(s if s["fingerprint"] == sig["fingerprint"] else _own_words(s, ""), p, r)
+                          for s, p, r in told], "" if told else "no open incident is about it")
+    images, unread = running_images(services)
+    found = images.get(_digest(sig), [])
+    own = len(found) == 1 and _environments(services.snapshot(found[0][0]).product, account)
+    placed = [(sig if own else _own_words(sig, repo), pid, repo) for pid, repo in found]
+    if unread:
+        return Placement(placed, f"what these products run couldn't be read: {', '.join(unread)}", unread=tuple(unread))
+    return Placement(placed, "" if placed else "no product's production is known to run this image")
+
+
+def place(services, sig: dict) -> Placement:
+    """Where a signal belongs. For a cloud's security finding a name alone proves nothing (two
+    workspaces can each have a shared-api), and what couldn't be checked is never taken as absent."""
+    account = finding_account(sig)
+    if account and not sig.get("product_id"):
+        return (_place_vulnerability if "vulnerability" in sig["labels"] else _place_threat)(services, sig, account)
+    pid, repo = resolve_product(services, sig)
+    return Placement([(sig, pid, repo)]) if pid else Placement(why=unmatched_reason(services, sig))
+
+
+def retry_unplaced(engine) -> int:
+    """The watcher's job: a finding kept because some product couldn't be checked is placed again once
+    that changed, oldest first. Its record goes only once what replaces it is stored (the incident, or a
+    newer record), so a failure or a stop in between leaves it for the next run."""
+    services, n = engine.services, 0
+    rows = services.signals.waiting()
+    config = _products(services)[1] if rows else []
+    running = running_images(services)[1] if any("vulnerability" in r["labels"] for r in rows) else []
+    for row in rows:
+        if row["unread"] == (running if "vulnerability" in row["labels"] else config):
+            continue
+        sig = {k: v for k, v in row.items() if k not in ("id", "unread", "reason", "received_at")}
+        try:
+            touched = engine.ingest([sig], background=True, replay=row["id"])
+        except Exception:
+            log.exception("%s couldn't be placed again; it stays pending", row["fingerprint"])
+            continue
+        if all(engine.saved(i) for i in touched):
+            services.signals.retire_unmatched(row["id"])
+            n += 1
+    return n
+
+
+def page_finding(services, sig: dict, owners: tuple[str, ...], why: str) -> None:
+    """A critical threat that opens no incident still reaches a person: its owners' on-call, or the
+    platform's (the routing key "platform"). The page carries no title: whose it is may be unknown."""
+    account = finding_account(sig)
+    if not account or sig["severity"] != "sev1" or sig["status"] != "firing":
+        return
+    ref = "finding-" + hashlib.sha256(str(sig.get("fingerprint")).encode()).hexdigest()[:12]
+    source = sig.get("source", "")
+
+    def tell(to: str) -> bool:
+        try:
+            said = services.pager.trigger({
+                "incident_id": f"{ref}:{to}", "product_id": to, "title": "", "severity": "sev1", "component": "",
+                "env": sig.get("env"), "source": source, "data_class": "phi", "path": "/incidents",
+                "why": f"a critical {source} finding in {account} opened no incident: "
+                       f"{why if owners else 'whose it is is unknown'}. Open it in the cloud's console"}, urgent=True)
+        except Exception as exc:  # noqa: BLE001 - the finding is kept either way
+            said = f"not paged: {type(exc).__name__}"
+        return not said.startswith("not paged")
+
+    if not any([tell(p) for p in owners]) and not tell("platform"):
+        log.error("critical finding %s in %s reached nobody", ref, account)
+
+
 def resolve_product(services, signal: dict) -> tuple[str, str]:
     """(product_id, repo) for a signal: an explicit product label wins; otherwise the component is
-    matched against each product's repos and OpenChoreo component names."""
+    matched against each product's repos and OpenChoreo component names. A name several products use
+    matches none of them."""
     reg = services.settings.registry
     pid = signal.get("product_id") if signal.get("product_id") in reg else ""
-    comp = (signal.get("component") or "").lower()
-    for product_id in ([pid] if pid else list(reg)):
-        try:
-            product = services.snapshot(product_id).product
-        except Exception:
-            continue
-        names = {r.name.split("/", 1)[-1].lower(): r.name for r in product.repos}
-        names |= {str(c).lower(): repo for repo, c in ((product.runtime or {}).get("components") or {}).items()}
-        if comp and comp in names:
-            return product_id, names[comp]
-        if pid:
-            return pid, ""
+    if finding_account(signal) and not pid:
+        at = place(services, signal)
+        return at.found[0][1:] if len(at.found) == 1 and not at.why else ("", "")
+    found = _named(services, str(signal.get("component") or ""), [pid] if pid else reg)
+    if pid:
+        return found[0] if found else (pid, "")
+    if found:
+        return found[0] if len(found) == 1 else ("", "")
     # An OpenChoreo alert names its project: the product (or one of its lanes) running there.
     project = (signal.get("labels") or {}).get("project", "")
     if project:
@@ -658,8 +871,11 @@ class SignalStore(Protocol):
     def open_incidents(self, product_id: str) -> list[str]: ...
     def move(self, from_incident: str, to_incident: str, fingerprint: str | None = None) -> int: ...
     # Signals that matched no product: kept so a mislabelled alert is seen and fixed, not lost.
-    def add_unmatched(self, signal: dict, reason: str) -> None: ...
+    def add_unmatched(self, signal: dict, reason: str) -> int: ...  # its record's id
     def unmatched(self, limit: int = 100) -> list[dict]: ...
+    def waiting(self) -> list[dict]: ...  # those to place again (retry_unplaced), oldest first, with their id
+    def retire_unmatched(self, row_id: int) -> None: ...  # this record only: what replaces it is stored
+    def forget_unmatched(self, fingerprint: str, before: int | None = None) -> None: ...  # resolved since
 
 
 # How long a signal that matched no product is kept.
@@ -673,6 +889,12 @@ def unmatched_reason(services, signal: dict) -> str:
     project = (signal.get("labels") or {}).get("project", "")
     if pid and pid not in services.settings.registry:
         return f"it names product {pid}, which isn't in the registry"
+    if len(_named(services, comp, services.settings.registry)) > 1:
+        return f"component {comp} is a name several products use, and it names no product"
+    return _unknown_reason(comp, project)
+
+
+def _unknown_reason(comp: str, project: str) -> str:
     if comp and project:
         return (f"component {comp} matches no product's repos or OpenChoreo components, and OpenChoreo project "
                 f"{project} belongs to no product")
@@ -688,6 +910,7 @@ class InMemorySignalStore:
         self.rows: list[dict] = []
         self.closed: set[str] = set()
         self.unmatched_rows: list[dict] = []
+        self._last_id = 0
         self._lock = threading.Lock()
 
     def add(self, incident_id, product_id, signal) -> None:
@@ -725,14 +948,29 @@ class InMemorySignalStore:
                     n += 1
             return n
 
-    def add_unmatched(self, signal, reason) -> None:
+    def add_unmatched(self, signal, reason) -> int:
         with self._lock:
-            self.unmatched_rows.append({**signal, "reason": reason, "received_at": now()})
+            self._last_id += 1
+            self.unmatched_rows.append({**signal, "reason": reason, "received_at": now(), "id": self._last_id})
             del self.unmatched_rows[:-1000]
+            return self._last_id
 
     def unmatched(self, limit=100) -> list[dict]:
         with self._lock:
-            return [dict(r) for r in reversed(self.unmatched_rows[-limit:])]
+            return [{k: v for k, v in r.items() if k != "id"} for r in reversed(self.unmatched_rows[-limit:])]
+
+    def waiting(self) -> list[dict]:
+        with self._lock:
+            return [dict(r) for r in self.unmatched_rows if r.get("unread")]
+
+    def retire_unmatched(self, row_id) -> None:
+        with self._lock:
+            self.unmatched_rows = [r for r in self.unmatched_rows if r["id"] != row_id]
+
+    def forget_unmatched(self, fingerprint, before=None) -> None:
+        with self._lock:
+            self.unmatched_rows = [r for r in self.unmatched_rows if r.get("fingerprint") != fingerprint
+                                   or (before is not None and r["id"] >= before)]
 
 
 class PostgresSignalStore:
@@ -793,17 +1031,33 @@ class PostgresSignalStore:
                 (to_incident, from_incident, fingerprint, fingerprint))
             return cur.rowcount
 
-    def add_unmatched(self, signal, reason) -> None:
+    def add_unmatched(self, signal, reason) -> int:
         with self.pool.connection() as conn:
-            conn.execute("INSERT INTO valxel_unmatched_signals (data, reason) VALUES (%s::jsonb, %s)",
-                         (json.dumps(signal, default=str), reason))
+            row = conn.execute("INSERT INTO valxel_unmatched_signals (data, reason) VALUES (%s::jsonb, %s) "
+                               "RETURNING id", (json.dumps(signal, default=str), reason)).fetchone()
             conn.execute("DELETE FROM valxel_unmatched_signals WHERE received_at < now() - make_interval(days => %s)",
                          (UNMATCHED_DAYS,))
+        return row["id"]
 
     def unmatched(self, limit=100) -> list[dict]:
         with self.pool.connection() as conn:
             rows = conn.execute("SELECT data, reason, received_at FROM valxel_unmatched_signals ORDER BY id DESC LIMIT %s",
                                 (limit,)).fetchall()
         return [{**dict(r["data"]), "reason": r["reason"], "received_at": r["received_at"].isoformat()} for r in rows]
+
+    def waiting(self) -> list[dict]:
+        with self.pool.connection() as conn:
+            rows = conn.execute("SELECT id, data FROM valxel_unmatched_signals WHERE data ? 'unread' "
+                                "ORDER BY id").fetchall()
+        return [{**dict(r["data"]), "id": r["id"]} for r in rows]
+
+    def retire_unmatched(self, row_id) -> None:
+        with self.pool.connection() as conn:
+            conn.execute("DELETE FROM valxel_unmatched_signals WHERE id = %s", (row_id,))
+
+    def forget_unmatched(self, fingerprint, before=None) -> None:
+        with self.pool.connection() as conn:
+            conn.execute("DELETE FROM valxel_unmatched_signals WHERE data->>'fingerprint' = %s "
+                         "AND (%s::bigint IS NULL OR id < %s)", (fingerprint, before, before))
 
 

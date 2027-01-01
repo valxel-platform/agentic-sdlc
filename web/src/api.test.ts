@@ -264,6 +264,7 @@ const cases: Case[] = [
     method: "GET",
     path: "/costs/P1?month=2026-11",
   },
+  { name: "linkSignIn", call: () => api.linkSignIn(), method: "POST", path: "/auth/link", body: {} },
   { name: "authConfig", call: () => api.authConfig(), method: "GET", path: "/auth/config" },
   { name: "me", call: () => api.me(), method: "GET", path: "/me" },
   { name: "features", call: () => api.features(), method: "GET", path: "/features" },

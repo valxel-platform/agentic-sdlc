@@ -3,6 +3,7 @@
 import importlib.util
 import json
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -19,7 +20,7 @@ FLOW = yaml.safe_load(TEXT)
 spec = importlib.util.spec_from_file_location("live_evals", ROOT / "scripts/live_evals.py")
 live_evals = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(live_evals)
-IDS = [(c.id, c.phase) for c in live_evals.release_evals.corpus(ROOT) if c.phase in live_evals.PHASES]
+IDS = [(c.id, c.phase) for c in live_evals.committed()]
 
 
 def rows(ids=IDS, **more):
@@ -34,14 +35,56 @@ def rows(ids=IDS, **more):
     (rows(), rows() + rows(IDS[:1]), 1), (rows(IDS[1:]), rows(), 1), (rows(), rows(passed=False), 1)])
 def test_only_two_whole_runs_can_pass(monkeypatch, tmp_path, capsys, current, candidate, code):
     got = iter([current, candidate])
-    monkeypatch.setattr(live_evals.evals, "run", lambda *a, **k: {"results": (r := next(got)), "summary":
-                                                                  live_evals.evals.summarize(r)})
+    monkeypatch.setattr(live_evals, "replay", lambda *a: {"results": (r := next(got)),
+                                                          "summary": live_evals.evals.summarize(r)})
     monkeypatch.setattr(sys, "argv", ["x", "--mode", "stub", "--candidate", str(ROOT / "sdlc-config/config"),
                                       "--out", str(tmp_path / "r.json")])
     assert live_evals.main() == code
     said = capsys.readouterr().out
     assert ("At or above the bar" in said) is (code == 0) and ("Below the bar" in said) is (code == 1)
     assert (json.loads((tmp_path / "r.json").read_text())["verdict"]["state"] == "passed") is (code == 0)
+
+
+WATCH = """
+import json, runpy, sys
+from valxel_sdlc.gateway import StubProvider
+real, seen = StubProvider.complete, []
+def complete(self, req):
+    seen.append(repr(req.layers))
+    return real(self, req)
+StubProvider.complete = complete
+sys.argv = [sys.argv[1], "--one", "--mode", "stub", "--out", sys.argv[2] + ".run"]
+try:
+    runpy.run_path(sys.argv[0], run_name="__main__")
+except SystemExit as end:
+    assert not end.code
+open(sys.argv[-1][:-4], "w").write(json.dumps(seen))
+"""
+
+
+def test_each_config_s_own_instructions_reach_the_model(monkeypatch, tmp_path):
+    """The instructions are kept per process: in one process, both runs would have been the first config's."""
+    real, prompts = subprocess.run, {}
+
+    def watched(cmd, env, check):
+        assert cmd[:3] == [sys.executable, live_evals.__file__, "--one"] and check
+        name = Path(env["VALXEL_CONFIG_DIR"]).name
+        real([sys.executable, "-c", WATCH, cmd[1], str(tmp_path / f"{name}.json")], env=env, cwd=tmp_path, check=True)
+        prompts[name] = json.loads((tmp_path / f"{name}.json").read_text())
+        Path(cmd[-1]).write_text((tmp_path / f"{name}.json.run").read_text())
+
+    for name in ("current", "candidate"):
+        shutil.copytree(ROOT / "sdlc-config/config", tmp_path / name)
+        persona = tmp_path / name / "personas/strategist.md"
+        persona.write_text(persona.read_text() + f"\nMARK-{name.upper()}\n")
+    monkeypatch.setattr(subprocess, "run", watched)
+    monkeypatch.setenv("VALXEL_CONFIG_DIR", str(tmp_path / "current"))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "argv", ["x", "--mode", "stub", "--candidate", "candidate", "--out", "r.json"])
+    live_evals.main()
+    for name, other in (("current", "candidate"), ("candidate", "current")):
+        assert any(f"MARK-{name.upper()}" in p for p in prompts[name])
+        assert not any(f"MARK-{other.upper()}" in p for p in prompts[name])
 
 
 def test_only_main_after_a_person_agrees_gets_a_token():

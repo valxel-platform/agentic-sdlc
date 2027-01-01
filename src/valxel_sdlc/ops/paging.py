@@ -13,7 +13,8 @@ about it, in two ways, each its own alert on the product's PagerDuty service:
 On-call's first decision in the tool acknowledges what was sent; the incident reaching its
 postmortem (or being merged into another) resolves it. Set each service's urgency to "based on
 alert severity". Each product's service is reached with its Events API v2 integration key
-(VALXEL_PAGERDUTY_ROUTING_KEYS='{"CLN": "<key>", "PAY": "<key>"}').
+(VALXEL_PAGERDUTY_ROUTING_KEYS='{"CLN": "<key>", "PAY": "<key>", "platform": "<key>"}'); "platform"
+is the platform team's own, for a critical security finding no single workspace can be shown to own.
 
 A page says which incident, how bad, where and why on-call is needed, and links to the incident
 in the tool. It never carries signal details or logs, and for PHI and payments products not even
@@ -71,7 +72,7 @@ def page_payload(incident: dict, routing_key: str, public_url: str, urgent: bool
         summary = f"{iid} {sev.upper()}{where} needs on-call ({incident.get('why') or 'the tool could not fix it'}){what}"
     else:
         summary = f"{iid} {sev.upper()}{where}, the SDLC tool is mitigating it (no action needed){what}"
-    url = f"{public_url.rstrip('/')}/incidents/{iid}"
+    url = public_url.rstrip("/") + (incident.get("path") or f"/incidents/{iid}")
     details = {"incident": iid, "product": product, "severity": sev,
                "environment": incident.get("env") or "production", "open in the tool": url}
     if urgent and incident.get("why"):

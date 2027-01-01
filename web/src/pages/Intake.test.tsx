@@ -608,6 +608,31 @@ describe("duplicates", () => {
     expect(screen.queryByText("Likely the same")).not.toBeInTheDocument();
   });
 
+  it("starts an enhancement of what it is the same as, and says when something may be missed", async () => {
+    const same = {
+      kind: "feature",
+      id: "CLN-2",
+      title: "CSV export v1",
+      status: "released",
+      stage: "",
+    } as const;
+    apiMock.intake.mockResolvedValue(
+      session({
+        draft: draft({
+          similar: [{ ...same, score: 1, duplicate: true, relation: "same", reason: "It exports too." }],
+          enhances: { ...same, product_id: "CLN", relation: "same" },
+          match: { mode: "words", note: "Compared by words only this time." },
+        }),
+        missing: [],
+        ready: true,
+      }),
+    );
+    renderIntake();
+    expect(await screen.findByText(/^Enhances CLN-2/)).toBeInTheDocument();
+    expect(screen.getByText("Compared by words only this time.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Start this feature" })).toBeEnabled();
+  });
+
   it("shows the reason once the person has given one", async () => {
     apiMock.intake.mockResolvedValue(
       session({

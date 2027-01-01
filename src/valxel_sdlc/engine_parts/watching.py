@@ -238,6 +238,7 @@ class WatchingMixin:
         """The watcher's housekeeping, and how often each runs (watcher_jobs.py records how it goes)."""
         from .. import standards_upkeep
         from ..ops import alarm_queues, catch_up
+        from ..ops.signals import retry_unplaced
         from ..watcher_jobs import DAILY, Job
 
         return [
@@ -251,6 +252,7 @@ class WatchingMixin:
             Job("catch_up_signals", lambda: catch_up.run(self), 300, stale_hours=2),
             # Each data plane's cloud alarms, from the queue in its own account (T-199).
             Job("read_alarm_queues", lambda: alarm_queues.run(self), 30, stale_hours=1),
+            Job("retry_unplaced", lambda: retry_unplaced(self), 300, stale_hours=1),  # (ops/signals.py)
             Job("anchor_audit_chains", self._audit_anchorer().run, 3600, stale_hours=3),  # (audit_anchors.py)
             Job("snapshot_inventories", self.snapshot_inventories, DAILY),  # one inventory snapshot a day
             Job("collect_outcomes", self.collect_outcomes, DAILY),  # readouts and goal trends move daily

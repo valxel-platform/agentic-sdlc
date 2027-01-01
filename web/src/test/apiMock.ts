@@ -67,6 +67,7 @@ function applyDefaults() {
   apiMock.productCost.mockResolvedValue(undefined);
   apiMock.authConfig.mockResolvedValue({ mode: "dev" });
   apiMock.devLogin.mockResolvedValue(undefined);
+  apiMock.linkSignIn.mockResolvedValue({ ok: true });
   apiMock.logout.mockResolvedValue({ ok: true });
   apiMock.me.mockResolvedValue(undefined);
   apiMock.features.mockResolvedValue([]);
@@ -155,6 +156,7 @@ export const apiMock = {
   productCost: vi.fn(),
   authConfig: vi.fn(),
   devLogin: vi.fn(),
+  linkSignIn: vi.fn(),
   logout: vi.fn(),
   me: vi.fn(),
   features: vi.fn(),

@@ -799,9 +799,33 @@ progress, released or stopped) and every live capability:
 | `POST /api/features` | A likely duplicate is refused (409, with the matches) unless `not_duplicate_reason` is given |
 | G1 | The approver sees the matches and the creator's reason, and decides |
 
-Matching uses shared words (title words weighted double, common words ignored, word endings
-reduced), so it catches repeats and rewordings. A request that describes the same thing in
-entirely different words gets through to G1, where the approver sees the closest matches.
+This check uses shared words (title words weighted double, common words ignored, word endings
+reduced), so it catches repeats and rewordings.
+
+**In other words.** The intake chat also compares by meaning, so "give shoppers their money back" finds
+"Refunds". It looks at the product's features (not stopped ones) and at the live capabilities of every product the
+person can see:
+
+1. An embedding model picks the five closest. It only chooses what is read next: a score can't tell a refund from a
+   bank dispute.
+2. A small model (the `router` role) says which of them the request is the same as, or extends, and why.
+3. The person chooses: enhance it, or it's something new. Only a plain choice counts: anything else is asked again.
+
+An enhancement starts in the product that has what it extends, and names it, so the agents start from it and the G1
+approver sees it. "Something new" needs a reason, and the G1 approver sees that reason and what was suggested from the
+same product. Nothing from the person's other products is shown there, as its readers may not see them.
+
+An answer holds only for that request. Changing the product, title or problem, in the chat or the draft, drops the
+answer and compares again; submitting checks this too.
+
+If the person loses access to a product they had when the chat began, the agent's earlier replies are removed with the
+comparison, since each was written with all their products in view. So is any part of the draft the agent had worded: it
+is asked for again. What the person said or typed stays. A submitted chat isn't changed, only shown without those parts.
+
+The embedding model is optional: add a role named `embedder` to `sdlc-config/config/models.yaml`, with a price. Its
+provider needs an OpenAI-compatible `/embeddings` API and must be allowed `phi`, as everything typed at intake is held
+to the strictest class. Without one, the small model reads the names of everything itself (the closest 200 by words when
+there are more), and the draft says so. If that fails too, the chat says it compared by words only.
 
 **After release.** The capability goes live in the catalog with its decisions and API changes, and
 the pipeline opens a pull request in the governance repo that adds the feature's ADRs (accepted),
@@ -1216,6 +1240,16 @@ warning and keeps it for 30 days with the reason, such as "component billing-cro
 product's repos or OpenChoreo components". Members of the platform's org see them at the bottom of
 the Incidents page and at `GET /api/signals/unmatched`, so the source can be fixed before it
 matters. They may come from any product, so nobody else sees them.
+
+**Security findings are placed by where they came from, not by name.** A threat (GuardDuty, Security
+Command Center, Defender) goes to the product whose `runtime.cloud` names that account, project or
+subscription, so set it for every product. If one account holds several environments, the workload's
+OpenChoreo namespace says which. A vulnerable image goes to each product whose production runs that
+digest. A finding nothing can place is kept as unmatched; if that is because a product's configuration
+or cluster couldn't be read, the tool places it once it can. If it is a critical threat, on-call
+is paged: the account's products when one workspace has them all, otherwise the platform team, through
+the `platform` key in `VALXEL_PAGERDUTY_ROUTING_KEYS`. Without that key nobody is paged for those, and
+the tool logs an error.
 
 **Paging on-call (PagerDuty).** Each product has a PagerDuty service; the tool sends it events with
 the service's Events API v2 integration key (`ops/paging.py`). Two kinds of page, each its own

@@ -116,6 +116,49 @@ the supplied trace, not every possible paraphrase or unrecorded internal read.
 A fallback trace cannot pass as an embedding run. Test traces validate the
 grader only. Do not use simulated results as rollout evidence.
 
+### Capturing the intake comparison
+
+With semantic intake (#475) installed and the staging evaluation gateway configured,
+run the applicable command. Each run makes model calls on the 11 fixture requests.
+
+```bash
+python -m evals.knowledge.intake --live --mode names --strict
+python -m evals.knowledge.intake --live --mode embeddings --strict
+```
+
+Use a judge-only configuration for names and one with an approved embedder for
+embeddings. The mode sets the expected result and never changes routing.
+Check the actual mode in each case. Authentication failures can produce a words
+fallback, which fails both gates. Embeddings reports leave full-catalog coverage,
+omissions and unjudged counts null because only the shortlist goes to the judge.
+
+Each request starts a fresh in-memory draft with the original request as its
+problem and the frozen catalog as the only source of candidates. The runner
+captures the question, candidates, offers and selection from `IntakeAgent.recheck`
+before the user answers. It grades them in memory and prints scores only.
+This exercises comparison and offer generation. It does not test the chat's
+extraction of the draft or submit a feature.
+
+### Comparing the names fallback
+
+Replay a separate capture using the following command.
+
+```bash
+python -m evals.knowledge.intake --mode names --traces names.json --strict
+```
+
+Use the same case keys and trace fields, with
+`"mode": "names"`. The default replay still requires embeddings. Mixed modes
+fail strict scoring. A replay grades recorded decisions and makes no model calls.
+
+For names, every visible catalog ID must be supplied and judged exactly once.
+`fully_covered` counts cases meeting that condition. Check `eligible`, `omitted`
+and `unjudged` per case, especially when intake limits a long catalog to 200
+names. Partial coverage fails strict scoring even when the judge saw the target.
+`retrieved_at_5` is null for names. Compare `correct_offers_at_3` (target and
+relation), false offers, leaks and overall pass status across both modes.
+A correct offer alone does not excuse a wrong extra offer or automatic selection.
+
 ### How to interpret a pass
 
 Each case has at most one valid enhancement target. Other candidates may be
