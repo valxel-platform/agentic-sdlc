@@ -33,7 +33,8 @@ def existing(gh: StubGitHub, repo: str, *, ghas: bool = True, files: bool = True
     """A repo as someone set it up by hand: GitHub's defaults, nothing from the standards (but the
     platform's managed workflows, unless `workflows` is False: they have tests of their own)."""
     if workflows:
-        for path, name in {".github/workflows/security.yml": "security.yml",
+        for path, name in {"contracts/events/run.finished.v1.schema.json": "contracts/run.finished.v1.schema.json",
+                           ".github/workflows/security.yml": "security.yml",
                            ".github/workflows/secrets.yml": "governance-secrets.yml",
                            ".github/workflows/datasets.yml": "governance-datasets.yml",
                            ".github/scripts/datasets.py": "datasets.py",
@@ -397,6 +398,7 @@ def test_managed_workflows_that_differ_or_are_missing_come_back_by_pull_request(
     gh.files[(lane, "main", ".github/workflows/security.yml")] = rs.standard_file("security.yml")
     gh.files[(lane, "main", ".github/scripts/report.py")] = rs.standard_file("report.py")
     gh.files[(lane, "main", ".github/scripts/conformance.py")] = rs.standard_file("conformance.py")
+    gh.files[(lane, "main", "contracts/events/run.finished.v1.schema.json")] = rs.standard_file("contracts/run.finished.v1.schema.json")
     for name in ("valxel.events.v1", "valxel.flag_cohorts.v1"):
         gh.files[(lane, "main", f"contracts/events/{name}.schema.json")] = rs.standard_file(f"contracts/{name}.schema.json")
     assert not [d for d in rs.reconcile(gh, target(svc, lane), apply=False).drift if d.area == "workflows"]
