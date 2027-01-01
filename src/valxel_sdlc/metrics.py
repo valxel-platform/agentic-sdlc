@@ -7,11 +7,19 @@ Each process counts what it serves and runs:
     valxel_agent_sessions_total{role,outcome}        agent sessions: success, failure, unavailable
                                                      (the model provider or gateway refused)
     valxel_agent_session_seconds{role}               how long sessions took
+    valxel_queue_start_deadline_total{outcome}       each queued run, once, against its 5-minute start
+                                                     deadline: in_time or late (ADR 0013)
+    valxel_queue_start_delay_seconds                 how long runs waited to start (a histogram)
+    valxel_audit_delivery_deadline_total{outcome}    each audit record, once, against its 5-minute
+                                                     delivery deadline: in_time or late
+    valxel_audit_delivery_seconds                    how long records took to reach the sink
 
 and, read when scraped (GET /metrics, with VALXEL_METRICS_TOKEN as a bearer token):
 
     valxel_queue_jobs{state}, valxel_queue_oldest_seconds   the run queue
     valxel_audit_backlog                                    audit records not yet sent to the sink
+    valxel_queue_overdue, valxel_audit_overdue              runs not started, and records not delivered,
+                                                            after 15 minutes
     valxel_watcher_job_failing{job}                         housekeeping jobs failing now
 
 Every replica publishes its counters to the cluster's shared notes each minute, so the watcher's
@@ -36,6 +44,9 @@ from typing import Any
 
 BUCKETS = (0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 300, 900, 1800, 3600)
 REPLICA = f"{socket.gethostname()}:{os.getpid()}"
+DEADLINE_S = 300.0  # ADR 0013: a run starts, and an audit record reaches the sink, within 5 minutes
+OVERDUE_S = 900.0  # after 15 minutes it's overdue and escalates
+DEADLINE_OUTCOMES = ("in_time", "late")
 
 
 class Registry:
@@ -97,6 +108,42 @@ REGISTRY = Registry()
 def request(method: str, route: str, status: int, seconds: float) -> None:
     REGISTRY.inc("valxel_http_requests_total", {"method": method, "route": route, "code": f"{status // 100}xx"})
     REGISTRY.observe("valxel_http_request_seconds", {"route": route}, seconds)
+
+
+def run_started(outcome: str, waited_s: float) -> None:
+    """A queued run started; `outcome` is empty when its deadline was already counted."""
+    if outcome:
+        REGISTRY.inc("valxel_queue_start_deadline_total", {"outcome": outcome})
+        REGISTRY.observe("valxel_queue_start_delay_seconds", {}, waited_s)
+
+
+def runs_late(n: int) -> None:
+    """Queued runs whose deadline passed before they started."""
+    if n:
+        REGISTRY.inc("valxel_queue_start_deadline_total", {"outcome": "late"}, n)
+
+
+def audit_delivered(outcome: str, seconds: float) -> None:
+    """An audit record the sink confirmed; `outcome` is empty when its deadline was already counted."""
+    REGISTRY.observe("valxel_audit_delivery_seconds", {}, seconds)
+    if outcome:
+        REGISTRY.inc("valxel_audit_delivery_deadline_total", {"outcome": outcome})
+
+
+def audit_late(n: int) -> None:
+    """Audit records whose deadline passed before the sink confirmed them."""
+    if n:
+        REGISTRY.inc("valxel_audit_delivery_deadline_total", {"outcome": "late"}, n)
+
+
+def _zero() -> None:
+    """ADR 0013: counters exist at zero from the first start, for every outcome."""
+    for name in ("valxel_queue_start_deadline_total", "valxel_audit_delivery_deadline_total"):
+        for outcome in DEADLINE_OUTCOMES:
+            REGISTRY.inc(name, {"outcome": outcome}, 0)
+
+
+_zero()
 
 
 def session(role: str, outcome: str, seconds: float) -> None:
@@ -243,12 +290,14 @@ def gauges(engine) -> dict[str, list[tuple[dict, float]]]:
             d = queue.depth()
             out["valxel_queue_jobs"] = [({"state": "queued"}, d["queued"]), ({"state": "running"}, d["running"])]
             out["valxel_queue_oldest_seconds"] = [({}, d["oldest_s"])]
+            out["valxel_queue_overdue"] = [({}, float(d.get("overdue", 0)))]
         except Exception:  # noqa: BLE001 - a scrape shows what it can
             pass
     audit = getattr(engine.services, "audit", None)
     if audit is not None:
         try:
             out["valxel_audit_backlog"] = [({}, float(audit.backlog()))]
+            out["valxel_audit_overdue"] = [({}, float(audit.overdue()))]
         except Exception:  # noqa: BLE001
             pass
     try:

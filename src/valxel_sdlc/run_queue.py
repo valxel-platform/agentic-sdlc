@@ -56,6 +56,9 @@ SCHEMA = (
     "create index if not exists valxel_run_queue_thread on valxel_run_queue (thread_id, id)",
     # The trace of the request that queued the run, so the run's agent sessions join it.
     "alter table valxel_run_queue add column if not exists traceparent text not null default ''",
+    # ADR 0013: when the run first started, and whether its start deadline has been counted.
+    "alter table valxel_run_queue add column if not exists started_at timestamptz",
+    "alter table valxel_run_queue add column if not exists deadline_counted boolean not null default false",
 )
 
 _CLAIM = """
@@ -73,13 +76,28 @@ _RENEW = ("update valxel_run_queue set claimed_until = now() + make_interval(sec
 _DONE = "delete from valxel_run_queue where id = %(id)s and claimed_by = %(me)s"
 _FINISH = "delete from valxel_run_queue where id = %(id)s"  # by the run holding the thread's lock
 _OWNS = "select 1 from valxel_run_queue where id = %(id)s and claimed_by = %(me)s"
+# The run holds the thread's lock and the row is still its own: it starts. Counted once, against
+# the deadline from when it was queued; a second start (a lost claim) counts nothing.
+_START = """
+with c as (select id, deadline_counted as counted from valxel_run_queue
+            where id = %(id)s and claimed_by = %(me)s for update)
+update valxel_run_queue r set started_at = coalesce(r.started_at, now()), deadline_counted = true
+  from c where r.id = c.id
+returning case when c.counted then ''
+               when now() - r.enqueued_at <= make_interval(secs => %(deadline)s) then 'in_time' else 'late' end
+          as outcome, extract(epoch from now() - r.enqueued_at) as waited_s"""
+# Runs still not started when their deadline passed: late, counted now, whatever happens next.
+_LATE = ("update valxel_run_queue set deadline_counted = true where not deadline_counted and started_at is null "
+         "and enqueued_at <= now() - make_interval(secs => %(deadline)s) returning id")
 _LATER = ("update valxel_run_queue set claimed_by = null, claimed_until = null, attempts = attempts - 1, "
           "available_at = now() + make_interval(secs => %(delay)s) where id = %(id)s and claimed_by = %(me)s")
 _QUEUED = "select distinct thread_id from valxel_run_queue where thread_id = any(%(ids)s)"
 _ENQUEUE = ("insert into valxel_run_queue (thread_id, workspace, payload_type, payload, traceparent) "
             "values (%(thread)s, %(workspace)s, %(type)s, %(data)s, %(traceparent)s) returning id")
 _DEPTH = ("select count(*) as queued, count(*) filter (where claimed_until > now()) as running, "
-          "coalesce(extract(epoch from now() - min(enqueued_at)), 0) as oldest_s from valxel_run_queue")
+          "coalesce(extract(epoch from now() - min(enqueued_at)), 0) as oldest_s, "
+          "count(*) filter (where started_at is null and enqueued_at < now() - make_interval(secs => %(overdue)s)) "
+          "as overdue from valxel_run_queue")
 
 
 # --------------------------------------------------------------------------- payloads
@@ -115,10 +133,16 @@ class Claim:
         self.queue, self.me, self.job_id = queue, me, job_id
 
     def still_ours(self) -> bool:
+        """Asked once the run holds the thread's lock: if the row is still ours, the run starts."""
+        from . import metrics
         from .tenancy import PLATFORM, bound
 
         with bound(PLATFORM):
-            return self.queue.owns(self.me, self.job_id)
+            started = self.queue.start(self.me, self.job_id)
+        if started is None:
+            return False
+        metrics.run_started(*started)
+        return True
 
     def finished(self) -> None:
         from .tenancy import PLATFORM, bound
@@ -144,6 +168,8 @@ class RunQueue(Protocol):
     def done(self, me: str, job_id: int) -> None: ...
     def later(self, me: str, job_id: int, delay_s: float) -> None: ...
     def owns(self, me: str, job_id: int) -> bool: ...
+    def start(self, me: str, job_id: int) -> tuple[str, float] | None: ...  # (deadline outcome, waited); None: not ours
+    def late(self) -> int: ...  # runs past their start deadline, not started: counted now
     def finish(self, job_id: int) -> None: ...
     def queued_among(self, threads: list[str]) -> set[str]: ...
     def depth(self) -> dict: ...
@@ -189,6 +215,19 @@ class PostgresRunQueue:
         with self.pool.connection() as conn:
             return conn.execute(_OWNS, {"me": me, "id": job_id}).fetchone() is not None
 
+    def start(self, me: str, job_id: int) -> tuple[str, float] | None:
+        from .metrics import DEADLINE_S
+
+        with self.pool.connection() as conn:
+            row = conn.execute(_START, {"me": me, "id": job_id, "deadline": DEADLINE_S}).fetchone()
+        return None if row is None else (_get(row, "outcome", 0) or "", float(_get(row, "waited_s", 1)))
+
+    def late(self) -> int:
+        from .metrics import DEADLINE_S
+
+        with self.pool.connection() as conn:
+            return len(conn.execute(_LATE, {"deadline": DEADLINE_S}).fetchall())
+
     def finish(self, job_id: int) -> None:
         with self.pool.connection() as conn:
             conn.execute(_FINISH, {"id": job_id})
@@ -200,10 +239,12 @@ class PostgresRunQueue:
             return {_get(r, "thread_id", 0) for r in conn.execute(_QUEUED, {"ids": list(threads)}).fetchall()}
 
     def depth(self) -> dict:
+        from .metrics import OVERDUE_S
+
         with self.pool.connection() as conn:
-            row = conn.execute(_DEPTH).fetchone()
+            row = conn.execute(_DEPTH, {"overdue": OVERDUE_S}).fetchone()
         return {"queued": int(_get(row, "queued", 0)), "running": int(_get(row, "running", 1)),
-                "oldest_s": float(_get(row, "oldest_s", 2))}
+                "oldest_s": float(_get(row, "oldest_s", 2)), "overdue": int(_get(row, "overdue", 3))}
 
 
 class MemoryRunQueue:
@@ -221,7 +262,8 @@ class MemoryRunQueue:
             self._next += 1
             self.rows[self._next] = {"thread_id": thread_id, "workspace": workspace, "type": kind, "data": data,
                                      "available": self.clock(), "by": None, "until": 0.0, "attempts": 0,
-                                     "at": self.clock(), "traceparent": current_traceparent()}
+                                     "at": self.clock(), "traceparent": current_traceparent(),
+                                     "started": None, "counted": False}
             return self._next
 
     def claim(self, me: str, lease_s: float) -> Job | None:
@@ -257,6 +299,29 @@ class MemoryRunQueue:
         with self._lock:
             return self.rows.get(job_id, {}).get("by") == me
 
+    def start(self, me: str, job_id: int) -> tuple[str, float] | None:
+        from .metrics import DEADLINE_S
+
+        now = self.clock()
+        with self._lock:
+            r = self.rows.get(job_id)
+            if r is None or r["by"] != me:
+                return None
+            counted, r["counted"] = r["counted"], True
+            r["started"] = r["started"] if r["started"] is not None else now
+            waited = now - r["at"]
+            return ("" if counted else "in_time" if waited <= DEADLINE_S else "late"), waited
+
+    def late(self) -> int:
+        from .metrics import DEADLINE_S
+
+        now, n = self.clock(), 0
+        with self._lock:
+            for r in self.rows.values():
+                if not r["counted"] and r["started"] is None and now - r["at"] >= DEADLINE_S:
+                    r["counted"], n = True, n + 1
+        return n
+
     def finish(self, job_id: int) -> None:
         with self._lock:
             self.rows.pop(job_id, None)
@@ -269,8 +334,11 @@ class MemoryRunQueue:
         now = self.clock()
         with self._lock:
             rows = list(self.rows.values())
+        from .metrics import OVERDUE_S
+
         return {"queued": len(rows), "running": sum(1 for r in rows if r["by"] and r["until"] > now),
-                "oldest_s": max((now - r["at"] for r in rows), default=0.0)}
+                "oldest_s": max((now - r["at"] for r in rows), default=0.0),
+                "overdue": sum(1 for r in rows if r["started"] is None and now - r["at"] > OVERDUE_S)}
 
 
 def _get(row: Any, key: str, i: int) -> Any:

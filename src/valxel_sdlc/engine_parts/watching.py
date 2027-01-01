@@ -234,6 +234,19 @@ class WatchingMixin:
 
         return standards_upkeep.request(self, repo, trigger=trigger, key=key)
 
+    def count_run_deadlines(self) -> int:
+        """Queued runs whose 5-minute start deadline passed before they started: late, counted once."""
+        from .. import metrics
+        from ..tenancy import PLATFORM, bound
+
+        queue = getattr(self, "queue", None)
+        if queue is None:
+            return 0
+        with bound(PLATFORM):
+            n = queue.late()
+        metrics.runs_late(n)
+        return n
+
     def watcher_jobs(self) -> list:
         """The watcher's housekeeping, and how often each runs (watcher_jobs.py records how it goes)."""
         from .. import standards_upkeep
@@ -248,6 +261,7 @@ class WatchingMixin:
             Job("retry_notifications", self.retry_notifications, 60, stale_hours=1),  # (notify.py)
             Job("publish_audit", self.services.audit.relay, 0, stale_hours=1),  # the outbox, to the audit sink
             Job("check_tool_metrics", self._metrics_checker().run, 300, stale_hours=1),  # alerts (metrics.py)
+            Job("count_run_deadlines", self.count_run_deadlines, 60, stale_hours=1),  # late starts (ADR 0013)
             # Alerts sent while the tool couldn't receive them, and resolutions it missed (T-196).
             Job("catch_up_signals", lambda: catch_up.run(self), 300, stale_hours=2),
             # Each data plane's cloud alarms, from the queue in its own account (T-199).
