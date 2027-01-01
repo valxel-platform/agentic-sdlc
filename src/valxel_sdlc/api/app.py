@@ -326,7 +326,7 @@ def create_app(engine: FeatureEngine | None = None, auth: AuthConfig | None = No
         known = pub.publishers()
         services = state["engine"].services if state["engine"] is not None else None
         kube = getattr(getattr(getattr(services, "estate_mapper", None), "scale", None), "kube", None)
-        if not known or services is None or kube is None:
+        if not known or services is None or kube is None or pub.public(request.url.hostname or ""):
             return Response(status_code=404)
         who = pub.identify(request.headers.get("authorization", ""), known, kube)
         if not who:
@@ -341,7 +341,7 @@ def create_app(engine: FeatureEngine | None = None, auth: AuthConfig | None = No
             return JSONResponse({"access_token": services.estate_mapper.publisher_token(ws, who)},
                                 headers={"Cache-Control": "no-store"})
         except EstateMapperError as exc:
-            log.warning("no publisher token for %s: %s", ws, exc)
+            log.warning("%s may not publish yet: %s", ws, exc)
             return Response(status_code=503)
 
     @app.get("/internal/grader/cases", include_in_schema=False)

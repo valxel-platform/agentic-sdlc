@@ -48,6 +48,7 @@ def client(engine, mapper, cluster, monkeypatch):  # noqa: F811
     from valxel_sdlc.web.auth import AuthConfig
 
     monkeypatch.setenv(pub.PUBLISHERS_ENV, f'{{"{WHO}": "wrkspc-clinic"}}')
+    monkeypatch.setenv("VALXEL_ESTATE_MAPPER_ISSUER", "https://sdlc.example.test")
     monkeypatch.setattr(engine.services, "estate_mapper", client_of(mapper))
     engine.services.estate_mapper.scale = EstateMapperScale("valxel/estate-mapper", kube=cluster)
     monkeypatch.setattr(engine.services.estate_mapper, "_up", lambda: None)
@@ -82,9 +83,8 @@ def test_a_publisher_gets_a_short_token_that_only_publishes_to_its_own_workspace
 def test_no_one_else_gets_one(client, engine, mapper, cluster):  # noqa: F811
     other = "system:serviceaccount:valxel:valxel-obs-other"
     assert client.post(URL).status_code == 401
-    for stranger in ("x", cluster.token(other)):
+    for stranger in ("", "x", cluster.token(other)):
         assert ask(client, stranger).status_code == 401
-    assert cluster.asked == 0  # a stranger's request never reaches the cluster's API
     assert ask(client, cluster.token(WHO, live=False)).status_code == 401  # forged, expired, or its pod is gone
     assert ask(client, cluster.token(WHO, aud="https://kubernetes.default.svc")).status_code == 401  # its other token
     lie = cluster.token(WHO)
@@ -101,6 +101,11 @@ def test_a_paused_workspaces_publisher_gets_none(client, engine, mapper, cluster
     assert r.status_code == 403 and "incident" in r.json()["detail"]
     assert [a["outcome"] for a in acts(engine)] == ["denied"]
     assert mapper.grants == {}
+
+
+def test_nothing_is_there_from_outside_the_cluster(client, cluster):
+    r = client.post(URL, headers={"Authorization": f"Bearer {cluster.token(WHO)}", "Host": "sdlc.example.test"})
+    assert r.status_code == 404 and cluster.asked == 0  # not even the cluster's API hears of it
 
 
 def test_nothing_is_there_without_publishers(client, cluster, monkeypatch):

@@ -10,8 +10,9 @@ from __future__ import annotations
 import json
 import os
 from typing import Any
+from urllib.parse import urlsplit
 
-import jwt
+from .estate_mapper import ISSUER_ENV
 
 AUDIENCE = "urn:valxel:sdlc:estate-publisher"  # the chart projects the pod's token for this and nothing else
 PUBLISHERS_ENV = "VALXEL_ESTATE_MAPPER_PUBLISHERS"  # {"system:serviceaccount:<namespace>:<name>": "<workspace>"}
@@ -21,14 +22,16 @@ def publishers() -> dict[str, str]:
     return json.loads(os.environ.get(PUBLISHERS_ENV) or "{}")
 
 
+def public(host: str) -> bool:
+    """Whether a request came in by the tool's public address. The gateway routes by that name, so one from
+    outside always carries it; the publishers call the tool's in-cluster name."""
+    return host == urlsplit(os.environ.get(ISSUER_ENV, "")).hostname
+
+
 def identify(authorization: str, known: dict[str, str], kube: Any) -> str:
     """The known service account whose token this is, as the cluster's API says, or ''."""
     token = authorization.removeprefix("Bearer ").strip()
-    try:  # only so a stranger's request never reaches the cluster's API: what this says is trusted for nothing
-        claimed = jwt.decode(token, options={"verify_signature": False}).get("sub")
-    except jwt.InvalidTokenError:
-        return ""
-    if claimed not in known:
+    if not token:
         return ""
     got = kube._call("POST", "/apis/authentication.k8s.io/v1/tokenreviews", {
         "apiVersion": "authentication.k8s.io/v1", "kind": "TokenReview",
