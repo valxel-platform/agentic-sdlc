@@ -3,13 +3,17 @@
 Rendering needs helm, which GitHub's Ubuntu runners have; in CI these tests fail rather than skip
 without it, so the chart is always checked there."""
 
+import json
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
 import yaml
+
+from valxel_sdlc.integrations import estate_mapper, estate_publisher
 
 ROOT = Path(__file__).resolve().parents[1]
 CHART = ROOT / "deploy" / "helm" / "valxel"
@@ -455,7 +459,9 @@ def test_the_registry_is_the_deployments_mounted_so_it_updates_in_place():
 
 def test_the_estate_mapper_starts_with_no_pods_and_the_tool_may_change_only_its_pod_count():
     ref = "ghcr.io/valxel-adoption/estate-mapper:main@sha256:" + "c" * 64
-    on = ("estateMapper.enabled=true", "estateMapper.image.ref=" + ref, "estateMapper.gatewayKeySha256=" + "d" * 64)
+    on = ("estateMapper.enabled=true", "estateMapper.image.ref=" + ref, "estateMapper.gatewayKeySha256=" + "d" * 64,
+          "estateMapper.environment=prod", "estateMapper.kmsKeyId=arn:aws:kms:us-east-1:1:key/mapper",
+          "estateMapper.publicKey=PUBLIC")
     docs = _render(*on)
     by = {(d["kind"], d["metadata"]["name"]): d for d in docs}
     dep = by[("Deployment", "estate-mapper")]
@@ -468,6 +474,16 @@ def test_the_estate_mapper_starts_with_no_pods_and_the_tool_may_change_only_its_
     assert settings["VALXEL_ESTATE_MAPPER_URL"] == "http://estate-mapper:8080"
     assert settings["VALXEL_ESTATE_MAPPER_DEPLOYMENT"].endswith("/estate-mapper")
     assert settings["VALXEL_ESTATE_MAPPER_MAX_PODS"] == "4"
+    # The tool signs and Estate Mapper checks: the same issuer and environment, and only the public half there.
+    env = {e["name"]: e.get("value") for e in dep["spec"]["template"]["spec"]["containers"][0]["env"]}
+    for name in ("VALXEL_ESTATE_MAPPER_ISSUER", "VALXEL_ESTATE_MAPPER_ENVIRONMENT"):
+        assert env[name] == settings[name] != ""
+    assert settings["VALXEL_ESTATE_MAPPER_KMS_KEY_ID"].endswith("/mapper")
+    assert "VALXEL_ESTATE_MAPPER_KMS_KEY_ID" not in env
+    assert env["VALXEL_ESTATE_MAPPER_TOOL_CLIENT_ID"] == estate_mapper.CLIENT_ID
+    assert by[("ConfigMap", "estate-mapper-issuer")]["data"] == {"issuer.pem": "PUBLIC"}
+    for i in range(3, 6):  # no environment, signing key or public key: no Estate Mapper
+        _render(*on[:i], *on[i + 1:], ok=False)
     policy = yaml.safe_load(by[("ConfigMap", "valxel-llm-gateway-policy")]["data"]["policy.yaml"])
     assert policy["callers"]["estate-mapper"]["key_sha256"] == "d" * 64
     ingress = by[("NetworkPolicy", "estate-mapper")]["spec"]["ingress"][0]["from"][0]["podSelector"]
@@ -489,6 +505,66 @@ def test_the_estate_mapper_starts_with_no_pods_and_the_tool_may_change_only_its_
     policy = next(d for d in docs if d["kind"] == "NetworkPolicy" and d["metadata"]["name"] == "estate-mapper")
     egress = policy["spec"]["egress"]
     assert any({"port": 4318, "protocol": "TCP"} in r.get("ports", []) for r in egress)
+
+
+def test_a_runtime_publisher_reaches_estate_mapper_directly_and_nothing_else_does():
+    ref = "ghcr.io/valxel-adoption/x:main@sha256:" + "c" * 64
+    p = "observabilityMcp.publishers[0]."
+    mapper = ("estateMapper.enabled=true", "estateMapper.image.ref=" + ref,
+              "estateMapper.gatewayKeySha256=" + "d" * 64, "estateMapper.environment=prod",
+              "estateMapper.kmsKeyId=arn:aws:kms:us-east-1:1:key/mapper", "estateMapper.publicKey=PUBLIC")
+    pubs = ("observabilityMcp.image.ref=" + ref, p + "name=payments", p + "workspace=acme",
+            p + "existingSecret=obs-payments", p + "config.domain=payments", p + "egress[0].cidr=203.0.113.10/32")
+    mesh = "mesh.istioAmbient=true"
+    docs = _render(*mapper, *pubs, mesh)
+    by = {(d["kind"], d["metadata"]["name"]): d for d in docs}
+    name = "valxel-obs-payments"
+    pod = by[("CronJob", name)]["spec"]["jobTemplate"]["spec"]["template"]
+    spec, c = pod["spec"], pod["spec"]["containers"][0]
+    assert spec["serviceAccountName"] == name and spec["automountServiceAccountToken"] is False
+    assert c["args"][-2:] == ["--push", "http://estate-mapper:8080"]
+    assert [e["secretRef"]["name"] for e in c["envFrom"]] == ["obs-payments"]
+    env = {e["name"]: e["value"] for e in c["env"]}
+    assert env["VALXEL_ESTATE_MAPPER_IDENTITY_FILE"] == "/var/run/valxel-publisher/token"  # traded, never sent
+    assert "VALXEL_ESTATE_MAPPER_TOKEN_FILE" not in env
+    url = env["VALXEL_ESTATE_MAPPER_TOKEN_URL"]  # the address observability-mcp's cli.py accepts over http
+    assert re.fullmatch(r"http://[a-z0-9-]+-api\.[a-z0-9-]+\.svc\.cluster\.local:8080"
+                        r"/internal/estate-mapper/publisher-token", url)
+    identity = next(v for v in spec["volumes"] if v["name"] == "identity")["projected"]
+    token = identity["sources"][0]["serviceAccountToken"]
+    assert token["audience"] == estate_publisher.AUDIENCE and token["expirationSeconds"] == 600
+    settings = by[("ConfigMap", "valxel-settings")]["data"]
+    (who, ws), = json.loads(settings[estate_publisher.PUBLISHERS_ENV]).items()
+    assert who.startswith("system:serviceaccount:") and who.endswith(":" + name) and ws == "acme"
+    # Who reaches Estate Mapper: by network and by mesh identity, the tool and this publisher.
+    np = by[("NetworkPolicy", "estate-mapper")]["spec"]["ingress"]
+    assert np[0]["from"] == [{"podSelector": {"matchExpressions": [
+        {"key": "app", "operator": "In", "values": ["valxel-sdlc", "valxel-sdlc-worker", "runtime-publisher"]}]}}]
+    assert np[1]["from"] == [{"ipBlock": {"cidr": "169.254.7.127/32"}}] and len(np) == 2
+    em = by[("Deployment", "estate-mapper")]["spec"]["template"]
+    for labels in (em["metadata"]["labels"], pod["metadata"]["labels"]):
+        assert labels["istio.io/dataplane-mode"] == "ambient"
+    assert by[("PeerAuthentication", "estate-mapper")]["spec"]["mtls"] == {"mode": "STRICT"}
+    (rule,) = by[("AuthorizationPolicy", "estate-mapper")]["spec"]["rules"]
+    who = [x.rsplit("/", 1)[1] for x in rule["from"][0]["source"]["principals"]]
+    assert who == ["valxel", name]
+    gw = by[("AuthorizationPolicy", "valxel-llm-gateway")]["spec"]["rules"][0]["from"][0]["source"]["principals"]
+    assert any(x.endswith("/sa/estate-mapper") for x in gw)  # its model calls, now that it's in the mesh
+    # Nothing reaches the publisher, and it reaches only the tool, Estate Mapper, DNS and the store named for it.
+    np = by[("NetworkPolicy", name)]["spec"]
+    assert "ingress" not in np and np["policyTypes"] == ["Ingress", "Egress"]
+    assert np["egress"][2] == {"to": [{"ipBlock": {"cidr": "203.0.113.10/32"}}],
+                               "ports": [{"port": 443, "protocol": "TCP"}]}
+    assert len(np["egress"]) == 3
+    assert [r["resources"] for r in by[("ClusterRole", next(n for k, n in by if k == "ClusterRole"))]["rules"]] == [
+        ["tokenreviews"]]
+    assert not [d for d in docs if d["kind"] in ("HTTPRoute", "Ingress") and "estate-mapper" in str(d)]
+    _render(*mapper, *pubs, ok=False)  # no mesh, no mutual TLS: no publisher
+    _render(*pubs, mesh, ok=False)  # nothing to publish to
+    for i in range(1, len(pubs)):
+        _render(*mapper, mesh, *pubs[:i], *pubs[i + 1:], ok=False)
+    plain = _render(*mapper)
+    assert not {d["kind"] for d in plain} & {"CronJob", "ClusterRole"}
 
 
 def test_eval_sessions_are_claimed_by_the_release_jobs_only_and_reach_only_the_eval_gateway_and_proxy():

@@ -303,11 +303,21 @@ products:
   domain) and the registry's `workspaces:` entry with each product's `domain:`. Operators can still
   run `valxel estate create --workspace wrkspc-acme --org acme-estate --architects acme-estate/architects`
   with the Provisioning App. Without `VALXEL_CONFIG_REPO` the registry change is shown instead.
-- **Mapping existing systems.** With `VALXEL_ESTATE_MAPPER_URL` and `VALXEL_ESTATE_MAPPER_API_KEY` (secret
-  store) set, a workspace admin or architect starts a mapping (`POST /api/mappings`); Estate Mapper
-  (valxel-adoption/estate-mapper, `serve --per-workspace`) reads the repos its Architecture group
+- **Mapping existing systems.** With `VALXEL_ESTATE_MAPPER_URL`, `VALXEL_ESTATE_MAPPER_ISSUER` and
+  `VALXEL_ESTATE_MAPPER_ENVIRONMENT` set, and a signing key of its own (`VALXEL_ESTATE_MAPPER_KMS_KEY_ID`, or
+  `VALXEL_ESTATE_MAPPER_PRIVATE_KEY` in the secret store), a workspace admin or architect starts a mapping (`POST /api/mappings`); Estate Mapper
+  (valxel-adoption/estate-mapper, with its store in Postgres) reads the repos its Architecture group
   approved, 20 per job, with read-only tokens the tool mints as each job starts, and the tool
-  writes the domain map. Estate Mapper estates in batches: each later mapping adds repos, its domain map
+  writes the domain map. Each job runs under a grant for exactly its repos, which the tool writes to
+  Estate Mapper as the job starts and withdraws when it ends, stalls, or someone in the Architecture group
+  presses **Stop reading**; pausing the workspace withdraws it too. A step already running finishes.
+  The chart needs `estateMapper.environment`, `kmsKeyId` and `publicKey`; the tool's cloud identity needs
+  to sign with that key. To change the key, set the new pair and upgrade while no mapping is running.
+  To refine the map with live traffic, add a runtime publisher per domain (`observabilityMcp.publishers`
+  in the chart's values, which shows one). Each night it reads that domain's traces, read-only, and sends
+  the calls it saw straight to Estate Mapper over mutual TLS, so it needs `mesh.istioAmbient`. Give it its
+  own secret, with only the read-only tokens its config names. It asks the tool for permission first and
+  tries again if the tool is away. Taking it out of the values, or pausing the workspace, ends its access. Estate Mapper estates in batches: each later mapping adds repos, its domain map
   gate shows what changes against the estate's map, and the Mappings page lists what's already
   read. In the tool's cluster Estate Mapper is the chart's `estateMapper` section: stateless (its store is
   Postgres, workspaces kept apart by row-level security), no pods until a mapping starts, one more

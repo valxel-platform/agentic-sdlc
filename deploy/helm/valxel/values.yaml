@@ -274,7 +274,11 @@ estateMapper:
   maxPods: 4
   idleMinutes: 15                  # no mapping running for this long: back to 0 pods
   workers: 2                       # mappings one pod runs at once
-  existingSecret: valxel-estate-mapper   # VALXEL_ESTATE_MAPPER_API_KEY, VALXEL_ESTATE_MAPPER_DATABASE_URL, VALXEL_LLM_GATEWAY_API_KEY
+  existingSecret: valxel-estate-mapper   # VALXEL_ESTATE_MAPPER_DATABASE_URL, VALXEL_LLM_GATEWAY_API_KEY
+  # Required when enabled. The tool signs its tokens for Estate Mapper; Estate Mapper checks them.
+  environment: ""                  # this install's own name, e.g. prod: a token for another is refused
+  kmsKeyId: ""                     # a sign-only RSA key (2048 bits or more), used for nothing else
+  publicKey: ""                    # its public half, PEM
   # With externalSecrets on, that Secret made from the store, as an externalSecrets.items entry
   # without `secret` (key: a JSON secret; data and template: single values and keys built from them).
   externalSecret: {}
@@ -282,6 +286,21 @@ estateMapper:
   budgetUsdPerDay: 100
   scratchSize: 20Gi                # clones, per pod
   resources: {requests: {cpu: 500m, memory: 1Gi}, limits: {memory: 4Gi}}
+
+# --- The observability MCP's runtime publishers (templates/observability-mcp.yaml): each night one reads a
+# domain's live traffic, read-only, and sends what it saw straight to Estate Mapper, which refines the domain map.
+# Needs estateMapper.enabled and mesh.istioAmbient (they connect over mutual TLS only).
+observabilityMcp:
+  image: {repository: ghcr.io/valxel-adoption/observability-mcp, digest: "", ref: ""}   # required with publishers
+  # One per domain, for one workspace each:
+  # - name: payments                 # its identity, e.g. valxel-obs-payments
+  #   workspace: acme                # the only workspace it can publish to
+  #   existingSecret: obs-payments   # the read-only tokens its config names (token_env), and nothing else
+  #   config: {domain: payments, traces: {kind: jaeger, url: "https://traces.acme.example", token_env: JAEGER_RO_TOKEN}}
+  #   egress: [{cidr: 203.0.113.10/32, port: 443}]   # where those stores are
+  #   schedule: "17 3 * * *"
+  publishers: []
+  resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {memory: 512Mi}}
 
 # --- Kafka for audit records: the gateway and the tool publish, the sink reads.
 kafka:

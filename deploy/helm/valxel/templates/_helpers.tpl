@@ -6,6 +6,7 @@
 {{- define "valxel.gateway" -}}{{ include "valxel.name" . }}-llm-gateway{{- end -}}
 {{- define "valxel.sink" -}}{{ include "valxel.name" . }}-audit-sink{{- end -}}
 {{- define "valxel.kafka" -}}{{ include "valxel.name" . }}-audit{{- end -}}
+{{- define "valxel.publisher" -}}{{ include "valxel.name" .root }}-obs-{{ .name }}{{- end -}}
 {{- define "valxel.sessionSA" -}}agent-session{{- end -}}
 {{- define "valxel.egressProxy" -}}{{ include "valxel.name" . }}-egress-proxy{{- end -}}
 {{- define "valxel.egressProxyHost" -}}{{ include "valxel.egressProxy" . }}.{{ .Release.Namespace }}.svc.cluster.local{{- end -}}

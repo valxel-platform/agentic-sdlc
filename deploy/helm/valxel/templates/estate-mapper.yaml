@@ -11,6 +11,13 @@
 {{- $live := lookup "apps/v1" "Deployment" .Release.Namespace $name -}}
 {{- $replicas := 0 -}}
 {{- if $live }}{{- $replicas = $live.spec.replicas | default 0 -}}{{- end }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  labels: {{- include "valxel.labels" . | nindent 4 }}
+automountServiceAccountToken: false
+---
 # Estate Mapper (valxel-adoption/estate-mapper; integrations/estate_mapper.py): reads existing code and drafts an
 # estate's domains. Stateless: its store is Postgres (VALXEL_ESTATE_MAPPER_DATABASE_URL), row-level security
 # keeps workspaces apart, so any pod serves any workspace. The tool runs none until a mapping starts,
@@ -32,7 +39,13 @@ spec:
       labels:
         {{- include "valxel.labels" . | nindent 8 }}
         app: estate-mapper
+        {{- if .Values.mesh.istioAmbient }}
+        istio.io/dataplane-mode: ambient
+        {{- end }}
+      annotations:   # a new signing key: new pods, since each reads the public key once
+        checksum/issuer: {{ .Values.estateMapper.publicKey | sha256sum }}
     spec:
+      serviceAccountName: {{ $name }}   # its identity in the mesh: the gateway and the policies below name it
       automountServiceAccountToken: false
       enableServiceLinks: false
       securityContext: {{- include "valxel.podSecurity" . | nindent 8 }}
@@ -49,8 +62,8 @@ spec:
             - name: http
               containerPort: 8080
           envFrom:
-            # VALXEL_ESTATE_MAPPER_API_KEY (the tool's key for Estate Mapper), VALXEL_ESTATE_MAPPER_DATABASE_URL (its
-            # own login, not a superuser), VALXEL_LLM_GATEWAY_API_KEY (its caller key at the gateway).
+            # VALXEL_ESTATE_MAPPER_DATABASE_URL (its own login, not a superuser), VALXEL_LLM_GATEWAY_API_KEY (its
+            # caller key at the gateway). No key for its API: it checks the tool's signed tokens (below).
             - secretRef:
                 name: {{ .Values.estateMapper.existingSecret }}
           env:
@@ -60,6 +73,16 @@ spec:
               value: {{ .Values.estateMapper.workers | quote }}
             - name: HOME
               value: /data
+            # Whose tokens it takes: signed by the tool, for this environment, checked with the public key.
+            # Only the tool's client may write the grants a token needs.
+            - name: VALXEL_ESTATE_MAPPER_ISSUER
+              value: {{ .Values.publicUrl | trimSuffix "/" | quote }}
+            - name: VALXEL_ESTATE_MAPPER_ENVIRONMENT
+              value: {{ .Values.estateMapper.environment | quote }}
+            - name: VALXEL_ESTATE_MAPPER_PUBLIC_KEY_FILE
+              value: /etc/estate-mapper/issuer.pem
+            - name: VALXEL_ESTATE_MAPPER_TOOL_CLIENT_ID
+              value: valxel-sdlc
             {{- with include "valxel.estateMapperOtlp" . }}
             # Its traces join the tool's (telemetry.py there): to the same collector, structure only.
             - name: OTEL_EXPORTER_OTLP_ENDPOINT
@@ -81,11 +104,24 @@ spec:
               mountPath: /data
             - name: tmp
               mountPath: /tmp
+            - name: issuer
+              mountPath: /etc/estate-mapper
+              readOnly: true
       volumes:
         - name: scratch
           emptyDir: {sizeLimit: {{ .Values.estateMapper.scratchSize }}}
         - name: tmp
           emptyDir: {}
+        - name: issuer
+          configMap: {name: {{ $name }}-issuer}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}-issuer
+  labels: {{- include "valxel.labels" . | nindent 4 }}
+data:
+  issuer.pem: {{ required "estateMapper.publicKey: the public half of estateMapper.kmsKeyId, PEM" .Values.estateMapper.publicKey | quote }}
 ---
 apiVersion: v1
 kind: Service
@@ -128,7 +164,7 @@ subjects:
     name: {{ include "valxel.name" . }}
     namespace: {{ .Release.Namespace }}
 ---
-# In: only the tool's processes. Out: DNS, the gateway, its database, and GitHub over 443 (clones, with
+# In: only the tool's processes and the runtime publishers (observability-mcp.yaml). Out: DNS, the gateway, its database, and GitHub over 443 (clones, with
 # the read-only token the tool minted for the job).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -145,9 +181,16 @@ spec:
     - from:
         - podSelector:
             matchExpressions:
-              - {key: app, operator: In, values: [valxel-sdlc, valxel-sdlc-worker]}
+              - {key: app, operator: In, values: [valxel-sdlc, valxel-sdlc-worker{{ if .Values.observabilityMcp.publishers }}, runtime-publisher{{ end }}]}
       ports:
         - {port: 8080, protocol: TCP}
+        {{- if .Values.mesh.istioAmbient }}
+        - {port: 15008, protocol: TCP}   # the mesh's tunnel
+    - from:
+        - ipBlock: {cidr: 169.254.7.127/32}   # the kubelet's probes, as the mesh passes them on
+      ports:
+        - {port: 8080, protocol: TCP}
+        {{- end }}
   egress:
     - ports:
         - {port: 53, protocol: UDP}
@@ -159,6 +202,9 @@ spec:
               app: llm-gateway
       ports:
         - {port: 8080, protocol: TCP}
+        {{- if .Values.mesh.istioAmbient }}
+        - {port: 15008, protocol: TCP}
+        {{- end }}
     - to:
         - ipBlock:
             cidr: 0.0.0.0/0
@@ -179,4 +225,43 @@ spec:
         - {port: 4318, protocol: TCP}
         - {port: 15008, protocol: TCP}
     {{- end }}
+{{- if .Values.mesh.istioAmbient }}
+---
+# Mesh: mutual TLS only, and only from the tool's identity and the publishers'.
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: {{ $name }}
+  labels: {{- include "valxel.labels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ $inst }}
+      app: estate-mapper
+  mtls:
+    mode: STRICT
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: {{ $name }}
+  labels: {{- include "valxel.labels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ $inst }}
+      app: estate-mapper
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              - "cluster.local/ns/{{ .Release.Namespace }}/sa/{{ include "valxel.name" . }}"
+              {{- range .Values.observabilityMcp.publishers }}
+              - "cluster.local/ns/{{ $.Release.Namespace }}/sa/{{ include "valxel.publisher" (dict "root" $ "name" .name) }}"
+              {{- end }}
+      to:
+        - operation:
+            ports: ["8080"]
+{{- end }}
 {{- end }}

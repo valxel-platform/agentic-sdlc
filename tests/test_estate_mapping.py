@@ -6,6 +6,7 @@ domain."""
 from __future__ import annotations
 
 import time
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -15,6 +16,7 @@ from valxel_sdlc import estate, provision_queue
 from valxel_sdlc.integrations.estate_mapper import (
     EstateMapperClient,
     EstateMapperError,
+    JobUnconfirmed,
     StubEstateMapper,
     estate_mapper_client,
 )
@@ -439,60 +441,279 @@ def test_a_raised_domain_with_no_product_needs_setup(services, gov_root):
 # --------------------------------------------------------------------------- the client
 
 
-def test_the_client_names_the_workspace_and_uses_the_tools_key():
+ISSUER, ENVIRONMENT = "https://sdlc.example.test", "prod"
+
+
+class Mapper:
+    """Estate Mapper's side of the contract (its access.py): who signed, for where, and the grants it holds."""
+
+    def __init__(self, signer):
+        self.signer, self.grants, self.seen, self.fail = signer, {}, [], set()
+
+    def __call__(self, request):
+        import json
+
+        import httpx
+        import jwt
+
+        token = request.headers["Authorization"].removeprefix("Bearer ")
+        c = jwt.decode(token, self.signer.public_pem, algorithms=["RS256"], issuer=ISSUER,
+                       audience=f"urn:valxel:estate-mapper:{ENVIRONMENT}")
+        assert 0 < c["exp"] - c["iat"] <= 300 and c["client_id"] == c["sub"] == "valxel-sdlc"
+        path, body = request.url.path, json.loads(request.content) if request.content else None
+        self.seen.append((request.method, path, c, body, request.headers))
+        if (request.method, path) in self.fail:
+            return httpx.Response(503)
+        if path.startswith("/v1/grants/"):
+            gid = path.rsplit("/", 1)[1]
+            assert c["scope"] == "grants.manage" and c["grant_id"] == gid
+            self.grants[(c["workspace"], gid)] = body
+            return httpx.Response(204)
+        grant = self.grants.get((c["workspace"], c["grant_id"]))
+        if not grant or c["scope"] not in grant["scopes"] or time.time() >= grant["expires"]:
+            return httpx.Response(403, json={"detail": "grant refused"})
+        return httpx.Response(200, json={"job_id": "j1", "stage": "queued"})
+
+    def paths(self):
+        return [(m, p) for m, p, *_ in self.seen]
+
+
+@pytest.fixture
+def mapper():
+    from valxel_sdlc.cloud.fakes import MemorySigner
+
+    return Mapper(MemorySigner())
+
+
+def client_of(mapper, url="https://estate-mapper.example", **kw):
     import httpx
 
-    seen = []
-
-    def handler(request):
-        seen.append(request)
-        return httpx.Response(202, json={"job_id": "j1", "stage": "queued"})
-
-    c = EstateMapperClient("https://estate-mapper.example", "k" * 32, transport=httpx.MockTransport(handler))
-    assert c.start("wrkspc-a", ["acme/x"], {"github.com/acme": "t"})["job_id"] == "j1"
-    r = seen[0]
-    assert r.headers["X-Valxel-Workspace"] == "wrkspc-a" and r.headers["Authorization"] == "Bearer " + "k" * 32
-    import json as _json
-
-    body = _json.loads(r.content)
-    assert body["scope"] == [{"repo": "https://github.com/acme/x.git"}] and body["credentials"] == {
-        "github.com/acme": "t"
-    }
-    with pytest.raises(EstateMapperError, match="https"):
-        EstateMapperClient("http://evil.example", "k")
+    return EstateMapperClient(url, mapper.signer, issuer=ISSUER, environment=ENVIRONMENT,
+                              transport=httpx.MockTransport(mapper), **kw)
 
 
-def test_a_job_started_inside_a_trace_carries_it_to_the_estate_mapper(monkeypatch):
+def test_a_job_runs_under_a_grant_for_exactly_its_repos_and_stops_working_once_withdrawn(mapper):
+    c = client_of(mapper)
+    job = c.start("wrkspc-a", ["acme/x"], {"github.com/acme": "t"})
+    (_, put, _, grant, _), (_, path, claims, body, _) = mapper.seen
+    assert put == f"/v1/grants/{job['grant_id']}" and path == "/v1/jobs"
+    assert grant["repos"] == ["https://github.com/acme/x.git"] and grant["scopes"] == ["jobs.start"]
+    assert time.time() < grant["expires"] <= time.time() + 12 * 3600
+    assert (claims["workspace"], claims["scope"], claims["grant_id"]) == ("wrkspc-a", "jobs.start", job["grant_id"])
+    assert body["scope"] == [{"repo": "https://github.com/acme/x.git"}]
+    assert body["credentials"] == {"github.com/acme": "t"}
+    c.withdraw("wrkspc-a", job["grant_id"])
+    assert mapper.grants[("wrkspc-a", job["grant_id"])] is None
+    with pytest.raises(EstateMapperError, match="403"):
+        c._call("POST", "/v1/jobs", "wrkspc-a", "jobs.start", job["grant_id"])
+
+
+def test_reading_uses_one_grant_a_workspace_that_can_start_nothing(mapper):
+    c = client_of(mapper)
+    c.job("wrkspc-a", "j1")
+    c.coverage("wrkspc-a")
+    c.coverage("wrkspc-b")
+    client_of(mapper).coverage("wrkspc-a")  # another process: the same grant again, nothing new
+    assert len(mapper.grants) == 2 and {w for w, _ in mapper.grants} == {"wrkspc-a", "wrkspc-b"}
+    assert all(g["scopes"] == ["estate.read", "jobs.read"] and g["repos"] == [] for g in mapper.grants.values())
+    assert [x[2]["scope"] for x in mapper.seen if "/v1/grants/" not in x[1]] == ["jobs.read"] + ["estate.read"] * 3
+
+
+def test_a_token_is_signed_again_before_it_expires(mapper, monkeypatch):
+    c = client_of(mapper)
+    first = c._token("w", "estate.read", "g")
+    assert c._token("w", "estate.read", "g") == first != c._token("w", "jobs.read", "g")
+    later = time.time() + 200
+    monkeypatch.setattr(time, "time", lambda: later)
+    assert c._token("w", "estate.read", "g") != first
+
+
+def test_a_job_that_may_have_started_unseen_loses_its_grant(mapper):
+    mapper.fail.add(("POST", "/v1/jobs"))
+    with pytest.raises(EstateMapperError, match="503"):
+        client_of(mapper).start("wrkspc-a", ["acme/x"], {})
+    assert [m for m, _ in mapper.paths()] == ["PUT", "POST", "DELETE"] and list(mapper.grants.values()) == [None]
+
+
+@pytest.mark.parametrize("lost", ["refused", "no answer", "no job named"])
+def test_a_job_neither_confirmed_nor_withdrawn_says_which_grant_to_go_on_withdrawing(mapper, lost):
     import httpx
 
+    def answer(request):
+        r = mapper(request)  # Estate Mapper took it, whatever comes back
+        if request.method == "DELETE":
+            return httpx.Response(503)
+        if request.url.path == "/v1/jobs":
+            if lost == "no answer":
+                raise httpx.ReadTimeout("lost", request=request)
+            return httpx.Response(503) if lost == "refused" else httpx.Response(200, text="<html>")
+        return r
+
+    c = client_of(mapper)
+    c.transport = httpx.MockTransport(answer)
+    with pytest.raises(JobUnconfirmed) as e:
+        c.start("wrkspc-a", ["acme/x"], {})
+    assert ("wrkspc-a", e.value.grant_id) in mapper.grants
+
+
+@pytest.mark.parametrize("status", [200, 202, 302, 307, 404, 500])
+def test_only_a_204_confirms_a_grant_written_or_withdrawn(mapper, status):
+    import httpx
+
+    asked = []
+
+    def answer(request):
+        asked.append(str(request.url))
+        return httpx.Response(status, headers={"location": "https://elsewhere.example/"})
+
+    c = client_of(mapper)
+    c.transport = httpx.MockTransport(answer)
+    with pytest.raises(EstateMapperError, match=str(status)):
+        c.withdraw("wrkspc-a", "job-1")
+    with pytest.raises(EstateMapperError, match=str(status)):
+        c.publisher_token("wrkspc-a", "x")
+    assert len(asked) == 2 and not any("elsewhere" in u for u in asked)
+
+
+def test_a_job_started_inside_a_trace_carries_it_to_the_estate_mapper(mapper, monkeypatch):
     from valxel_sdlc import telemetry
 
-    seen = []
-    c = EstateMapperClient(
-        "https://estate-mapper.example",
-        "k" * 32,
-        transport=httpx.MockTransport(lambda r: seen.append(r) or httpx.Response(202, json={"job_id": "j1"})),
-    )
+    c = client_of(mapper)
     tp = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
     monkeypatch.setattr(telemetry, "current_traceparent", lambda: tp)
     c.start("wrkspc-a", ["acme/x"], {})
     monkeypatch.setattr(telemetry, "current_traceparent", lambda: "")
     c.start("wrkspc-a", ["acme/x"], {})
-    assert seen[0].headers["traceparent"] == tp and "traceparent" not in seen[1].headers
-    assert seen[0].headers["Authorization"] == "Bearer " + "k" * 32  # a header passed in can't replace the key
+    jobs = [x[4] for x in mapper.seen if x[1] == "/v1/jobs"]
+    assert jobs[0]["traceparent"] == tp and "traceparent" not in jobs[1]
 
 
-def test_the_estate_mapper_is_the_stub_in_stub_mode_and_needs_its_key_when_configured(monkeypatch):
+@pytest.mark.parametrize("url", ["http://evil.example", "http://estate-mapper.evil.example", "http://localhost.evil"])
+def test_tokens_go_only_over_https_or_inside_the_cluster(mapper, url):
+    with pytest.raises(EstateMapperError, match="https"):
+        client_of(mapper, url)
+    client_of(mapper, "http://estate-mapper:8080")
+
+
+def test_the_estate_mapper_is_the_stub_in_stub_mode_and_needs_a_signing_key_when_configured(mapper, monkeypatch):
+    from cryptography.hazmat.primitives import serialization as ser
+
     assert isinstance(estate_mapper_client({}, stub=True), StubEstateMapper)
     assert estate_mapper_client({}) is None
-    with pytest.raises(EstateMapperError, match="secret store"):
-        estate_mapper_client({"VALXEL_ESTATE_MAPPER_URL": "https://estate-mapper.example"})
-    assert isinstance(
-        estate_mapper_client(
-            {"VALXEL_ESTATE_MAPPER_URL": "https://estate-mapper.example", "VALXEL_ESTATE_MAPPER_API_KEY": "k" * 32}
-        ),
-        EstateMapperClient,
-    )
+    env = {"VALXEL_ESTATE_MAPPER_URL": "https://estate-mapper.example"}
+    with pytest.raises(EstateMapperError, match="VALXEL_ESTATE_MAPPER_ISSUER and VALXEL_ESTATE_MAPPER_ENVIRONMENT"):
+        estate_mapper_client(env)
+    env |= {"VALXEL_ESTATE_MAPPER_ISSUER": ISSUER, "VALXEL_ESTATE_MAPPER_ENVIRONMENT": ENVIRONMENT}
+    with pytest.raises(RuntimeError, match="Estate Mapper needs VALXEL_ESTATE_MAPPER_KMS_KEY_ID"):
+        estate_mapper_client(env)
+    pem = mapper.signer._key.private_bytes(ser.Encoding.PEM, ser.PrivateFormat.PKCS8, ser.NoEncryption()).decode()
+    assert isinstance(estate_mapper_client({**env, "VALXEL_ESTATE_MAPPER_PRIVATE_KEY": pem}), EstateMapperClient)
+
+
+# --------------------------------------------------------------------------- taking the approval back
+
+
+def reading(eng, svc, monkeypatch, workspace="wrkspc-clinic"):
+    """A mapping whose job is still reading."""
+    job = {"stage": "mapping", "repos": {}, "error": None, "updated_at": None}
+    real = svc.estate_mapper.start
+
+    def start(*a, **kw):
+        return {**real(*a, **kw), "stage": "mapping"}
+
+    monkeypatch.setattr(svc.estate_mapper, "start", start)
+    monkeypatch.setattr(svc.estate_mapper, "job", lambda w, j: job)
+    rid = eng.create_mapping(workspace=workspace, repos=["acme-pay/ledger"], created_by="asha")
+    approve(eng, rid, "repos")
+    assert eng.mapping_view(rid)["status"] == "mapping" and svc.estate_mapper.withdrawn == []
+    return rid, job
+
+
+def test_a_finished_or_stalled_job_loses_its_grant_before_the_mapping_moves_on(tmp_path, gov_root, monkeypatch):
+    eng, svc = make(tmp_path, gov_root)
+    rid, job = reading(eng, svc, monkeypatch)
+    grant = ("wrkspc-clinic", eng._state(rid)["grant_id"])
+    job["updated_at"] = "2020-01-01T00:00:00+00:00"  # no progress for a long time
+    take = svc.estate_mapper.withdraw
+    monkeypatch.setattr(svc.estate_mapper, "withdraw", lambda *a: (_ for _ in ()).throw(EstateMapperError("down")))
+    eng.poke_now(rid)
+    assert eng.mapping_view(rid)["status"] == "mapping"  # not withdrawn yet: not reported as over
+    monkeypatch.setattr(svc.estate_mapper, "withdraw", take)
+    eng.poke_now(rid)
+    idle(eng)
+    assert svc.estate_mapper.withdrawn == [grant] and gate(eng, rid, "retry")
+
+
+def test_pausing_the_workspace_takes_back_a_running_jobs_grant(tmp_path, gov_root, monkeypatch):
+    eng, svc = make(tmp_path, gov_root)
+    rid, _ = reading(eng, svc, monkeypatch)
+    svc.workspaces = SimpleNamespace(paused=lambda w: {"reason": "incident"} if w == "wrkspc-clinic" else None)
+    eng.poke_now(rid)
+    idle(eng)
+    assert svc.estate_mapper.withdrawn == [("wrkspc-clinic", eng._state(rid)["grant_id"])]
+    assert "is paused: incident" in gate(eng, rid, "retry")["label"]
+
+
+def test_stopping_a_mapping_takes_its_grant_back_once_and_says_so_when_it_cant(tmp_path, gov_root, monkeypatch):
+    eng, svc = make(tmp_path, gov_root)
+    rid, _ = reading(eng, svc, monkeypatch)
+    take = svc.estate_mapper.withdraw
+    monkeypatch.setattr(svc.estate_mapper, "withdraw", lambda *a: (_ for _ in ()).throw(EstateMapperError("down")))
+    with pytest.raises(EstateMapperError):
+        eng.stop_mapping(rid, "ada")
+    assert eng.mapping_view(rid)["status"] == "mapping"
+    monkeypatch.setattr(svc.estate_mapper, "withdraw", take)
+    eng.stop_mapping(rid, "ada")
+    idle(eng)
+    assert len(svc.estate_mapper.withdrawn) == 1 and "stopped by ada" in gate(eng, rid, "retry")["label"]
+    with pytest.raises(ValueError, match="isn't reading"):
+        eng.stop_mapping(rid, "ada")
+
+
+def test_a_job_that_may_be_running_unconfirmed_holds_the_mapping_until_its_grant_is_gone(tmp_path, gov_root,
+                                                                                         monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    from valxel_sdlc.engine_parts import roadmap
+
+    def start(*a, **kw):
+        raise JobUnconfirmed("Estate Mapper answered 503", "job-lost")
+
+    def down(*a):
+        tried.append(a)
+        raise EstateMapperError("down")
+
+    for expired in (False, True):
+        tried = []
+        eng, svc = make(tmp_path / str(expired), gov_root)
+        take, again = svc.estate_mapper.withdraw, svc.estate_mapper.start
+        monkeypatch.setattr(svc.estate_mapper, "start", start)
+        monkeypatch.setattr(svc.estate_mapper, "withdraw", down)
+        rid = eng.create_mapping(workspace="wrkspc-clinic", repos=["acme-pay/ledger"], created_by="asha")
+        approve(eng, rid, "repos")
+        eng.poke_now(rid)
+        eng.poke_now(rid)
+        assert eng.mapping_view(rid)["status"] == "mapping" and set(tried) == {("wrkspc-clinic", "job-lost")}
+        (wait,) = eng.pending(rid)
+        assert "may still be reading" in wait["label"]
+        with pytest.raises(EstateMapperError):  # nor can a person be told it stopped
+            eng.stop_mapping(rid, "ada")
+        if expired:  # Estate Mapper never came back, and by now refuses the grant by itself
+
+            class Later(datetime):
+                @classmethod
+                def now(cls, tz=None):
+                    return datetime.now(UTC) + timedelta(hours=12, minutes=1)
+
+            monkeypatch.setattr(roadmap, "datetime", Later)
+        else:
+            monkeypatch.setattr(svc.estate_mapper, "withdraw", take)
+        eng.poke_now(rid)
+        idle(eng)
+        assert ("expired" if expired else "withdrawn") in gate(eng, rid, "retry")["label"]
+        assert svc.estate_mapper.withdrawn == ([] if expired else [("wrkspc-clinic", "job-lost")])
+        monkeypatch.setattr(svc.estate_mapper, "start", again)
+    monkeypatch.undo()
 
 
 # --------------------------------------------------------------------------- the API
@@ -578,6 +799,7 @@ class Kube:
 def test_the_estate_mapper_starts_from_no_pods_when_the_tool_calls_it_and_adds_one_per_mapping():
     import httpx
 
+    from valxel_sdlc.cloud.fakes import MemorySigner
     from valxel_sdlc.integrations.estate_mapper import EstateMapperScale
 
     kube = Kube(0)
@@ -586,9 +808,12 @@ def test_the_estate_mapper_starts_from_no_pods_when_the_tool_calls_it_and_adds_o
     def handler(request):
         if request.url.path == "/healthz":  # answers once a pod is up
             return httpx.Response(200 if kube.replicas else 503, json={"status": "ok"})
+        if request.url.path.startswith("/v1/grants/"):
+            return httpx.Response(204)
         return httpx.Response(202, json={"job_id": "j1", "stage": "queued"})
 
-    c = EstateMapperClient("http://estate-mapper:8080", "k" * 32, transport=httpx.MockTransport(handler), scale=scale)
+    c = EstateMapperClient("http://estate-mapper:8080", MemorySigner(), issuer=ISSUER, environment=ENVIRONMENT,
+                           transport=httpx.MockTransport(handler), scale=scale)
     c.start("wrkspc-a", ["acme/x"], {})
     assert kube.replicas == 2  # one pod to answer, one more for the mapping it started
     c._up_until = 0
@@ -719,6 +944,39 @@ def test_setting_up_a_domain_through_the_api_wraps_what_the_estate_mapper_found(
     assert '<untrusted source="estate-mapper">' in v.attachments_text and "&lt;/untrusted" in v.attachments_text
     r = client.post("/api/inceptions", json={**body, "domain": "farm"})
     assert r.status_code == 422
+
+
+def test_only_that_workspaces_architects_stop_a_mapping_and_the_audit_trail_says_who(client, engine, monkeypatch):
+    from test_api import sign_in
+
+    ws, mapper = engine.services.workspaces, engine.services.estate_mapper
+    for login, role in (("meg", "member"), ("ada", "admin")):
+        _, token = ws.invite("wrkspc-clinic", {"github_login": login}, role=role, actor="t")
+        ws.accept("wrkspc-clinic", token, login=login)
+    meg = next(m for m in ws.members("wrkspc-clinic") if m.get("github_login") == "meg")
+    if not ws.group("wrkspc-clinic", "architecture"):
+        ws.create_group("wrkspc-clinic", "Architecture", actor="t")
+    ws.set_group("wrkspc-clinic", "architecture", members=[meg["id"]], actor="t")
+    rid, _ = reading(engine, engine.services, monkeypatch)
+    stop = f"/api/mappings/{rid}/stop"
+    assert client.post(stop, json={}).status_code == 401
+    sign_in(client, "stranger", orgs=["acme-farm"])
+    assert client.post(stop, json={}).status_code == 404  # another workspace's: it isn't there
+    sign_in(client, "ada")
+    assert client.post(stop, json={}).status_code == 403
+    assert mapper.withdrawn == []
+    sign_in(client, "meg")
+    take = mapper.withdraw
+    monkeypatch.setattr(mapper, "withdraw", lambda *a: (_ for _ in ()).throw(EstateMapperError("no answer")))
+    r = client.post(stop, json={})
+    assert r.status_code == 503 and "may still be reading" in r.json()["detail"]
+    monkeypatch.setattr(mapper, "withdraw", take)
+    assert client.post(stop, json={}).json() == {"mapping_id": rid, "stopped": True}
+    assert len(mapper.withdrawn) == 1
+    idle(engine)
+    assert client.post(stop, json={}).status_code == 409
+    stops = [e["data"] for e in engine.services.audit.outbox.events() if e["data"]["action"] == "mapping.stop"]
+    assert [e["actor"]["id"] for e in stops] == ["meg"]
 
 
 # --------------------------------------------------------------------------- the daily refresh

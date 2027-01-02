@@ -1,0 +1,154 @@
+{{- if .Values.observabilityMcp.publishers }}
+{{- if not .Values.estateMapper.enabled }}{{ fail "observabilityMcp.publishers send to Estate Mapper: set estateMapper.enabled" }}{{ end }}
+{{- if not .Values.mesh.istioAmbient }}{{ fail "observabilityMcp.publishers need mesh.istioAmbient: they reach Estate Mapper over mutual TLS only" }}{{ end }}
+{{- $app := "runtime-publisher" }}
+# The tool asks the cluster whose token a publisher shows (integrations/estate_publisher.py). Nothing narrower
+# exists: a TokenReview has no name or namespace to limit it to, and it tells the tool only who a token is.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ .Release.Namespace }}-{{ include "valxel.name" . }}-token-review
+  labels: {{- include "valxel.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["tokenreviews"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ .Release.Namespace }}-{{ include "valxel.name" . }}-token-review
+  labels: {{- include "valxel.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ .Release.Namespace }}-{{ include "valxel.name" . }}-token-review
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "valxel.name" . }}
+    namespace: {{ .Release.Namespace }}
+{{- range .Values.observabilityMcp.publishers }}
+{{- if not (regexMatch "^[a-z0-9]([a-z0-9-]{0,18}[a-z0-9])?$" (.name | default "")) }}{{ fail (printf "observabilityMcp.publishers: name %q must be 1 to 20 lowercase letters, digits and dashes" (.name | default "")) }}{{ end }}
+{{- $name := include "valxel.publisher" (dict "root" $ "name" .name) }}
+{{- $what := printf "observabilityMcp.publishers %s" .name }}
+---
+# One publisher (valxel-adoption/observability-mcp): each night it reads one domain's live traffic, read-only, and
+# sends the edges it saw straight to Estate Mapper. Its identity, secret and network are its own.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  labels: {{- include "valxel.labels" $ | nindent 4 }}
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}
+  labels: {{- include "valxel.labels" $ | nindent 4 }}
+data:
+  obs.yaml: {{ required (printf "%s: config, its obs.yaml" $what) .config | toYaml | quote }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $name }}
+  labels: {{- include "valxel.labels" $ | nindent 4 }}
+spec:
+  schedule: {{ .schedule | default "17 3 * * *" | quote }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  jobTemplate:
+    spec:
+      backoffLimit: 4   # the tool or Estate Mapper away for a moment: again, with longer waits
+      activeDeadlineSeconds: 7200
+      template:
+        metadata:
+          labels:
+            {{- include "valxel.labels" $ | nindent 12 }}
+            app: {{ $app }}
+            valxel.dev/publisher: {{ .name }}
+            istio.io/dataplane-mode: ambient
+        spec:
+          serviceAccountName: {{ $name }}
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          restartPolicy: Never
+          securityContext: {{- include "valxel.podSecurity" $ | nindent 12 }}
+          {{- with $.Values.imagePullSecrets }}
+          imagePullSecrets: {{- toYaml . | nindent 12 }}
+          {{- end }}
+          containers:
+            - name: publisher
+              image: {{ include "valxel.digest" (dict "what" "observabilityMcp.image" "image" $.Values.observabilityMcp.image) }}
+              args: ["runtime", "--config", "/config/obs.yaml", "--push", "http://estate-mapper:8080"]
+              envFrom:
+                - secretRef:   # its read-only tokens for the customer's traces and metrics, and nothing of ours
+                    name: {{ required (printf "%s: existingSecret, with the tokens its config names" $what) .existingSecret }}
+              env:
+                - name: VALXEL_WORKSPACE
+                  value: {{ required (printf "%s: workspace" $what) .workspace | quote }}
+                # The pod's own token, traded at the tool for a 4-minute one that only publishes.
+                - name: VALXEL_ESTATE_MAPPER_IDENTITY_FILE
+                  value: /var/run/valxel-publisher/token
+                - name: VALXEL_ESTATE_MAPPER_TOKEN_URL
+                  value: http://{{ include "valxel.apiHost" $ }}:8080/internal/estate-mapper/publisher-token
+                - name: VALXEL_MESH_MTLS   # plain http inside the cluster is mutual TLS here
+                  value: "1"
+              securityContext: {{- include "valxel.containerSecurity" $ | nindent 16 }}
+              resources: {{- toYaml $.Values.observabilityMcp.resources | nindent 16 }}
+              volumeMounts:
+                - {name: config, mountPath: /config, readOnly: true}
+                - {name: identity, mountPath: /var/run/valxel-publisher, readOnly: true}
+                - {name: tmp, mountPath: /tmp}
+          volumes:
+            - name: config
+              configMap: {name: {{ $name }}}
+            - name: identity
+              projected:
+                sources:
+                  - serviceAccountToken: {path: token, audience: "urn:valxel:sdlc:estate-publisher", expirationSeconds: 600}
+            - {name: tmp, emptyDir: {}}
+---
+# Nothing reaches it. It reaches DNS, the tool (its permission), Estate Mapper, and the customer's stores named for it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}
+  labels: {{- include "valxel.labels" $ | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ $.Release.Name }}
+      app: {{ $app }}
+      valxel.dev/publisher: {{ .name }}
+  policyTypes: [Ingress, Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: {{ $.Values.networkPolicy.dnsNamespace }}}
+          podSelector:
+            matchLabels: {{- toYaml $.Values.networkPolicy.dnsSelector | nindent 14 }}
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    - to:
+        - podSelector:
+            matchLabels: {app: valxel-sdlc, app.kubernetes.io/instance: {{ $.Release.Name }}}
+        - podSelector:
+            matchLabels: {app: estate-mapper, app.kubernetes.io/instance: {{ $.Release.Name }}}
+      ports:
+        - {port: 8080, protocol: TCP}
+        - {port: 15008, protocol: TCP}
+    {{- range required (printf "%s: egress, the addresses of the stores its config reads" $what) .egress }}
+    - to:
+        - ipBlock:
+            cidr: {{ .cidr }}
+            {{- if eq .cidr "0.0.0.0/0" }}
+            except: [169.254.169.254/32]
+            {{- end }}
+      ports:
+        - {port: {{ .port | default 443 }}, protocol: TCP}
+    {{- end }}
+{{- end }}
+{{- end }}

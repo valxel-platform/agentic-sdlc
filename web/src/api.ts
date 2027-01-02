@@ -2128,6 +2128,8 @@ export interface Mapping {
 export const api = {
   mappings: () => request<MappingSummary[]>("GET", "/mappings"),
   mapping: (id: string) => request<Mapping>("GET", `/mappings/${encodeURIComponent(id)}`),
+  stopMapping: (id: string) =>
+    request<{ stopped: boolean }>("POST", `/mappings/${encodeURIComponent(id)}/stop`),
   domainsToSetUp: (workspace: string) =>
     request<DomainToSetUp[]>("GET", `/mappings/to-set-up?workspace=${encodeURIComponent(workspace)}`),
   mappingCoverage: (workspace: string) =>

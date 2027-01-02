@@ -4,10 +4,12 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import httpx
+import jwt
 import pytest
 from test_programs import gov_root, start  # noqa: F401
 from test_roadmap import gate, make
 
+from valxel_sdlc.cloud.fakes import MemorySigner
 from valxel_sdlc.integrations.estate_mapper import EstateMapperClient
 from valxel_sdlc.roadmap import programs, sequence
 
@@ -77,6 +79,8 @@ def test_mapper_checks_exact_approved_components_and_workspace(mode):
         requests.append(req)
         if mode == "offline":
             return httpx.Response(503, text="private error")
+        if req.url.path.startswith("/v1/grants/"):
+            return httpx.Response(204)
         if req.url.path == "/v1/estate/coverage":
             return httpx.Response(
                 200,
@@ -97,14 +101,18 @@ def test_mapper_checks_exact_approved_components_and_workspace(mode):
             200, json={"changed": ["org/mono/store"], "affected_by_level": [[caller], ["org/mono/books"]]}
         )
 
-    svc.estate_mapper = EstateMapperClient("https://mapper.invalid", "test", transport=httpx.MockTransport(respond))
+    svc.estate_mapper = EstateMapperClient(
+        "https://mapper.invalid", MemorySigner(), issuer="https://i", environment="test",
+        transport=httpx.MockTransport(respond))
     with patch.object(programs, "read_estate", return_value=e):
         result = programs.plan(svc, {"workspace": "team", "steps": state()["steps"]})
-    assert requests and all(r.headers["X-Valxel-Workspace"] == "team" for r in requests)
+    tokens = [jwt.decode(r.headers["Authorization"][7:], options={"verify_signature": False}) for r in requests]
+    assert tokens and all(t["workspace"] == "team" for t in tokens)
     if mode == "complete":
         assert not result["findings"] and "Indirect impact: ledger" in result["impact_notes"][0]
-        assert [r.url.path for r in requests] == ["/v1/estate/coverage", "/v1/query/consumers", "/v1/query/impact"]
-        assert all(r.url.params["of"] == "org/mono/store" for r in requests[1:])
+        asked = [r.url.path for r in requests if "/v1/grants/" not in r.url.path]
+        assert asked == ["/v1/estate/coverage", "/v1/query/consumers", "/v1/query/impact"]
+        assert all(r.url.params["of"] == "org/mono/store" for r in requests if "/v1/query/" in r.url.path)
     else:
         assert result["findings"] and "private error" not in str(result)
         if mode == "omitted":
