@@ -79,6 +79,8 @@ def test_mapper_checks_exact_approved_components_and_workspace(mode):
         requests.append(req)
         if mode == "offline":
             return httpx.Response(503, text="private error")
+        if req.url.path.startswith("/v1/grants/"):
+            return httpx.Response(204)
         if req.url.path == "/v1/estate/coverage":
             return httpx.Response(
                 200,

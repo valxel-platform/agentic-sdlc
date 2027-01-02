@@ -89,7 +89,7 @@ spec:
                 - name: VALXEL_WORKSPACE
                   value: {{ required (printf "%s: workspace" $what) .workspace | quote }}
                 # The pod's own token, traded at the tool for a 4-minute one that only publishes.
-                - name: VALXEL_ESTATE_MAPPER_TOKEN_FILE
+                - name: VALXEL_ESTATE_MAPPER_IDENTITY_FILE
                   value: /var/run/valxel-publisher/token
                 - name: VALXEL_ESTATE_MAPPER_TOKEN_URL
                   value: http://{{ include "valxel.apiHost" $ }}:8080/internal/estate-mapper/publisher-token

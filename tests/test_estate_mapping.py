@@ -16,6 +16,7 @@ from valxel_sdlc import estate, provision_queue
 from valxel_sdlc.integrations.estate_mapper import (
     EstateMapperClient,
     EstateMapperError,
+    JobUnconfirmed,
     StubEstateMapper,
     estate_mapper_client,
 )
@@ -534,6 +535,46 @@ def test_a_job_that_may_have_started_unseen_loses_its_grant(mapper):
     assert [m for m, _ in mapper.paths()] == ["PUT", "POST", "DELETE"] and list(mapper.grants.values()) == [None]
 
 
+@pytest.mark.parametrize("lost", ["refused", "no answer", "no job named"])
+def test_a_job_neither_confirmed_nor_withdrawn_says_which_grant_to_go_on_withdrawing(mapper, lost):
+    import httpx
+
+    def answer(request):
+        r = mapper(request)  # Estate Mapper took it, whatever comes back
+        if request.method == "DELETE":
+            return httpx.Response(503)
+        if request.url.path == "/v1/jobs":
+            if lost == "no answer":
+                raise httpx.ReadTimeout("lost", request=request)
+            return httpx.Response(503) if lost == "refused" else httpx.Response(200, text="<html>")
+        return r
+
+    c = client_of(mapper)
+    c.transport = httpx.MockTransport(answer)
+    with pytest.raises(JobUnconfirmed) as e:
+        c.start("wrkspc-a", ["acme/x"], {})
+    assert ("wrkspc-a", e.value.grant_id) in mapper.grants
+
+
+@pytest.mark.parametrize("status", [200, 202, 302, 307, 404, 500])
+def test_only_a_204_confirms_a_grant_written_or_withdrawn(mapper, status):
+    import httpx
+
+    asked = []
+
+    def answer(request):
+        asked.append(str(request.url))
+        return httpx.Response(status, headers={"location": "https://elsewhere.example/"})
+
+    c = client_of(mapper)
+    c.transport = httpx.MockTransport(answer)
+    with pytest.raises(EstateMapperError, match=str(status)):
+        c.withdraw("wrkspc-a", "job-1")
+    with pytest.raises(EstateMapperError, match=str(status)):
+        c.publisher_token("wrkspc-a", "x")
+    assert len(asked) == 2 and not any("elsewhere" in u for u in asked)
+
+
 def test_a_job_started_inside_a_trace_carries_it_to_the_estate_mapper(mapper, monkeypatch):
     from valxel_sdlc import telemetry
 
@@ -629,6 +670,52 @@ def test_stopping_a_mapping_takes_its_grant_back_once_and_says_so_when_it_cant(t
         eng.stop_mapping(rid, "ada")
 
 
+def test_a_job_that_may_be_running_unconfirmed_holds_the_mapping_until_its_grant_is_gone(tmp_path, gov_root,
+                                                                                         monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    from valxel_sdlc.engine_parts import roadmap
+
+    def start(*a, **kw):
+        raise JobUnconfirmed("Estate Mapper answered 503", "job-lost")
+
+    def down(*a):
+        tried.append(a)
+        raise EstateMapperError("down")
+
+    for expired in (False, True):
+        tried = []
+        eng, svc = make(tmp_path / str(expired), gov_root)
+        take, again = svc.estate_mapper.withdraw, svc.estate_mapper.start
+        monkeypatch.setattr(svc.estate_mapper, "start", start)
+        monkeypatch.setattr(svc.estate_mapper, "withdraw", down)
+        rid = eng.create_mapping(workspace="wrkspc-clinic", repos=["acme-pay/ledger"], created_by="asha")
+        approve(eng, rid, "repos")
+        eng.poke_now(rid)
+        eng.poke_now(rid)
+        assert eng.mapping_view(rid)["status"] == "mapping" and set(tried) == {("wrkspc-clinic", "job-lost")}
+        (wait,) = eng.pending(rid)
+        assert "may still be reading" in wait["label"]
+        with pytest.raises(EstateMapperError):  # nor can a person be told it stopped
+            eng.stop_mapping(rid, "ada")
+        if expired:  # Estate Mapper never came back, and by now refuses the grant by itself
+
+            class Later(datetime):
+                @classmethod
+                def now(cls, tz=None):
+                    return datetime.now(UTC) + timedelta(hours=12, minutes=1)
+
+            monkeypatch.setattr(roadmap, "datetime", Later)
+        else:
+            monkeypatch.setattr(svc.estate_mapper, "withdraw", take)
+        eng.poke_now(rid)
+        idle(eng)
+        assert ("expired" if expired else "withdrawn") in gate(eng, rid, "retry")["label"]
+        assert svc.estate_mapper.withdrawn == ([] if expired else [("wrkspc-clinic", "job-lost")])
+        monkeypatch.setattr(svc.estate_mapper, "start", again)
+    monkeypatch.undo()
+
+
 # --------------------------------------------------------------------------- the API
 
 
@@ -721,6 +808,8 @@ def test_the_estate_mapper_starts_from_no_pods_when_the_tool_calls_it_and_adds_o
     def handler(request):
         if request.url.path == "/healthz":  # answers once a pod is up
             return httpx.Response(200 if kube.replicas else 503, json={"status": "ok"})
+        if request.url.path.startswith("/v1/grants/"):
+            return httpx.Response(204)
         return httpx.Response(202, json={"job_id": "j1", "stage": "queued"})
 
     c = EstateMapperClient("http://estate-mapper:8080", MemorySigner(), issuer=ISSUER, environment=ENVIRONMENT,

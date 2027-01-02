@@ -5,6 +5,7 @@ without it, so the chart is always checked there."""
 
 import json
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -523,6 +524,12 @@ def test_a_runtime_publisher_reaches_estate_mapper_directly_and_nothing_else_doe
     assert spec["serviceAccountName"] == name and spec["automountServiceAccountToken"] is False
     assert c["args"][-2:] == ["--push", "http://estate-mapper:8080"]
     assert [e["secretRef"]["name"] for e in c["envFrom"]] == ["obs-payments"]
+    env = {e["name"]: e["value"] for e in c["env"]}
+    assert env["VALXEL_ESTATE_MAPPER_IDENTITY_FILE"] == "/var/run/valxel-publisher/token"  # traded, never sent
+    assert "VALXEL_ESTATE_MAPPER_TOKEN_FILE" not in env
+    url = env["VALXEL_ESTATE_MAPPER_TOKEN_URL"]  # the address observability-mcp's cli.py accepts over http
+    assert re.fullmatch(r"http://[a-z0-9-]+-api\.[a-z0-9-]+\.svc\.cluster\.local:8080"
+                        r"/internal/estate-mapper/publisher-token", url)
     identity = next(v for v in spec["volumes"] if v["name"] == "identity")["projected"]
     token = identity["sources"][0]["serviceAccountToken"]
     assert token["audience"] == estate_publisher.AUDIENCE and token["expirationSeconds"] == 600

@@ -162,21 +162,28 @@ def batch_of(state: Any) -> list[str]:
 
 def start(services, state: MappingState) -> dict:
     """Mint a read-only token per org for exactly this batch's repos, and start its Estate Mapper job with
-    them. The tokens go to Estate Mapper with the job and are kept nowhere here."""
+    them. The tokens go to Estate Mapper with the job and are kept nowhere here. A job that may have started
+    unconfirmed has a grant and no id: the mapping waits until that grant is gone (engine `_wait_mapper_job`)."""
+    from ..integrations.estate_mapper import JobUnconfirmed
+
     repos = batch_of(state)
     tokens = getattr(services.github, "tokens", None)
     credentials = {}
     if tokens is not None and callable(getattr(tokens, "scoped", None)):
         for org, names in by_org(repos).items():
             credentials[f"github.com/{org}"] = tokens.scoped(org, names, {"contents": "read"})
-    job = services.estate_mapper.start(state["workspace"], repos, credentials)
+    try:
+        job = services.estate_mapper.start(state["workspace"], repos, credentials)
+    except JobUnconfirmed as exc:
+        job = {"job_id": "", "grant_id": exc.grant_id, "stage": "unconfirmed", "error": str(exc)}
     return {
         "heads": {**(state.get("heads") or {}), **_heads(services, repos)},
         "job_id": job["job_id"],
         "grant_id": job.get("grant_id") or "",
         "job": {k: job.get(k) for k in ("stage", "repos", "error")},
         "status": "mapping",
-        "events": [event("start", "job_started", job["job_id"], repos=len(repos), batch=state.get("batch") or 0)],
+        "events": [event("start", "job_started" if job["job_id"] else "job_unconfirmed",
+                         job["job_id"] or job["error"], repos=len(repos), batch=state.get("batch") or 0)],
     }
 
 
@@ -203,7 +210,9 @@ def wait_job(services, state: MappingState) -> Command:
             "job_id": state["job_id"],
             "grant_id": state.get("grant_id") or "",
             "since": now(),
-            "label": f"Estate Mapper is reading repos {b * BATCH + 1}-{min(n, (b + 1) * BATCH)} of {n}",
+            "label": f"Estate Mapper is reading repos {b * BATCH + 1}-{min(n, (b + 1) * BATCH)} of {n}"
+            if state["job_id"]
+            else "Estate Mapper didn't confirm the job and may still be reading; its approval is being withdrawn",
         }
     )
     job = res.get("job") or {}

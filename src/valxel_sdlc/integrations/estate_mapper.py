@@ -22,7 +22,6 @@ deployments/scale), never what runs in it.
 
 from __future__ import annotations
 
-import contextlib
 import os
 import re
 import time
@@ -49,6 +48,14 @@ SCALE_ENV, MAX_ENV, IDLE_ENV = (
 
 class EstateMapperError(RuntimeError):
     """Estate Mapper refused or couldn't be reached."""
+
+
+class JobUnconfirmed(EstateMapperError):
+    """A job may be running: neither its start nor the withdrawal of its grant was confirmed."""
+
+    def __init__(self, reason: str, grant_id: str) -> None:
+        super().__init__(reason)
+        self.grant_id = grant_id
 
 
 class EstateMapperScale:
@@ -180,9 +187,13 @@ class EstateMapperClient:
                 r = c.request(method, self.url + path, headers=headers, **kw)
         except httpx.HTTPError as exc:
             raise EstateMapperError(f"Estate Mapper can't be reached: {type(exc).__name__}") from exc
-        if r.status_code >= 400:
+        # A grant written or withdrawn is a 204 and nothing else: a proxy's page or redirect confirms nothing.
+        if r.status_code != 204 if scope == "grants.manage" else not r.is_success:
             raise EstateMapperError(f"Estate Mapper answered {r.status_code} to {method} {path}: {r.text[:300]}")
-        return r.json() if r.content else None
+        try:
+            return r.json() if r.content else None
+        except ValueError as exc:
+            raise EstateMapperError(f"Estate Mapper's answer to {method} {path} wasn't JSON") from exc
 
     def coverage(self, workspace: str) -> dict:
         return self._call("GET", "/v1/estate/coverage", workspace)
@@ -196,7 +207,8 @@ class EstateMapperClient:
     def start(
         self, workspace: str, repos: list[str], credentials: dict[str, str], *, data_class: str = "general"
     ) -> dict:
-        """Start a job on `repos`, which a person approved, under a grant for exactly those."""
+        """Start a job on `repos`, which a person approved, under a grant for exactly those. An unclear answer
+        takes the grant back; if that isn't confirmed either, JobUnconfirmed says which grant to go on withdrawing."""
         urls = [f"https://github.com/{r}.git" for r in repos]
         if self.scale is not None:  # one more mapping running: one more pod, up to the cap
             self._up()
@@ -215,9 +227,13 @@ class EstateMapperClient:
                 json={"scope": [{"repo": u} for u in urls], "data_class": data_class, "credentials": credentials},
                 headers=trace,
             )
-        except EstateMapperError:
-            with contextlib.suppress(EstateMapperError):
+            if not (isinstance(job, dict) and job.get("job_id")):
+                raise EstateMapperError("Estate Mapper's answer named no job")
+        except EstateMapperError as exc:
+            try:
                 self.withdraw(workspace, grant_id)  # it may have started: nobody would be waiting for it
+            except EstateMapperError:
+                raise JobUnconfirmed(str(exc), grant_id) from exc
             raise
         return {**job, "grant_id": grant_id}
 

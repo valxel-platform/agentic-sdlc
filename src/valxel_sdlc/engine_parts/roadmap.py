@@ -1172,13 +1172,24 @@ class RoadmapMixin:
     def _wait_mapper_job(self, packet: dict) -> dict | None:
         """A mapping's Estate Mapper job: done, failed, or still reading. Its grant is withdrawn before the
         thread hears it's over, so a job that stalled or was paused can't go on reading."""
-        from ..integrations.estate_mapper import EstateMapperError
+        from ..integrations.estate_mapper import JOB_GRANT_S, EstateMapperError
 
+        mapper = self.services.estate_mapper
+        if not packet["job_id"]:  # it may have started unconfirmed: over once its grant is withdrawn, or expired
+            reason = "Estate Mapper didn't confirm the job, so its approval was withdrawn"
+            try:
+                mapper.withdraw(packet["workspace"], packet["grant_id"])
+            except EstateMapperError as exc:
+                if (datetime.now(UTC) - datetime.fromisoformat(packet["since"])).total_seconds() < JOB_GRANT_S:
+                    log.warning("%s: a job may still be reading: %s", packet.get("feature_id"), exc)
+                    return None
+                reason = "Estate Mapper didn't confirm the job, and its approval has expired"
+            return {"status": "failure", "job": {"stage": "failed", "error": reason}, "reason": reason}
         try:
-            job = self.services.estate_mapper.job(packet["workspace"], packet["job_id"])
+            job = mapper.job(packet["workspace"], packet["job_id"])
             over = self._mapper_job_over(packet, job)
             if over and packet.get("grant_id"):
-                self.services.estate_mapper.withdraw(packet["workspace"], packet["grant_id"])
+                mapper.withdraw(packet["workspace"], packet["grant_id"])
         except EstateMapperError as exc:
             log.warning("%s: Estate Mapper job %s: %s", packet.get("feature_id"), packet["job_id"], exc)
             return None  # unreachable for now: the watcher asks again
